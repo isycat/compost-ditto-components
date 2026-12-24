@@ -12,7 +12,7 @@ use compost_ui::{
     },
 };
 
-use crate::{badge::count_badge, kit::*, press::state_layer, press::focus_ring, theme::MEDIUM};
+use crate::{badge::count_badge, kit::*, press::focus_ring, press::state_layer, theme::MEDIUM};
 
 /// One of the places a program of pages has.
 #[derive(Clone, PartialEq)]

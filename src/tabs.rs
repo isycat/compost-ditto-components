@@ -6,13 +6,17 @@ use compost_components::{
     boxed::box_with_constraints,
     canvas::TextMeasurer,
     md3::{
-        modifier::ModifierExt as _, scrollable::ScrollableController, text::TextFontStyle,
+        modifier::ModifierExt as _,
+        scrollable::ScrollableController,
+        text::{TextSpan, TextSpanStyle},
     },
 };
+use compost_platform::clipboard;
 use compost_ui::{
     Constraint, CursorEventContent, LayoutCoordinates, PressKeyEventType, PxPosition,
     modifier::FocusModifierExt as _,
     popup::{PopupPositionInput, PopupPositionPolicy, popup},
+    with_frame_time,
 };
 
 use crate::{
@@ -254,7 +258,7 @@ impl TabSet {
             small.font_size = Dp(small.font_size.0 * 0.85);
             long(&directory, small) + 6.0
         };
-        let named = long(&tab.name, name_style(tab));
+        let named = long(&tab.name, label);
         (SIDE + ICON + GAP + named + more + 4.0 + END + 6.0).clamp(LEAST, MOST)
     }
 }
@@ -340,8 +344,12 @@ struct Pulled {
 pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
     let height = Dp(if Ditto::touch() { 48.0 } else { 40.0 });
     let measurer = remember(TextMeasurer::default);
-    let natural: Vec<f64> =
-        measurer.with(|measurer| set.tabs.iter().map(|tab| set.natural(tab, measurer)).collect());
+    let natural: Vec<f64> = measurer.with(|measurer| {
+        set.tabs
+            .iter()
+            .map(|tab| set.natural(tab, measurer))
+            .collect()
+    });
     let fixed: Vec<bool> = set.tabs.iter().map(|tab| tab.icon_only).collect();
     let now = remember(|| set.clone());
     now.set_if_changed(set.clone());
@@ -355,12 +363,14 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
             - if add.is_some() { ADD } else { 0.0 };
         let each: Rc<[f64]> = shared(&fixed, &natural, room).into();
         widths.set_if_changed(each.iter().map(|&width| px(width)).collect());
+        let scroll = remember(ScrollableController::new);
+        let front = (set.tabs.iter()).position(|tab| Some(&tab.key) == set.front.as_ref());
+        show_front(front, widths, scroll);
         let set = set.clone();
         crate::kit::row()
             .cross_axis_alignment(CrossAxisAlignment::Center)
             .children(move || {
                 let (set, each) = (set.clone(), each.clone());
-                let scroll = remember(ScrollableController::new);
                 boxed()
                     .modifier(
                         Modifier::new()
@@ -411,6 +421,31 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
     .modifier(modifier.unwrap_or_default().height(height));
 }
 
+/// Scrolls the tab in front into view as it comes there.
+fn show_front(front: Option<usize>, widths: State<Vec<f32>>, scroll: State<ScrollableController>) {
+    launch(front, async move {
+        // Once the row has its size.
+        with_frame_time(|_| ()).await;
+        let Some(at) = front else { return };
+        let (left, right) = widths.with(|widths| {
+            let left: f32 = widths.iter().take(at).sum();
+            (left, left + widths.get(at).copied().unwrap_or_default())
+        });
+        let (from, room) = scroll.with(|now| {
+            let room = now.visible_size().width.to_f32();
+            (-now.child_position().x, room)
+        });
+        let to = if left < from {
+            left
+        } else if right > from + room {
+            right - room
+        } else {
+            return;
+        };
+        scroll.with_mut(|now| now.set_scroll_position(PxPosition::from_f32_xy(-to, 0.0)));
+    });
+}
+
 fn room_before(left: f64) -> compost_foundation::modifier::Padding {
     room(left, 0.0, 0.0, 0.0)
 }
@@ -442,7 +477,7 @@ fn drag_of(
             let Some((from, key, stood)) = found else {
                 return;
             };
-            let at = PxPosition::new(press.x + by[0], press.y + by[1]);
+            let at = PxPosition::from_f32_xy(press.x + by[0], press.y + by[1]);
             let height = row.with(|row| row.map_or(0.0, |row| row.local_size.height.to_f32()));
             let off = set.on_tear.is_some() && (at.y > height + px(TEAR) || at.y < -px(TEAR));
             let to = (middles.iter().enumerate())
@@ -469,7 +504,7 @@ fn drag_of(
                     let bounds = row.window_bounds();
                     on_tear.call(Torn {
                         key: end.key,
-                        at: PxPosition::new(bounds.x + end.at.x, bounds.y + end.at.y),
+                        at: PxPosition::from_f32_xy(bounds.x + end.at.x, bounds.y + end.at.y),
                     });
                 }
             } else if let (Some(on_move), Some(to)) = (&set.on_move, end.to) {
@@ -481,12 +516,7 @@ fn drag_of(
 
 /// The line where the tab on its way would be put, and that tab under the pointer.
 #[compost]
-fn put_line(
-    set: TabSet,
-    widths: State<Vec<f32>>,
-    pulled: State<Option<Pulled>>,
-    height: Dp,
-) {
+fn put_line(set: TabSet, widths: State<Vec<f32>>, pulled: State<Option<Pulled>>, height: Dp) {
     let Some(up) = pulled.get() else { return };
     let widths = widths.get();
     let mut left = 0.0;
@@ -541,28 +571,13 @@ pub(crate) struct Lifted(pub [f32; 2]);
 impl PopupPositionPolicy for Lifted {
     fn position(&self, input: &PopupPositionInput) -> PxPosition {
         let owner = input.anchor.window_bounds();
-        PxPosition::from_f32_xy(
-            (owner.x + self.0[0]).round(),
-            (owner.y + self.0[1]).round(),
-        )
+        PxPosition::from_f32_xy((owner.x + self.0[0]).round(), (owner.y + self.0[1]).round())
     }
 }
 
 #[compost]
-fn tab_of(
-    tab: DocumentTab,
-    set: TabSet,
-    width: Dp,
-    height: Dp,
-    pulled: State<Option<Pulled>>,
-) {
+fn tab_of(tab: DocumentTab, set: TabSet, width: Dp, height: Dp, pulled: State<Option<Pulled>>) {
     let front = set.front.as_ref() == Some(&tab.key);
-    let seen = remember(BringIntoView::new).get();
-    launch(front, async move {
-        if front {
-            seen.bring_into_view();
-        }
-    });
     let up = pulled.with(|pulled| pulled.as_ref().is_some_and(|up| up.key == tab.key));
     let stands = Modifier::new()
         .size(width, height)
@@ -577,9 +592,12 @@ fn tab_of(
     tooltip(tip, move || {
         let entries = entries_of(tab.clone(), set.clone());
         let (tab, set) = (tab.clone(), set.clone());
-        context_menu(move || entries.call(()), move || {
-            pressed_tab(tab.clone(), set.clone(), front);
-        });
+        context_menu(
+            move || entries.call(()),
+            move || {
+                pressed_tab(tab.clone(), set.clone(), front);
+            },
+        );
     })
     .modifier(stands);
 }
@@ -614,9 +632,8 @@ fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
         entries.push(MenuEntry::Line);
         if !tab.path.is_empty() {
             let path = tab.path.clone();
-            entries.push(
-                MenuItem::new(words.copy_path(), move || clipboard::copy(path.clone())).into(),
-            );
+            entries
+                .push(MenuItem::new(words.copy_path(), move || clipboard::set_text(&path)).into());
         }
         if let Some(on_reveal) = tab.on_reveal.clone() {
             entries.push(MenuItem::new(words.reveal(), move || on_reveal.call(())).into());
@@ -708,12 +725,16 @@ fn pressed_tab(tab: DocumentTab, set: TabSet, front: bool) {
         });
 }
 
-fn name_style(tab: &DocumentTab) -> TextStyle {
-    let mut style = Ditto::types().label;
-    if tab.passing {
-        style.font_style = TextFontStyle::Italic;
-    }
-    style
+/// Its name, in italics while the next one opened replaces it.
+fn name_spans(tab: &DocumentTab) -> Vec<TextSpan> {
+    let style = TextSpanStyle {
+        italic: true,
+        ..TextSpanStyle::default()
+    };
+    (tab.passing)
+        .then(|| TextSpan::new(0..tab.name.len(), style))
+        .into_iter()
+        .collect()
 }
 
 #[compost]
@@ -756,7 +777,8 @@ fn tab_face(tab: DocumentTab, directory: String, ink: Color, end: RenderSlot) {
                 .children(move || {
                     text(tab.name.clone())
                         .modifier(Modifier::new().weight_with_fill(1.0, false))
-                        .style(name_style(&tab))
+                        .spans(name_spans(&tab))
+                        .style(Ditto::types().label)
                         .color(ink);
                     if !directory.is_empty() {
                         text(directory.clone())
@@ -882,10 +904,7 @@ mod tests {
             [100.0, 130.0, 130.0]
         );
         assert_eq!(shared(&loose, &[100.0, 200.0, 150.0], 90.0), [96.0; 3]);
-        assert_eq!(
-            shared(&[true, false], &[38.0, 200.0], 160.0),
-            [38.0, 122.0]
-        );
+        assert_eq!(shared(&[true, false], &[38.0, 200.0], 160.0), [38.0, 122.0]);
     }
 
     #[test]

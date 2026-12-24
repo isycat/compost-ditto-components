@@ -31,7 +31,7 @@ impl DialogWidth {
 /// ## Parameters
 ///
 /// - `dialogs` — those that are open.
-/// - `content` — the window's.
+/// - `content` — the window's, which draws its own ground.
 /// - `modifier` — layout around it.
 #[compost]
 pub fn dialog_layer(dialogs: RenderSlot, content: RenderSlot, modifier: Option<Modifier>) {
@@ -293,7 +293,7 @@ pub fn dialog_frame(
                 .modifier(moved)
                 .propagate_min_constraints(true)
                 .children(move || {
-                    compost_ui::scaled_box(0.96 + 0.04 * opened.get() as f32)
+                    compost_ui::scaled_box(1.0 - 0.04 * (1.0 - opened.get() as f32))
                         .child(move || drawn.render());
                 });
         });

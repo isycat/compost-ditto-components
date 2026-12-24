@@ -1,7 +1,10 @@
 //! The window round the work.
 
-use super::{Sample, nothing, rows};
-use crate::{Crumb, Fact, SplitPlace, Tone, breadcrumbs, kit::*, split, status_line};
+use super::{Sample, heard, nothing, rows};
+use crate::{
+    Crumb, DocumentTab, Fact, History, NavPlace, SplitPlace, TabLook, TabSet, TitleWindow, Tone,
+    breadcrumbs, kit::*, nav_rail, split, status_line, tabs, title_bar,
+};
 
 #[compost]
 fn pane(#[prop(into)] name: String) {
@@ -19,8 +22,85 @@ fn pane(#[prop(into)] name: String) {
         });
 }
 
+fn open_tabs(look: TabLook) -> TabSet {
+    let solid = DittoIcons::VIEW_IN_AR;
+    TabSet::new(
+        vec![
+            DocumentTab::new("a", "Bearing block", solid).on_close(nothing),
+            DocumentTab::new("b", "Gearbox", DittoIcons::ACCOUNT_TREE)
+                .unsaved(true)
+                .on_close(nothing),
+            DocumentTab::new("c", "Hinge pin", solid)
+                .passing(true)
+                .on_close(nothing),
+        ],
+        Some("a"),
+        heard,
+    )
+    .on_add(nothing)
+    .look(look)
+}
+
+#[compost]
+fn tabs_on(width: f64, look: TabLook) {
+    boxed()
+        .modifier(
+            Modifier::new()
+                .width(Dp(width))
+                .background(Ditto::colors().surface_container),
+        )
+        .children(move || {
+            tabs(open_tabs(look));
+        });
+}
+
+#[compost]
+fn bar(width: f64) {
+    title_bar("dittoCAD")
+        .modifier(Modifier::new().width(Dp(width)))
+        .mark(|| {
+            icon(DittoIcons::JOIN_INNER)
+                .size(Dp(20.0))
+                .tint(Color::BLACK);
+        })
+        .window(TitleWindow::new(false, nothing, nothing, nothing))
+        .menu(Vec::new)
+        .on_home(nothing)
+        .tabs(open_tabs(TabLook::Filled))
+        .on_search(nothing)
+        .history(History::new(
+            vec!["Extrude".to_owned()],
+            Vec::new(),
+            heard,
+            heard,
+        ));
+}
+
 pub(super) fn samples() -> Vec<Sample> {
     vec![
+        Sample::new("Tabs", 200, || {
+            rows(|| {
+                tabs_on(520.0, TabLook::Filled);
+                tabs_on(520.0, TabLook::Underlined);
+                tabs_on(330.0, TabLook::Filled);
+            });
+        }),
+        Sample::new("TitleBar", 210, || {
+            rows(|| {
+                bar(680.0);
+                bar(560.0);
+                bar(460.0);
+            })
+            .gap(8.0);
+        }),
+        Sample::new("NavRail", 320, || {
+            let places = vec![
+                NavPlace::new(0, "Keymap", DittoIcons::KEYBOARD),
+                NavPlace::new(1, "Behaviours", DittoIcons::TUNE).unread(3),
+                NavPlace::new(2, "Typing", DittoIcons::EDIT),
+            ];
+            nav_rail(places, 0, heard).last(NavPlace::new(3, "Preferences", DittoIcons::SETTINGS));
+        }),
         Sample::new("StatusLine", 110, || {
             column()
                 .modifier(Modifier::new().width(Dp(640.0)))

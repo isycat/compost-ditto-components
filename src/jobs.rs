@@ -312,7 +312,7 @@ fn busy_job(job: Job) {
                     return;
                 }
                 if let Some(share) = row.share {
-                    let mut style = Ditto::types().body;
+                    let style = Ditto::types().body;
                     text(format!("{}%", (share * 100.0).round() as i32))
                         .style(style)
                         .color(quiet);
