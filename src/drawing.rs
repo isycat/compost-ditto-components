@@ -1,0 +1,381 @@
+//! Text, icons and the grounds everything stands on.
+
+use compost_components::{
+    md3::{
+        self,
+        text::{TextAlign, TextContent, TextOverflow, TextSpan},
+        theme::TextStyle,
+    },
+    modifier::{DropShadow, ModifierExt as _, Outline, drop_shadow, outline},
+};
+use compost_foundation::{
+    modifier::ModifierExt as _,
+    shape_def::{RoundedCorner, Shape},
+};
+use compost_ui::{Color, Dp, Modifier, RenderSlot, compost};
+
+use crate::{
+    Ditto, Ground, Scheme, Symbol,
+    theme::{with_ground, with_ink},
+};
+
+/// Corners that are parts of a circle, all of `radius`.
+pub(crate) const fn rounded(radius: Dp) -> Shape {
+    corners([radius; 4])
+}
+
+/// Corners that are parts of a circle, clockwise from the top left.
+pub(crate) const fn corners(radii: [Dp; 4]) -> Shape {
+    Shape::RoundedRectangle {
+        top_left: RoundedCorner::manual(radii[0], 2.0),
+        top_right: RoundedCorner::manual(radii[1], 2.0),
+        bottom_right: RoundedCorner::manual(radii[2], 2.0),
+        bottom_left: RoundedCorner::manual(radii[3], 2.0),
+    }
+}
+
+/// # text
+///
+/// Text in the theme's own style and colour, on one line and cut at its end unless `lines` says otherwise.
+///
+/// ## Usage
+///
+/// Words anywhere within a [`ditto_theme`](crate::ditto_theme).
+///
+/// ## Parameters
+///
+/// - `content` — the words.
+/// - `spans` — parts of them in styles of their own.
+/// - `modifier` — layout and drawing around them.
+/// - `style` — the theme's body text unless said otherwise.
+/// - `color` — [`Ditto::ink`] unless said otherwise.
+/// - `lines` — the most lines they take, one unless said otherwise.
+/// - `align` — where lines stand in the room they are given.
+///
+/// ## Examples
+///
+/// ```
+/// use compost_ditto_components::{Ditto, ditto_theme, text};
+/// use compost_ui::compost;
+///
+/// #[compost]
+/// fn hint() {
+///     ditto_theme(|| {
+///         text("Drag to move").style(Ditto::types().caption);
+///     });
+/// }
+/// ```
+#[compost]
+pub fn text(
+    #[prop(into)] content: TextContent,
+    spans: Option<Vec<TextSpan>>,
+    modifier: Option<Modifier>,
+    style: Option<TextStyle>,
+    color: Option<Color>,
+    lines: Option<usize>,
+    align: Option<TextAlign>,
+) {
+    let lines = lines.unwrap_or(1);
+    let mut drawn = md3::text::text(content)
+        .modifier(modifier.unwrap_or_default())
+        .style(style.unwrap_or_else(|| Ditto::types().body))
+        .color(color.unwrap_or_else(Ditto::ink))
+        .overflow(TextOverflow::Ellipsis);
+    if let Some(spans) = spans {
+        drawn = drawn.spans(spans);
+    }
+    if let Some(align) = align {
+        drawn = drawn.text_align(align);
+    }
+    if lines == 1 {
+        drawn.single_line(true);
+    } else {
+        drawn.max_lines(lines);
+    }
+}
+
+/// # icon
+///
+/// A picture in the text's colour.
+///
+/// ## Usage
+///
+/// Beside a word, or alone where a part names it otherwise.
+///
+/// ## Parameters
+///
+/// - `symbol` — the picture.
+/// - `label` — what a screen reader says, left out where words beside it say the same.
+/// - `modifier` — layout and drawing around it.
+/// - `size` — the theme's icon size unless said otherwise.
+/// - `tint` — [`Ditto::quiet_ink`] unless said otherwise.
+/// - `rotation` — degrees it is turned, clockwise.
+///
+/// ## Examples
+///
+/// ```
+/// use compost_ditto_components::{DittoIcons, ditto_theme, icon};
+/// use compost_ui::compost;
+///
+/// #[compost]
+/// fn mark() {
+///     ditto_theme(|| {
+///         icon(DittoIcons::CHECK).label("Done");
+///     });
+/// }
+/// ```
+#[compost]
+pub fn icon(
+    symbol: Symbol,
+    #[prop(into)] label: Option<String>,
+    modifier: Option<Modifier>,
+    size: Option<Dp>,
+    tint: Option<Color>,
+    rotation: Option<f32>,
+) {
+    let drawn = md3::icon::icon()
+        .painter(symbol)
+        .modifier(modifier.unwrap_or_default())
+        .size(size.unwrap_or_else(|| Ditto::sizes().icon))
+        .tint(tint.unwrap_or_else(Ditto::quiet_ink))
+        .rotation(rotation.unwrap_or(0.0));
+    if let Some(label) = label {
+        drawn.content_description(label);
+    }
+}
+
+/// How far above what is behind it something floats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Elevation {
+    /// Panels, bars, tooltips.
+    Panel,
+    /// Menus, dialogs, what is carried.
+    Popup,
+}
+
+impl Elevation {
+    /// Shadows by how far down they lie, how wide they blur, both in dp as the standard's own CSS writes them, and how
+    /// strong they are.
+    fn shadows(self) -> [(f64, f64, f32); 2] {
+        match self {
+            Self::Panel => [(2.0, 6.0, 0.30), (6.0, 20.0, 0.28)],
+            Self::Popup => [(6.0, 16.0, 0.38), (18.0, 48.0, 0.42)],
+        }
+    }
+}
+
+const LIGHT_SHARE: f32 = 0.43;
+
+/// Compose's shadows spread by their radius × 0.577, CSS's by half their blur.
+fn shadow_of(blur: f64, color: Color, down: f64) -> DropShadow {
+    DropShadow {
+        color,
+        offset: [Dp::ZERO, Dp(down)],
+        blur_radius: Dp(blur * 0.866),
+    }
+}
+
+/// What a floating surface is. All but [`Dialog`](Self::Dialog) stand on one ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Floating {
+    /// A panel.
+    Panel,
+    /// A panel or question that ends in an answer: the coloured outline and its glow.
+    OneOff,
+    /// A bar of tools.
+    Bar,
+    /// A tooltip.
+    Tooltip,
+    /// A menu.
+    Menu,
+    /// A dialog.
+    Dialog,
+}
+
+impl Floating {
+    /// Its corners.
+    pub const fn shape(self) -> Shape {
+        rounded(Dp(match self {
+            Self::Panel | Self::OneOff | Self::Bar => 12.0,
+            Self::Tooltip => 8.0,
+            Self::Menu => 16.0,
+            Self::Dialog => 18.0,
+        }))
+    }
+
+    const fn elevation(self) -> Elevation {
+        match self {
+            Self::Menu | Self::Dialog => Elevation::Popup,
+            _ => Elevation::Panel,
+        }
+    }
+}
+
+/// The grounds, lines and shadows of the parts.
+pub trait DittoModifier {
+    /// A shadow drawn only outside `shape`: under a see-through surface it would show as a dark middle in a lighter
+    /// rim.
+    fn outer_shadow(self, elevation: Elevation, shape: Shape) -> Modifier;
+
+    /// The ground, line, corners and shadow of everything that floats, and the only place any of them is drawn. What
+    /// is laid on it is told so ([`Ditto::ground`]) by [`floating_content`].
+    fn floating(self, kind: Floating) -> Modifier;
+
+    /// [`floating`](Self::floating) with corners of its own.
+    fn floating_in(self, kind: Floating, shape: Shape) -> Modifier;
+
+    /// A card's ground on the window: a step of tone, 16 corners, no line. What lies on it is told so by
+    /// [`card_content`].
+    fn card(self) -> Modifier;
+
+    /// [`card`](Self::card) with corners of its own.
+    fn card_in(self, shape: Shape) -> Modifier;
+}
+
+impl DittoModifier for Modifier {
+    fn outer_shadow(self, elevation: Elevation, shape: Shape) -> Modifier {
+        let share = if Ditto::scheme() == Scheme::Light {
+            LIGHT_SHARE
+        } else {
+            1.0
+        };
+        elevation
+            .shadows()
+            .into_iter()
+            .fold(self, |under, (down, blur, alpha)| {
+                drop_shadow(
+                    under,
+                    shadow_of(blur, Color::BLACK.with_alpha(alpha * share), down),
+                    shape,
+                )
+            })
+    }
+
+    fn floating(self, kind: Floating) -> Modifier {
+        self.floating_in(kind, kind.shape())
+    }
+
+    fn floating_in(self, kind: Floating, shape: Shape) -> Modifier {
+        let colors = Ditto::colors();
+        let shadowed = self.outer_shadow(kind.elevation(), shape);
+        let lined = if kind == Floating::OneOff {
+            glow(shadowed, colors.primary, shape).outside_line(shape, Dp(2.0), colors.line_tool)
+        } else {
+            shadowed.outside_line(shape, Dp(1.0), colors.line)
+        };
+        lined.clip_shape(shape).background(colors.glass)
+    }
+
+    fn card(self) -> Modifier {
+        self.card_in(rounded(Dp(16.0)))
+    }
+
+    fn card_in(self, shape: Shape) -> Modifier {
+        self.clip_shape(shape).background(Ditto::colors().card)
+    }
+}
+
+/// The soft glow round what ends in an answer.
+pub(crate) fn glow(under: Modifier, color: Color, shape: Shape) -> Modifier {
+    drop_shadow(under, shadow_of(18.0, color.with_alpha(0.22), 0.0), shape)
+}
+
+pub(crate) trait Lines {
+    /// A line just outside `shape`, so it takes nothing from what is inside and never doubles with a see-through
+    /// ground.
+    fn outside_line(self, shape: Shape, width: Dp, color: Color) -> Modifier;
+
+    /// A line just inside `shape`, so nothing moves as it comes and goes.
+    fn inside_line(self, width: Dp, color: Color, shape: Shape) -> Modifier;
+}
+
+impl Lines for Modifier {
+    fn outside_line(self, shape: Shape, width: Dp, color: Color) -> Modifier {
+        outline(
+            self,
+            Outline {
+                color,
+                width,
+                gap: Dp::ZERO,
+                behind: true,
+            },
+            shape,
+        )
+    }
+
+    fn inside_line(self, width: Dp, color: Color, shape: Shape) -> Modifier {
+        self.border_with_shape(width, color, shape)
+    }
+}
+
+/// # floating_content
+///
+/// Tells what lies on a floating surface so, for the fills that depend on it.
+///
+/// ## Usage
+///
+/// Inside a container with [`DittoModifier::floating`].
+///
+/// ## Parameters
+///
+/// - `content` — what lies on it.
+///
+/// ## Examples
+///
+/// ```
+/// use compost_components::boxed::boxed;
+/// use compost_ditto_components::{DittoModifier as _, Floating, ditto_theme, floating_content, text};
+/// use compost_ui::{Modifier, compost};
+///
+/// #[compost]
+/// fn panel() {
+///     ditto_theme(|| {
+///         boxed()
+///             .modifier(Modifier::new().floating(Floating::Panel))
+///             .children(|| {
+///                 floating_content(|| {
+///                     text("Layers");
+///                 });
+///             });
+///     });
+/// }
+/// ```
+#[compost]
+pub fn floating_content(content: RenderSlot) {
+    with_ground(Ground::Glass, || with_ink(None, || content.render()));
+}
+
+/// # card_content
+///
+/// Tells what lies on a card so, for the fills that depend on it.
+///
+/// ## Usage
+///
+/// Inside a container with [`DittoModifier::card`].
+///
+/// ## Parameters
+///
+/// - `content` — what lies on it.
+///
+/// ## Examples
+///
+/// ```
+/// use compost_components::boxed::boxed;
+/// use compost_ditto_components::{DittoModifier as _, card_content, ditto_theme, text};
+/// use compost_ui::{Modifier, compost};
+///
+/// #[compost]
+/// fn page() {
+///     ditto_theme(|| {
+///         boxed().modifier(Modifier::new().card()).children(|| {
+///             card_content(|| {
+///                 text("Export");
+///             });
+///         });
+///     });
+/// }
+/// ```
+#[compost]
+pub fn card_content(content: RenderSlot) {
+    with_ground(Ground::Card, || content.render());
+}
