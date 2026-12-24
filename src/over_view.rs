@@ -188,7 +188,9 @@ impl LayoutPolicy for Hung {
         let side = picture.map_or(0, |(_, size)| size.width.0 + Dp(8.0).to_px().0);
         let free = across.map(|across| Px((across.0 - side * 2).max(0)));
         let said = children[0].measure(scope, &up_to(free))?.size();
-        let height = said.height.max(picture.map_or(Px::ZERO, |(_, size)| size.height));
+        let height = said
+            .height
+            .max(picture.map_or(Px::ZERO, |(_, size)| size.height));
         let mut result = LayoutResult::new(ComputedData {
             width: Px(said.width.0 + side * 2),
             height,
@@ -273,16 +275,18 @@ fn second_heading(
 ) {
     let stands = Modifier::new().fill_max_width().height(heading_height());
     row()
-        .modifier(
-            told(stands, on_drag).padding(room(Ditto::sizes().padding.0, 0.0, 8.0, 0.0)),
-        )
+        .modifier(told(stands, on_drag).padding(room(Ditto::sizes().padding.0, 0.0, 8.0, 0.0)))
         .item_spacing(Dp(4.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             let words = Ditto::words();
             panel_title(name.clone(), Modifier::new());
             text(remark.clone())
-                .modifier(Modifier::new().weight(1.0).padding(room(4.0, 0.0, 0.0, 0.0)))
+                .modifier(
+                    Modifier::new()
+                        .weight(1.0)
+                        .padding(room(4.0, 0.0, 0.0, 0.0)),
+                )
                 .style(Ditto::types().caption)
                 .color(Ditto::colors().on_surface_variant);
             let small = |symbol, says: String, does: Callback| {
@@ -306,13 +310,16 @@ fn size_corner(on_size: Option<CallbackWith<[Dp; 2]>>) {
         .align(Alignment::BottomEnd)
         .size(Dp(14.0), Dp(14.0))
         .hover_cursor_icon(CursorIcon::Pointer);
-    spacer().modifier(draw_behind(told(stands, on_size), move |draw: DrawScope| {
-        let (right, foot) = (draw.width - px(3.0), draw.height - px(3.0));
-        for long in [px(9.0), px(5.0)] {
-            let paint = CanvasPaint::stroke(line, px(1.0));
-            draw.draw_line([right - long, foot], [right, foot - long], paint);
-        }
-    }));
+    spacer().modifier(draw_behind(
+        told(stands, on_size),
+        move |draw: DrawScope| {
+            let (right, foot) = (draw.width - px(3.0), draw.height - px(3.0));
+            for long in [px(9.0), px(5.0)] {
+                let paint = CanvasPaint::stroke(line, px(1.0));
+                draw.draw_line([right - long, foot], [right, foot - long], paint);
+            }
+        },
+    ));
 }
 
 /// Tells of each step of a drag how far it went.

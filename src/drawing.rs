@@ -258,7 +258,7 @@ impl DittoModifier for Modifier {
     fn floating_in(self, kind: Floating, shape: Shape) -> Modifier {
         let colors = Ditto::colors();
         if kind == Floating::Dialog && blurs() {
-            return over_backdrop(self, shape, None);
+            return over_backdrop(self, shape, false);
         }
         let shadowed = self.outer_shadow(kind.elevation(), shape);
         let lined = if kind == Floating::OneOff {
@@ -289,18 +289,17 @@ pub(crate) fn blurs() -> bool {
         && Ditto::colors().dialog.a < 1.0
 }
 
-/// A dialog's ground over the blurred window, and round it the window shaded by `scrim`: drawn from here, for what is
-/// blurred is not shaded.
-pub(crate) fn over_backdrop(under: Modifier, shape: Shape, scrim: Option<Color>) -> Modifier {
+/// A dialog's ground over the blurred window. Where the room round it is `shaded`, that draws its edge.
+pub(crate) fn over_backdrop(under: Modifier, shape: Shape, shaded: bool) -> Modifier {
     let colors = Ditto::colors();
-    let blurred = backdrop_blur(under, Dp(24.0), shape);
-    let shaded = match scrim {
-        Some(scrim) => blurred.outside_line(shape, Dp(10_000.0), scrim),
-        None => blurred,
+    let edge = if shaded {
+        Color::TRANSPARENT
+    } else {
+        colors.line
     };
-    shaded
+    backdrop_blur(under, Dp(24.0), shape)
         .outer_shadow(Floating::Dialog.elevation(), shape)
-        .outside_line(shape, Dp(1.0), colors.line)
+        .outside_line(shape, Dp(1.0), edge)
         .clip_shape(shape)
         .background(colors.dialog)
 }

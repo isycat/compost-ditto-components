@@ -639,11 +639,7 @@ pub fn table<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
                         table_rows(desk, list).menu_optional(menu);
                     });
                 boxed()
-                    .modifier(
-                        Modifier::new()
-                            .match_parent_size()
-                            .padding(room_over()),
-                    )
+                    .modifier(Modifier::new().match_parent_size().padding(room_over()))
                     .alignment(Alignment::TopEnd)
                     .children(move || {
                         scrollbar(scrolled(list))

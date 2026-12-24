@@ -186,12 +186,9 @@ pub fn dialog_frame(
     let scrim = Ditto::colors().scrim;
     let blurs = blurs();
 
-    let mut shaded = on_size(
-        Modifier::new().fill_max_size(),
-        move |across, tall| {
-            place.set_if_changed([across, tall]);
-        },
-    );
+    let mut shaded = on_size(Modifier::new().fill_max_size(), move |across, tall| {
+        place.set_if_changed([across, tall]);
+    });
     let opening = opened.get() as f32;
     if opening < 1.0 {
         shaded = shaded.alpha(opening);
@@ -209,92 +206,140 @@ pub fn dialog_frame(
     let title = title.clone();
     let under = under.unwrap_or_default();
     let closes = closes.unwrap_or(false);
-    boxed()
-        .modifier(shaded.block_touch_propagation().padding_all(edge))
-        .alignment(stands)
-        .children(move || {
-            let heard = on_keys(Modifier::new(), move |stroke| {
-                if !stroke.down() {
-                    return false;
-                }
-                match stroke.named() {
-                    Some(NamedKey::Enter) => {
-                        if let Some(on_enter) = on_enter {
-                            on_enter.call();
-                        }
+    let shape = if touch {
+        corners([18.0, 18.0, 0.0, 0.0].map(Dp))
+    } else {
+        Floating::Dialog.shape()
+    };
+    let scale = move || 1.0 - 0.04 * (1.0 - opened.get() as f32);
+    let dialog = RenderSlot::new(move || {
+        let heard = on_keys(Modifier::new(), move |stroke| {
+            if !stroke.down() {
+                return false;
+            }
+            match stroke.named() {
+                Some(NamedKey::Enter) => {
+                    if let Some(on_enter) = on_enter {
+                        on_enter.call();
                     }
-                    Some(NamedKey::Escape) => on_close.call(),
-                    _ => return false,
                 }
-                true
-            });
-            let keyed = heard
-                .on_focus_changed(move |now: compost_ui::FocusState| {
-                    // A field that lets go of the keyboard leaves it to the dialog.
-                    if !now.has_focus() && opened.get() > 0.0 {
-                        keys.request_focus();
-                    }
-                })
-                .focus_group(None)
-                .focus_traversal_policy(
-                    FocusTraversalPolicy::linear()
-                        .wrap(true)
-                        .tab_navigation(true),
-                )
-                .focus_requester(keys)
-                .focusable();
-            let shape = if touch {
-                corners([18.0, 18.0, 0.0, 0.0].map(Dp))
-            } else {
-                Floating::Dialog.shape()
-            };
-            let grounded = if blurs {
-                over_backdrop(keyed, shape, Some(scrim))
-            } else {
-                keyed.floating_in(Floating::Dialog, shape)
-            };
-            let sized = if touch {
-                grounded.fill_max_width()
-            } else {
-                grounded
-                    .then(modifier.clone())
-                    .size_in(None, Some(Dp(1400.0)), None, None)
-            };
-            let [across, down] = by.get().map(|by| Dp::from_pixels_f32(by.round()));
-            let moved = on_size(Modifier::new().offset(across, down), move |across, tall| {
-                size.set_if_changed([across, tall]);
-            });
+                Some(NamedKey::Escape) => on_close.call(),
+                _ => return false,
+            }
+            true
+        });
+        let keyed = heard
+            .on_focus_changed(move |now: compost_ui::FocusState| {
+                // A field that lets go of the keyboard leaves it to the dialog.
+                if !now.has_focus() && opened.get() > 0.0 {
+                    keys.request_focus();
+                }
+            })
+            .focus_group(None)
+            .focus_traversal_policy(
+                FocusTraversalPolicy::linear()
+                    .wrap(true)
+                    .tab_navigation(true),
+            )
+            .focus_requester(keys)
+            .focusable();
+        let grounded = if blurs {
+            over_backdrop(keyed, shape, true)
+        } else {
+            keyed.floating_in(Floating::Dialog, shape)
+        };
+        let sized = if touch {
+            grounded.fill_max_width()
+        } else {
+            grounded
+                .then(modifier.clone())
+                .size_in(None, Some(Dp(1400.0)), None, None)
+        };
+        let [across, down] = by.get().map(|by| Dp::from_pixels_f32(by.round()));
+        let moved = on_size(Modifier::new().offset(across, down), move |across, tall| {
+            size.set_if_changed([across, tall]);
+        });
+        let (title, under) = (title.clone(), under.clone());
+        let drawn = RenderSlot::new(move || {
             let (title, under) = (title.clone(), under.clone());
-            let drawn = RenderSlot::new(move || {
+            boxed().modifier(sized.clone()).children(move || {
                 let (title, under) = (title.clone(), under.clone());
-                boxed().modifier(sized.clone()).children(move || {
+                floating_content(move || {
                     let (title, under) = (title.clone(), under.clone());
-                    floating_content(move || {
-                        let (title, under) = (title.clone(), under.clone());
-                        column().children(move || {
-                            dialog_heading(title.clone(), under.clone(), by, size, place)
-                                .on_close_optional(closes.then_some(on_close))
-                                .heading_shared(heading.unwrap_or_else(RenderSlot::empty));
-                            content.render();
-                            if let Some(foot) = foot {
-                                boxed()
-                                    .modifier(
-                                        Modifier::new()
-                                            .fill_max_width()
-                                            .padding(room(24.0, 12.0, 20.0, 20.0)),
-                                    )
-                                    .children_shared(foot);
-                            }
-                        });
+                    column().children(move || {
+                        dialog_heading(title.clone(), under.clone(), by, size, place)
+                            .on_close_optional(closes.then_some(on_close))
+                            .heading_shared(heading.unwrap_or_else(RenderSlot::empty));
+                        content.render();
+                        if let Some(foot) = foot {
+                            boxed()
+                                .modifier(
+                                    Modifier::new()
+                                        .fill_max_width()
+                                        .padding(room(24.0, 12.0, 20.0, 20.0)),
+                                )
+                                .children_shared(foot);
+                        }
                     });
                 });
             });
+        });
+        boxed()
+            .modifier(moved)
+            .propagate_min_constraints(true)
+            .children(move || {
+                compost_ui::scaled_box(scale()).child(move || drawn.render());
+            });
+    });
+    boxed()
+        .modifier(shaded.block_touch_propagation())
+        .children(move || {
+            let edges = Modifier::new().padding_all(edge);
             boxed()
-                .modifier(moved)
-                .propagate_min_constraints(true)
+                .modifier(Modifier::new().fill_max_size().then(edges.clone()))
+                .alignment(stands)
+                .children_shared(dialog);
+            if blurs {
+                shade_round(size.get(), shape, scrim, stands, edges)
+                    .by(by.get())
+                    .scale(scale());
+            }
+        });
+}
+
+/// Shades the room round a dialog of `shape` and `size` that stands in it by `alignment` and `under`, and is moved
+/// by `by` and drawn at `scale`. It is drawn after the dialog, for what the dialog blurs is not shaded.
+#[compost]
+pub(crate) fn shade_round(
+    size: [f32; 2],
+    shape: Shape,
+    scrim: Color,
+    alignment: Alignment,
+    under: Modifier,
+    by: Option<[f32; 2]>,
+    scale: Option<f32>,
+) {
+    let [across, tall] = size.map(Dp::from_pixels_f32);
+    let [right, down] = by
+        .unwrap_or_default()
+        .map(|by| Dp::from_pixels_f32(by.round()));
+    let clipped = Modifier::new().match_parent_size().clip_to_bounds();
+    boxed()
+        .modifier(clipped.then(under))
+        .alignment(alignment)
+        .children(move || {
+            boxed()
+                .modifier(Modifier::new().offset(right, down))
                 .children(move || {
-                    compost_ui::scaled_box(1.0 - 0.04 * (1.0 - opened.get() as f32))
-                        .child(move || drawn.render());
+                    compost_ui::scaled_box(scale.unwrap_or(1.0)).child(move || {
+                        spacer().modifier(
+                            Modifier::new().required_size(across, tall).outside_line(
+                                shape,
+                                Dp(10_000.0),
+                                scrim,
+                            ),
+                        );
+                    });
                 });
         });
 }

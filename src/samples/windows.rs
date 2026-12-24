@@ -2,11 +2,10 @@
 
 use super::{Sample, heard, nothing};
 use crate::{
-    Answer, IconSize, heads_up, prompt, second_view, view_eye,
-    BarPlace, Choice, Edge, Limits, Measure, MenuEntry, MenuItem, Tool, action_bar,
-    action_bar::hold_menu, icon_button, kit::*, menu::menu_body, number_field, one_off_panel,
-    panel, property_row, read_value, search_field, section, segmented_choice, switch_row,
-    tool_button,
+    Answer, BarPlace, Choice, Edge, IconSize, Limits, Measure, MenuEntry, MenuItem, Tool,
+    action_bar, action_bar::hold_menu, heads_up, icon_button, kit::*, menu::menu_body,
+    number_field, one_off_panel, panel, prompt, property_row, read_value, search_field,
+    second_view, section, segmented_choice, switch_row, tool_button, view_eye,
 };
 
 /// A row of a panel that holds a number.

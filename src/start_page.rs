@@ -6,9 +6,7 @@ use compost_components::{
     canvas::{CanvasPaint, CanvasPath, DrawScope, canvas},
     flow_row::flow_row,
     image::image,
-    md3::{
-        modifier::ModifierExt as _, scrollable::ScrollableController, theme::TextStyle,
-    },
+    md3::{modifier::ModifierExt as _, scrollable::ScrollableController, theme::TextStyle},
     painter::Painter,
 };
 use compost_ui::{FocusState, geometry::rotated_box, modifier::FocusModifierExt as _};
@@ -594,13 +592,11 @@ fn search_line(query: State<String>, typing: State<bool>, open_first: Callback) 
                 .style(Ditto::types().headline)
                 .color(Ditto::colors().on_surface);
             search_field(query.get(), move |asked| query.set(asked), words.search())
-                .modifier(
-                    Modifier::new()
-                        .width(Dp(240.0))
-                        .on_focus_changed(move |now: FocusState| {
-                            typing.set_if_changed(now.has_focus());
-                        }),
-                )
+                .modifier(Modifier::new().width(Dp(240.0)).on_focus_changed(
+                    move |now: FocusState| {
+                        typing.set_if_changed(now.has_focus());
+                    },
+                ))
                 .on_enter(move || open_first.call());
         });
 }

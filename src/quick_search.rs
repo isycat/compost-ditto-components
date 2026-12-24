@@ -10,6 +10,7 @@ use compost_ui::{CursorEventContent, winit::keyboard::KeyCode, winit::keyboard::
 
 use crate::{
     Handler, Scroll,
+    dialog::shade_round,
     drawing::{blurs, over_backdrop},
     field::{found, match_score},
     floating_content, keycap,
@@ -188,9 +189,6 @@ pub fn quick_search(
     if let Some(shade) = shade.filter(|_| !blurs) {
         stands = stands.background(shade);
     }
-    if blurs {
-        stands = stands.clip_to_bounds();
-    }
     let closes = on_pointer(stands, move |mut input| {
         let pressed = input.pointer_changes.iter().any(|change| {
             !change.is_consumed() && matches!(change.content, CursorEventContent::Released(_))
@@ -204,21 +202,33 @@ pub fn quick_search(
     let above = if Ditto::touch() { 16.0 } else { 80.0 };
     let placeholder = placeholder.unwrap_or_else(|| Ditto::words().search_everything());
     let quick = quick.unwrap_or_default();
-    boxed()
-        .modifier(closes.padding(room(16.0, above, 16.0, 16.0)))
-        .alignment(Alignment::TopCenter)
-        .children(move || {
-            let taken = on_pointer(Modifier::new(), |mut input| {
-                if inside(&input).is_some() {
-                    input.consume_pointer_changes();
-                }
-            });
-            quick_search_box(items.clone(), move || on_close.call(), placeholder.clone())
-                .modifier(taken)
-                .quick(quick.clone())
-                .used_optional(used)
-                .shade_optional(shade);
+    let size = remember(|| [0.0_f32; 2]);
+    let search = RenderSlot::new(move || {
+        let taken = on_pointer(Modifier::new(), |mut input| {
+            if inside(&input).is_some() {
+                input.consume_pointer_changes();
+            }
         });
+        let taken = on_size(taken, move |across, tall| {
+            size.set_if_changed([across, tall]);
+        });
+        quick_search_box(items.clone(), move || on_close.call(), placeholder.clone())
+            .modifier(taken)
+            .quick(quick.clone())
+            .used_optional(used)
+            .shaded(shade.is_some());
+    });
+    boxed().modifier(closes).children(move || {
+        let edges = Modifier::new().padding(room(16.0, above, 16.0, 16.0));
+        boxed()
+            .modifier(Modifier::new().fill_max_size().then(edges.clone()))
+            .alignment(Alignment::TopCenter)
+            .children_shared(search);
+        if let Some(shade) = shade.filter(|_| blurs) {
+            let shape = Floating::Dialog.shape();
+            shade_round(size.get(), shape, shade, Alignment::TopCenter, edges);
+        }
+    });
 }
 
 const ROW: Dp = Dp(36.0);
@@ -232,7 +242,7 @@ pub(crate) fn quick_search_box(
     modifier: Option<Modifier>,
     quick: Option<Vec<SearchItem>>,
     used: Option<SearchUse>,
-    shade: Option<Color>,
+    shaded: Option<bool>,
 ) {
     let query = remember(String::new);
     let chosen = remember(|| 0_usize);
@@ -330,7 +340,7 @@ pub(crate) fn quick_search_box(
         .fill_max_width();
     let shape = Floating::Dialog.shape();
     let grounded = if blurs() {
-        over_backdrop(sized, shape, shade)
+        over_backdrop(sized, shape, shaded.unwrap_or(false))
     } else {
         sized.floating(Floating::Dialog)
     };

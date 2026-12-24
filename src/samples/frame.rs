@@ -2,9 +2,10 @@
 
 use super::{Sample, heard, nothing, rows};
 use crate::{
-    BarPlace, Choice, Crumb, Diagrams, DocumentTab, Preset, PresetGroup, RecentDocument, StartAction, diagram, diagram_tile, start_page, Fact, History, NavPlace, Setting, SettingsPage,
-    SettingsSection, SplitPlace, TabLook, TabSet, TitleWindow, Tone, Tool, action_bar, breadcrumbs,
-    button_group, first_run, kit::*, nav_rail, preferences, split, status_line, switch, tabs,
+    BarPlace, Choice, Crumb, Diagrams, DocumentTab, Fact, History, NavPlace, Preset, PresetGroup,
+    RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, StartAction, TabLook,
+    TabSet, TitleWindow, Tone, Tool, action_bar, breadcrumbs, button_group, diagram, diagram_tile,
+    first_run, kit::*, nav_rail, preferences, split, start_page, status_line, switch, tabs,
     title_bar,
 };
 
