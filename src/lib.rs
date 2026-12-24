@@ -59,6 +59,7 @@ mod number_field;
 mod on_model_field;
 mod over_view;
 mod panel;
+mod panel_area;
 mod parameters;
 mod path_field;
 mod pick_field;
@@ -155,6 +156,7 @@ pub use number_field::{Limits, number_field};
 pub use on_model_field::{OnModelKeys, on_model_field};
 pub use over_view::{Answer, heads_up, prompt, second_view, view_eye};
 pub use panel::{Edge, one_off_panel, panel, popover};
+pub use panel_area::{PanelPlaces, PanelSpec, panel_area};
 pub use parameters::{Parameters, with_parameters};
 pub use path_field::{Reference, path_field, reference_field};
 pub use pick_field::{Pick, pick_field, picker_grid};
@@ -216,3 +218,5 @@ mod room;
 mod samples;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod window_tests;
