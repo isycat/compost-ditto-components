@@ -454,7 +454,7 @@ pub fn start_page(
     });
     let foot = foot.unwrap_or_default();
     boxed()
-        .modifier(keyed.focus_requester(page).focusable())
+        .modifier(reachable(keyed.focus_requester(page)))
         .children(move || {
             // The mark once more, large and faint, off the corner.
             let large = mark.clone();

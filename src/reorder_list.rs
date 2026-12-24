@@ -207,8 +207,8 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
             return;
         };
         // Settles where it goes, and only then is there.
-        play(millis, |time| {
-            let share = cubic(STANDARD, time / millis.max(1) as f64) as f32;
+        play(millis, |gone| {
+            let share = cubic(STANDARD, gone) as f32;
             let between = |way: usize| end.at[way] + (to[way] - end.at[way]) * share;
             up.set(Some(Up {
                 at: [between(0), between(1)],

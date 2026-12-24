@@ -113,7 +113,7 @@ pub fn slider(
     if enabled {
         let stepped = move |by: f64| on_set.call(plain((value + by * step).clamp(min, max)));
         track = on_drag(
-            on_keys(track.focus_requester(focus), move |stroke| {
+            reachable(on_keys(track.focus_requester(focus), move |stroke| {
                 let does: &dyn Fn() = match stroke.named() {
                     Some(NamedKey::ArrowRight | NamedKey::ArrowUp) => &|| stepped(1.0),
                     Some(NamedKey::ArrowLeft | NamedKey::ArrowDown) => &|| stepped(-1.0),
@@ -127,8 +127,7 @@ pub fn slider(
                     does();
                 }
                 true
-            })
-            .focusable()
+            }))
             .hover_cursor_icon(CursorIcon::Pointer),
             hears,
             None,

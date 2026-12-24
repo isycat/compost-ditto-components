@@ -133,10 +133,6 @@ fn bar_picture(bar: RenderSlot) {
                 )
                 .children_shared(bar);
             // Lies over the bar and hears nothing itself, so that a press goes to the card.
-            boxed().modifier(
-                Modifier::new()
-                    .match_parent_size()
-                    .block_touch_propagation(),
-            );
+            boxed().modifier(on_pointer(Modifier::new().match_parent_size(), |_| {}));
         });
 }

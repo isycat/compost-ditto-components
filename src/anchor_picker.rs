@@ -104,9 +104,8 @@ pub fn anchor_picker(
             on_change.call(Anchor::ALL[to]);
         }
         true
-    })
-    .focusable();
-    let grid = on_pointer_first(grid, move |input| {
+    });
+    let grid = on_pointer_first(reachable(grid), move |input| {
         shifted.set_if_changed(input.key_modifiers.shift_key());
     })
     .background_with_shape(Ditto::colors().surface_lowest, shape)

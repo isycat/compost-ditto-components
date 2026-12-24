@@ -500,8 +500,8 @@ fn pad(
             on_step.call(by.map(|by| by * times));
         }
         true
-    })
-    .focusable();
+    });
+    let keyed = reachable(keyed);
     canvas(move |scope: DrawScope| {
         let shape = round_path(&scope, corner.to_pixels_f32());
         scope.clipped(&shape, |scope| draws.call(scope.clone()));

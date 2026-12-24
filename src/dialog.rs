@@ -175,8 +175,8 @@ pub fn dialog_frame(
     let length = Ditto::motion().standard();
     launch((), async move {
         keys.request_focus();
-        play(length, |time| {
-            opened.set_if_changed(cubic(STANDARD, time / length.max(1) as f64));
+        play(length, |gone| {
+            opened.set_if_changed(cubic(STANDARD, gone));
         })
         .await;
     });
@@ -240,13 +240,13 @@ pub fn dialog_frame(
                 FocusTraversalPolicy::linear()
                     .wrap(true)
                     .tab_navigation(true),
-            )
-            .focus_requester(keys)
-            .focusable();
+            );
+        // Itself has the keys at first, and none of its buttons.
+        let itself = Modifier::new().focus_requester(keys).focusable();
         let grounded = if blurs {
-            over_backdrop(keyed, shape, true)
+            over_backdrop(itself, shape, true)
         } else {
-            keyed.floating_in(Floating::Dialog, shape)
+            itself.floating_in(Floating::Dialog, shape)
         };
         let sized = if touch {
             grounded.fill_max_width()
@@ -256,7 +256,7 @@ pub fn dialog_frame(
                 .size_in(None, Some(Dp(1400.0)), None, None)
         };
         let [across, down] = by.get().map(|by| Dp::from_pixels_f32(by.round()));
-        let moved = on_size(Modifier::new().offset(across, down), move |across, tall| {
+        let moved = on_size(keyed.offset(across, down), move |across, tall| {
             size.set_if_changed([across, tall]);
         });
         let (title, under) = (title.clone(), under.clone());

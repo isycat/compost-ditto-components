@@ -83,8 +83,8 @@ impl Shown {
 
     /// Writes over all that stands in the field with the keys.
     fn written_over(&mut self, words: &str) {
-        self.held(CTRL, |room| room.letter("a"));
-        self.typed(words);
+        self.room.written_over(words);
+        self.room.ui.frames(4);
     }
 
     fn names(&self) -> Vec<String> {
@@ -105,7 +105,7 @@ impl Shown {
     }
 
     fn says(&self, words: &str) -> bool {
-        self.room.labelled(words).is_some()
+        self.room.says(words)
     }
 
     fn click_on(&mut self, label: &str) {

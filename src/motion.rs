@@ -241,7 +241,7 @@ mod tests {
     }
 }
 
-/// Calls `shows` each frame with the milliseconds since this began, and with `millis` at the end.
+/// Calls `shows` each frame with how much of `millis` has gone, 0 to 1, and with 1 at the end.
 pub(crate) async fn play(millis: u64, shows: impl Fn(f64)) {
     if millis > 0 {
         let started = with_frame_time(|now| now).await;
@@ -253,8 +253,8 @@ pub(crate) async fn play(millis: u64, shows: impl Fn(f64)) {
             if time >= millis as f64 {
                 break;
             }
-            shows(time);
+            shows(time / millis as f64);
         }
     }
-    shows(millis as f64);
+    shows(1.0);
 }

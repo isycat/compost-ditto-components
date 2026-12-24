@@ -3,11 +3,11 @@
 use compost_components::CompostComponents;
 use compost_ui::{
     CursorEventContent, KeyboardEvent, MOUSE_POINTER_ID, PressKeyEventType, PxPosition,
-    accesskit::Node,
+    accesskit::{self, Action, Node, NodeId, Role},
     testing::UiTest,
     winit::{
         event::ElementState,
-        keyboard::{Key, ModifiersState},
+        keyboard::{Key, KeyCode, ModifiersState, NativeKeyCode, PhysicalKey},
     },
 };
 
@@ -53,8 +53,17 @@ impl Room {
     }
 
     fn button(&mut self, x: f32, y: f32, content: fn(PressKeyEventType) -> CursorEventContent) {
+        self.button_of(PressKeyEventType::Left, x, y, content);
+    }
+
+    fn button_of(
+        &mut self,
+        left: PressKeyEventType,
+        x: f32,
+        y: f32,
+        content: fn(PressKeyEventType) -> CursorEventContent,
+    ) {
         let at = PxPosition::from_f32_xy(x, y);
-        let left = PressKeyEventType::Left;
         match content(left) {
             CursorEventContent::Pressed(_) => self.ui.pointer_press(MOUSE_POINTER_ID, at, left),
             _ => self.ui.pointer_release(MOUSE_POINTER_ID, at, left),
@@ -75,6 +84,20 @@ impl Room {
     /// A click here, long enough after the last to be no double one.
     pub(crate) fn click(&mut self, x: f32, y: f32) {
         self.wait(400);
+        self.press(x, y);
+        self.let_go(x, y);
+    }
+
+    /// A click of another button than the left.
+    pub(crate) fn click_with(&mut self, button: PressKeyEventType, x: f32, y: f32) {
+        self.move_to(x, y);
+        self.button_of(button, x, y, CursorEventContent::Pressed);
+        self.button_of(button, x, y, CursorEventContent::Released);
+        self.ui.frames(2);
+    }
+
+    pub(crate) fn double_click(&mut self, x: f32, y: f32) {
+        self.click(x, y);
         self.press(x, y);
         self.let_go(x, y);
     }
@@ -111,6 +134,7 @@ impl Room {
         for state in [ElementState::Pressed, ElementState::Released] {
             let event = KeyboardEvent {
                 logical_key: Key::Character(letter.into()),
+                physical_key: digit(letter),
                 text: Some(letter.to_owned()),
                 ..KeyboardEvent::named(NamedKey::F35, state)
             };
@@ -130,6 +154,16 @@ impl Room {
         self.ui.frames(2);
     }
 
+    /// Writes over all that stands in the field with the keys.
+    pub(crate) fn written_over(&mut self, words: &str) {
+        self.holding(ModifiersState::CONTROL, |room| room.letter("a"));
+        self.typed(words);
+    }
+
+    pub(crate) fn says(&self, words: &str) -> bool {
+        self.labelled(words).is_some()
+    }
+
     /// What a screen reader is given with this label.
     pub(crate) fn labelled(&self, label: &str) -> Option<Node> {
         let tree = self.ui.accessibility_snapshot()?;
@@ -138,11 +172,56 @@ impl Room {
             .find(|node| node.label() == Some(label) || node.value() == Some(label))
     }
 
+    /// What has the keys or can take them, and holds this label.
+    fn holder(&self, label: &str) -> (NodeId, accesskit::Rect) {
+        let [x, y] = self.middle(label).map(f64::from);
+        let tree = self.ui.accessibility_snapshot().expect("a tree");
+        let round = (tree.nodes.iter())
+            .filter(|(_, node)| node.supports_action(Action::Focus))
+            .filter_map(|(id, node)| Some((*id, node.bounds()?)))
+            .filter(|(_, at)| (at.x0..at.x1).contains(&x) && (at.y0..at.y1).contains(&y));
+        let size = |at: &accesskit::Rect| (at.x1 - at.x0) * (at.y1 - at.y0);
+        round
+            .min_by(|(_, one), (_, other)| size(one).total_cmp(&size(other)))
+            .unwrap_or_else(|| panic!("nothing round {label:?} takes the keys"))
+    }
+
+    /// Clicks what has this name and is no field, where a field beside it is called the same.
+    pub(crate) fn press_button(&mut self, label: &str) {
+        let tree = self.ui.accessibility_snapshot().expect("a tree");
+        let at = (tree.nodes.iter())
+            .find(|(_, node)| node.label() == Some(label) && node.role() != Role::TextInput)
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| panic!("no button is called {label:?}, only {:?}", self.words()));
+        self.click(at.x0 as f32 + 4.0, at.y0 as f32 + 4.0);
+    }
+
+    /// Clicks this far from the corner of what is pressed as `label`.
+    pub(crate) fn click_in(&mut self, label: &str, across: f32, down: f32) {
+        let (_, at) = self.holder(label);
+        self.click(at.x0 as f32 + across, at.y0 as f32 + down);
+    }
+
+    /// Gives the keys to what has this label, as a screen reader does.
+    pub(crate) fn focus_on(&mut self, label: &str) {
+        let (id, _) = self.holder(label);
+        assert!(self.ui.accessibility_action(id, Action::Focus));
+        self.ui.frames(2);
+    }
+
+    fn words(&self) -> Vec<String> {
+        let tree = self.ui.accessibility_snapshot();
+        let nodes = tree.into_iter().flat_map(|tree| tree.nodes);
+        let said = nodes
+            .map(|(_, node)| format!("{:?} {:?} {:?}", node.role(), node.label(), node.value()));
+        said.collect()
+    }
+
     /// The middle of what has this label.
     pub(crate) fn middle(&self, label: &str) -> [f32; 2] {
         let node = self
             .labelled(label)
-            .unwrap_or_else(|| panic!("nothing says {label:?}"));
+            .unwrap_or_else(|| panic!("nothing says {label:?}, only {:?}", self.words()));
         let bounds = node.bounds().expect("a place");
         [
             f64::midpoint(bounds.x0, bounds.x1) as f32,
@@ -154,6 +233,17 @@ impl Room {
         let [x, y] = self.middle(label);
         self.click(x, y);
     }
+}
+
+/// The key a digit stands on, for what goes by that and not by what it writes.
+fn digit(letter: &str) -> PhysicalKey {
+    let code = match letter {
+        "1" => KeyCode::Digit1,
+        "2" => KeyCode::Digit2,
+        "3" => KeyCode::Digit3,
+        _ => return PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+    };
+    PhysicalKey::Code(code)
 }
 
 /// Notes down what is heard.

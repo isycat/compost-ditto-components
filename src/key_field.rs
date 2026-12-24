@@ -72,9 +72,8 @@ pub fn key_field(
         delay(BETWEEN).await;
         keep.call(vec![chord]);
     });
-    let mut heard = named(Modifier::new().width(width), name)
-        .focus_requester(focus)
-        .on_focus_changed(move |now: compost_ui::FocusState| {
+    let mut heard = named(Modifier::new().width(width), name).on_focus_changed(
+        move |now: compost_ui::FocusState| {
             if now.has_focus() || !listening.get() {
                 return;
             }
@@ -82,7 +81,8 @@ pub fn key_field(
                 Some(chord) => keep.call(vec![chord]),
                 None => listening.set(false),
             }
-        });
+        },
+    );
     heard = on_keys_first(heard, move |stroke| {
         if !listening.get() {
             return false;
@@ -116,6 +116,7 @@ pub fn key_field(
         }),
         enabled,
         interaction_state: Some(source),
+        focus_requester: Some(focus),
         ..ClickableArgs::default()
     });
     let ring = if listening.get() {

@@ -633,7 +633,7 @@ pub fn table<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
                     .horizontal_scroll(across)
                     .focus_requester(desk.keys.get());
                 column()
-                    .modifier(on_keys(stands, move |stroke| desk.hears(stroke)).focusable())
+                    .modifier(reachable(on_keys(stands, move |stroke| desk.hears(stroke))))
                     .children(move || {
                         heads(state, columns.clone(), desk);
                         table_rows(desk, list).menu_optional(menu);

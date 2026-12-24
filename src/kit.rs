@@ -91,6 +91,16 @@ pub(crate) fn named(under: Modifier, name: impl Into<String>) -> Modifier {
     })
 }
 
+/// Tab and a screen reader come to it.
+pub(crate) fn reachable(under: Modifier) -> Modifier {
+    under
+        .semantics(SemanticsArgs {
+            focusable: true,
+            ..with_what_is_within()
+        })
+        .focusable()
+}
+
 /// Several of which one is chosen, for a screen reader.
 pub(crate) fn choice_group(under: Modifier, role: Role) -> Modifier {
     under.semantics(SemanticsArgs {

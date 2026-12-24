@@ -437,7 +437,7 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
     });
     let keys = walk.keys.get();
     let stands = modifier.unwrap_or_default().focus_requester(keys);
-    let keyed = on_keys(stands, move |stroke| walk.hears(stroke)).focusable();
+    let keyed = reachable(on_keys(stands, move |stroke| walk.hears(stroke)));
     let cleared = on_tap(keyed, move || {
         keys.request_focus();
         on_choose.call(HashSet::new());

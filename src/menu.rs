@@ -220,7 +220,8 @@ pub fn context_menu(
     content: RenderSlot,
     modifier: Option<Modifier>,
 ) {
-    let open = remember(|| None::<([i32; 2], Vec<MenuEntry>)>);
+    let open = remember(|| None::<[i32; 2]>);
+    let times = remember(|| 0_u32);
     let heard = on_pointer(modifier.unwrap_or_default(), move |mut input| {
         let Some(at) = inside(&input) else { return };
         let pressed = input.pointer_changes.iter().any(|change| {
@@ -232,11 +233,8 @@ pub fn context_menu(
         });
         if pressed {
             input.consume_pointer_changes();
-            let entries = entries.call(());
-            open.set(
-                (!entries.is_empty())
-                    .then(|| ([at.x.round() as i32, at.y.round() as i32], entries)),
-            );
+            times.set(times.get().wrapping_add(1));
+            open.set(Some([at.x.round() as i32, at.y.round() as i32]));
         }
     });
     boxed()
@@ -244,14 +242,18 @@ pub fn context_menu(
         .propagate_min_constraints(true)
         .children(move || {
             content.render();
-            if let Some((at, entries)) = open.get() {
-                key(at, || {
-                    menu_popup(
-                        AtPoint(at),
-                        move || open.set(None),
-                        entries,
-                        move || open.set(None),
-                    );
+            if let Some(at) = open.get() {
+                key(times.get(), || {
+                    // Listed as it is pressed, and not again while it stands open.
+                    let entries = remember(|| entries.call(())).get();
+                    if !entries.is_empty() {
+                        menu_popup(
+                            AtPoint(at),
+                            move || open.set(None),
+                            entries,
+                            move || open.set(None),
+                        );
+                    }
                 });
             }
         });
@@ -547,7 +549,7 @@ pub(crate) fn menu_body(
         let keyed = if searched {
             on_keys_first(framed, hears)
         } else {
-            on_keys(framed, hears).focusable()
+            reachable(on_keys(framed, hears))
         };
         let entries = entries.clone();
         column().modifier(keyed).children(move || {

@@ -79,20 +79,20 @@ fn passing_word(status: Status, word: String) {
             shown.set(1.0);
             scale.set(1.0);
         } else {
-            play(IN, |time| {
-                shown.set(ease(time / IN as f64));
-                let (rise, fall) = (IN as f64 * 2.0 / 3.0, IN as f64 / 3.0);
-                scale.set(if time < rise {
-                    0.85 + 0.21 * ease(time / rise)
+            play(IN, |gone| {
+                shown.set(ease(gone));
+                let (rise, fall) = (2.0 / 3.0, 1.0 / 3.0);
+                scale.set(if gone < rise {
+                    0.85 + 0.21 * ease(gone / rise)
                 } else {
-                    1.06 - 0.06 * ease((time - rise) / fall)
+                    1.06 - 0.06 * ease((gone - rise) / fall)
                 });
             })
             .await;
         }
         delay(std::time::Duration::from_millis(HOLDS)).await;
-        play(if still { 0 } else { OUT }, |time| {
-            shown.set(1.0 - ease(time / OUT as f64));
+        play(if still { 0 } else { OUT }, |gone| {
+            shown.set(1.0 - ease(gone));
         })
         .await;
         if status.said.get() == said {

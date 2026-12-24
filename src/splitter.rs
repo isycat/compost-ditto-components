@@ -116,7 +116,7 @@ pub fn splitter(
                 }
                 true
             });
-            spacer().modifier(on_drag(keyed.focusable(), hears, None));
+            spacer().modifier(on_drag(reachable(keyed), hears, None));
         });
 }
 

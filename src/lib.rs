@@ -173,11 +173,17 @@ pub use typed::OnKey;
 pub use words::{DittoWords, English};
 
 #[cfg(test)]
+mod fields_tests;
+#[cfg(test)]
 mod files_tests;
+#[cfg(test)]
+mod frame_tests;
 #[cfg(test)]
 mod gallery;
 #[cfg(test)]
 mod lists_tests;
+#[cfg(test)]
+mod popups_tests;
 #[cfg(test)]
 mod room;
 #[cfg(any(test, feature = "samples"))]

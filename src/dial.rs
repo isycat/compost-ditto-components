@@ -149,9 +149,8 @@ pub fn dial(
                 on_set.call(wrapped(degrees + by, turns));
             }
             true
-        })
-        .focusable();
-        face = on_drag(face, hears, Some(back));
+        });
+        face = on_drag(reachable(face), hears, Some(back));
     }
     let colors = Ditto::colors();
     canvas(move |scope: DrawScope| {
@@ -210,5 +209,20 @@ fn wrapped(angle: f64, turns: bool) -> f64 {
         angle
     } else {
         angle.rem_euclid(360.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_holds_at_fifteen_and_counts_on_past_a_turn() {
+        assert_eq!(held_at(43.2), 45.0);
+        assert_eq!(held_at(40.4), 40.0);
+        assert_eq!(turned_to(355.0, 10.0), 370.0);
+        assert_eq!(turned_to(3.0, 355.0), -5.0);
+        assert_eq!(pointed_at([0.0, -10.0], Zero::Right, false), 90.0);
+        assert_eq!(pointed_at([10.0, 0.0], Zero::Up, true), 90.0);
     }
 }
