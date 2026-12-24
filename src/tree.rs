@@ -567,10 +567,10 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
     };
     let presses = Presses::remember();
     let (chooses, enters, menus) = (own.clone(), own.clone(), own.clone());
-    let look = compost_foundation::modifier::SemanticsArgs {
+    let look = SemanticsArgs {
         role: Some(Role::Button),
         selected: Some(chosen),
-        ..Default::default()
+        ..with_what_is_within()
     };
     let stands = Modifier::new()
         .fill_max_width()

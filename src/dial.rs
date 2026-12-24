@@ -135,7 +135,7 @@ pub fn dial(
     let mut face = focus_ring(seen, Shape::Ellipse, focus).semantics(SemanticsArgs {
         label: Some(name),
         state_description: Some(format!("{}°", written_number(shown, 1))),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     });
     if enabled {
         face = on_keys(face.focus_requester(focus), move |stroke| {

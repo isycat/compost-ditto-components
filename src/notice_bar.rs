@@ -88,7 +88,7 @@ pub fn notice_bar(
         } else {
             Live::Polite
         }),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     });
     let said = Said {
         words,
@@ -272,7 +272,7 @@ pub fn progress_bar(progress: Progress, modifier: Option<Modifier>) {
                 role: Some(Role::ProgressIndicator),
                 numeric_value: share.map(f64::from),
                 numeric_range: share.map(|_| (0.0, 1.0)),
-                ..SemanticsArgs::default()
+                ..with_what_is_within()
             }),
     );
 }

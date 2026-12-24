@@ -83,7 +83,7 @@ pub fn anchor_picker(
     let grid = focus_ring(Modifier::new(), shape, focus).semantics(SemanticsArgs {
         label: Some(name),
         state_description: Some(said.clone()),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     });
     let grid = on_keys(grid.focus_requester(focus), move |stroke| {
         let from = at.unwrap_or(Anchor::Centre) as usize;

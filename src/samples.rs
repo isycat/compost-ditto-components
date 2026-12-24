@@ -9,6 +9,7 @@ mod fields;
 mod files;
 mod frame;
 mod lists;
+pub(crate) mod memory_disk;
 mod popups;
 mod windows;
 

@@ -557,6 +557,7 @@ pub(crate) fn typed_text(
         .modifier(heard)
         .enabled(enabled.unwrap_or(true))
         .single_line(single_line)
+        .leave_on_press_outside(false)
         .on_change(|text| text)
         .on_value_change(move |now| typing.heard(now))
         .min_width(Dp::ZERO)

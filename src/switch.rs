@@ -36,7 +36,7 @@ fn toggled(under: Modifier, name: Option<String>, on: Marked) -> Modifier {
             Marked::Off => Toggled::False,
             Marked::Mixed => Toggled::Mixed,
         }),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     })
 }
 

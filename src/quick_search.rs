@@ -542,14 +542,14 @@ mod tests {
 
     #[test]
     fn what_is_run_more_stands_first_among_equals() {
-        let items = ["Export", "Extrude"].map(|name| SearchItem::new(name, || {}));
+        let items = ["Export", "Extend"].map(|name| SearchItem::new(name, || {}));
         let names = |used: &str| -> Vec<_> {
             (ranked(&items, "ex", &self::used(used)).into_iter())
                 .map(|item| item.name)
                 .collect()
         };
-        assert_eq!(names(""), ["Export", "Extrude"]);
-        assert_eq!(names("3|Extrude\n1|Export"), ["Extrude", "Export"]);
+        assert_eq!(names(""), ["Export", "Extend"]);
+        assert_eq!(names("3|Extend\n1|Export"), ["Extend", "Export"]);
     }
 
     #[test]

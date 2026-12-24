@@ -382,7 +382,7 @@ pub(crate) fn number_box(
             sized = sized.semantics(SemanticsArgs {
                 numeric_value: Some(shown),
                 numeric_range: Some((limits.min, limits.max)),
-                ..SemanticsArgs::default()
+                ..with_what_is_within()
             });
         }
         let ring = Ring::of(wrong, typing.focused(), pointed || dragged.get().is_some());

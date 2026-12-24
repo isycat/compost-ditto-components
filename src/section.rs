@@ -194,7 +194,7 @@ fn foldable(
             })
             .semantics(SemanticsArgs {
                 state_description: Some(says.clone()),
-                ..SemanticsArgs::default()
+                ..with_what_is_within()
             });
             let (name, summary) = (name.clone(), summary.clone());
             row()

@@ -26,6 +26,8 @@ mod drop_target;
 mod empty_state;
 mod escapes;
 mod field;
+mod file_browser;
+mod file_picker;
 mod file_types_bar;
 mod first_run;
 mod fonts;
@@ -108,6 +110,10 @@ pub use escapes::Escapes;
 pub use field::{
     EnterIn, Shared, field, match_score, matched, read_value, search_field, text_area,
 };
+pub use file_browser::{
+    Disk, FileBrowser, FileChoice, FileEntry, FileKind, FileOrder, FilePlace, Looked, Usual,
+};
+pub use file_picker::{FileWork, file_picker};
 pub use file_types_bar::file_types_bar;
 pub use first_run::{BarFill, first_run};
 pub use fonts::DittoFonts;
@@ -166,6 +172,8 @@ pub use tree::{TreeItem, tree};
 pub use typed::OnKey;
 pub use words::{DittoWords, English};
 
+#[cfg(test)]
+mod files_tests;
 #[cfg(test)]
 mod gallery;
 #[cfg(test)]

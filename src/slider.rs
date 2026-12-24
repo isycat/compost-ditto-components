@@ -108,7 +108,7 @@ pub fn slider(
         label: Some(name),
         numeric_value: Some(shown),
         numeric_range: Some((min, max)),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     });
     if enabled {
         let stepped = move |by: f64| on_set.call(plain((value + by * step).clamp(min, max)));

@@ -75,11 +75,19 @@ pub(crate) const fn room(left: f64, top: f64, right: f64, bottom: f64) -> Paddin
     Padding::new(Dp(left), Dp(top), Dp(right), Dp(bottom))
 }
 
+/// Semantics that leave a screen reader what is within: unless told so, they stand in its place.
+pub(crate) fn with_what_is_within() -> SemanticsArgs {
+    SemanticsArgs {
+        merge_descendants: true,
+        ..SemanticsArgs::default()
+    }
+}
+
 /// What a screen reader calls something.
 pub(crate) fn named(under: Modifier, name: impl Into<String>) -> Modifier {
     under.semantics(SemanticsArgs {
         label: Some(name.into()),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     })
 }
 
@@ -87,7 +95,7 @@ pub(crate) fn named(under: Modifier, name: impl Into<String>) -> Modifier {
 pub(crate) fn choice_group(under: Modifier, role: Role) -> Modifier {
     under.semantics(SemanticsArgs {
         role: Some(role),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     })
 }
 

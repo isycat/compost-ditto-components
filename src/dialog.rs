@@ -333,11 +333,10 @@ pub(crate) fn shade_round(
                 .children(move || {
                     compost_ui::scaled_box(scale.unwrap_or(1.0)).child(move || {
                         spacer().modifier(
-                            Modifier::new().required_size(across, tall).outside_line(
-                                shape,
-                                Dp(10_000.0),
-                                scrim,
-                            ),
+                            Modifier::new()
+                                .required_size(across, tall)
+                                .outside_line(shape, Dp(10_000.0), scrim)
+                                .outside_line(shape, Dp(1.0), Ditto::colors().line),
                         );
                     });
                 });

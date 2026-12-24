@@ -334,7 +334,7 @@ pub(crate) fn pressed_field(
                 .semantics(SemanticsArgs {
                     label: Some(name.clone()),
                     state_description: Some(value.clone()),
-                    ..SemanticsArgs::default()
+                    ..with_what_is_within()
                 }),
                 move |stroke| {
                     stroke.down()

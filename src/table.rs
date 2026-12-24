@@ -912,7 +912,7 @@ fn table_row<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
         .semantics(SemanticsArgs {
             selected: Some(chosen),
             role: Some(Role::Row),
-            ..SemanticsArgs::default()
+            ..with_what_is_within()
         })
         .hoverable(source, true)
         .background(ground);

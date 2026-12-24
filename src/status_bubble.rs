@@ -117,7 +117,7 @@ fn ease(at: f64) -> f64 {
 pub(crate) fn status_word(word: String, modifier: Option<Modifier>) {
     let spoken = modifier.unwrap_or_default().semantics(SemanticsArgs {
         live: Some(Live::Polite),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     });
     boxed()
         .modifier(spoken.floating_in(Floating::Tooltip, Shape::CAPSULE))

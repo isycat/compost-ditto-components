@@ -363,7 +363,7 @@ pub struct PresetGroup {
 fn heading(under: Modifier, level: u32) -> Modifier {
     under.semantics(SemanticsArgs {
         heading_level: Some(level),
-        ..SemanticsArgs::default()
+        ..with_what_is_within()
     })
 }
 

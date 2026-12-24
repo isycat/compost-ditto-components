@@ -132,7 +132,7 @@ pub(crate) fn icon_button_face(face: Face, pressed: Modifier) {
     let modifier = if face.on {
         pressed.semantics(SemanticsArgs {
             selected: Some(true),
-            ..SemanticsArgs::default()
+            ..with_what_is_within()
         })
     } else {
         pressed
