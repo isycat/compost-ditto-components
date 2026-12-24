@@ -1,0 +1,433 @@
+//! One choice from a list.
+
+use compost_foundation::modifier::ClickableArgs;
+use compost_ui::{
+    modifier::{CursorModifierExt as _, FocusModifierExt as _},
+    popup::popup,
+    winit::window::CursorIcon,
+};
+
+use crate::{
+    Along, Handler, MenuEntry, MenuItem, Side,
+    field::{match_score, search_field, with_reason},
+    frame::{Ring, field_frame},
+    kit::*,
+    menu::menu_body,
+    place::Beside,
+    typed::OnKey,
+};
+
+/// One of a [`select_field`]'s options.
+#[derive(Clone, PartialEq)]
+pub struct Pickable<T> {
+    /// What it stands for.
+    pub value: T,
+    /// Its name.
+    pub name: String,
+    /// Its picture.
+    pub icon: Option<Symbol>,
+    /// More of it, at the right.
+    pub detail: String,
+    /// Heads those that share it, in the order they come.
+    pub group: String,
+    /// What it looks like, where that says more than an icon: a line's style, a swatch.
+    pub picture: Option<Handler>,
+    /// Its name in its own face, for a font.
+    pub font: Option<&'static str>,
+    /// Whether it can be chosen.
+    pub enabled: bool,
+}
+
+impl<T> Pickable<T> {
+    /// `value`, by its `name`.
+    pub fn new(value: T, name: impl Into<String>) -> Self {
+        Self {
+            value,
+            name: name.into(),
+            icon: None,
+            detail: String::new(),
+            group: String::new(),
+            picture: None,
+            font: None,
+            enabled: true,
+        }
+    }
+
+    /// Its picture.
+    pub fn icon(mut self, icon: Symbol) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// More of it, at the right.
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    /// What it stands under.
+    pub fn group(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
+    }
+
+    /// What it looks like.
+    pub fn picture(mut self, draws: impl Fn() + 'static) -> Self {
+        self.picture = Some(Handler::new(move |()| draws()));
+        self
+    }
+
+    /// Its name in a face of its own.
+    pub fn font(mut self, family: &'static str) -> Self {
+        self.font = Some(family);
+        self
+    }
+
+    /// Whether it can be chosen.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+const MOST_UNSEARCHED: usize = 12;
+
+/// # select_field
+///
+/// One choice from a list, for three or more that don't fit side by side.
+///
+/// Up and Down change it without opening, letters jump to a match, and past twelve options a search stands over them.
+///
+/// ## Parameters
+///
+/// - `options` — what there is to choose.
+/// - `chosen` — the one that stands; none where nothing is, or the things chosen disagree.
+/// - `on_choose` — takes the one chosen.
+/// - `name` — what it is called, for who cannot see its label.
+/// - `modifier` — layout around it.
+/// - `placeholder` — what shows where nothing is chosen.
+/// - `enabled` — whether it can be opened.
+/// - `error` — what is wrong with the one that stands.
+/// - `on_preview` — hears the option lit while the list is open, to show it before it is chosen, and none as it closes
+///   without a choice.
+/// - `search` — what its search says is searched.
+/// - `actions` — stand last, after a line: New, Load from file….
+#[compost]
+pub fn select_field<T: Clone + PartialEq + 'static>(
+    options: Vec<Pickable<T>>,
+    #[prop(into)] chosen: crate::Shared<T>,
+    on_choose: CallbackWith<T>,
+    #[prop(into)] name: String,
+    modifier: Option<Modifier>,
+    #[prop(into)] placeholder: Option<String>,
+    enabled: Option<bool>,
+    #[prop(into)] error: Option<String>,
+    on_preview: Option<CallbackWith<Option<T>>>,
+    #[prop(into)] search: Option<String>,
+    actions: Option<Vec<MenuItem>>,
+) {
+    let chosen = chosen.same();
+    let at = chosen
+        .as_ref()
+        .and_then(|chosen| options.iter().position(|option| option.value == *chosen));
+    let now = at.map(|at| options[at].clone());
+    let search = search.unwrap_or_else(|| Ditto::words().search());
+    let actions = actions.unwrap_or_default();
+    let listed = options.clone();
+    let opened = Handler::new(move |opened: Opened| {
+        select_menu(
+            listed.clone(),
+            on_choose,
+            search.clone(),
+            actions.clone(),
+            opened,
+        )
+        .chosen_optional(chosen.clone())
+        .on_preview_optional(on_preview);
+    });
+    let keyed = OnKey::new(move |stroke| {
+        let count = options.len();
+        let can = |&index: &usize| options[index].enabled;
+        let to = match (stroke.named(), stroke.letter()) {
+            (Some(NamedKey::ArrowDown), _) => (at.map_or(0, |at| at + 1)..count).find(can),
+            (Some(NamedKey::ArrowUp), _) => (0..at.unwrap_or(0)).rev().find(can),
+            (None, Some(letter)) => {
+                let letter = letter.to_lowercase().to_string();
+                (0..count)
+                    .map(|on| (at.map_or(0, |at| at + 1) + on) % count)
+                    .filter(|&index| options[index].name.to_lowercase().starts_with(&letter))
+                    .find(can)
+            }
+            _ => return false,
+        };
+        if let Some(to) = to {
+            on_choose.call(options[to].value.clone());
+        }
+        true
+    });
+    let shown = now.as_ref().map(|now| now.name.clone()).unwrap_or_default();
+    pressed_field(name, shown, opened)
+        .modifier(modifier.unwrap_or_default())
+        .enabled(enabled.unwrap_or(true))
+        .error_optional(error)
+        .symbol_optional(now.as_ref().and_then(|now| now.icon))
+        .picture_optional(now.as_ref().and_then(|now| now.picture.clone()))
+        .font_optional(now.as_ref().and_then(|now| now.font))
+        .placeholder(placeholder.unwrap_or_default())
+        .on_key(keyed);
+}
+
+#[compost]
+fn select_menu<T: Clone + PartialEq + 'static>(
+    options: Vec<Pickable<T>>,
+    on_choose: CallbackWith<T>,
+    search: String,
+    actions: Vec<MenuItem>,
+    opened: Opened,
+    chosen: Option<T>,
+    on_preview: Option<CallbackWith<Option<T>>>,
+) {
+    let close = opened.close;
+    let query = remember(String::new);
+    let asked = query.get();
+    let blank = asked.trim().is_empty();
+    let shown = if blank {
+        options.clone()
+    } else {
+        ranked(&options, &asked, |option| &option.name)
+    };
+    let mut entries = Vec::new();
+    let mut group = String::new();
+    for option in &shown {
+        if blank && option.group != group {
+            group.clone_from(&option.group);
+            if !group.is_empty() {
+                entries.push(MenuEntry::Heading(group.clone()));
+            }
+        }
+        let value = option.value.clone();
+        let mut item = MenuItem::new(option.name.clone(), move || on_choose.call(value.clone()))
+            .keys(option.detail.clone())
+            .checked(chosen.as_ref() == Some(&option.value))
+            .enabled(option.enabled);
+        item.icon = option.icon;
+        item.picture.clone_from(&option.picture);
+        item.font = option.font;
+        if let Some(on_preview) = on_preview {
+            let value = option.value.clone();
+            item = item.on_lit(move || on_preview.call(Some(value.clone())));
+        }
+        entries.push(item.into());
+    }
+    if shown.is_empty() {
+        entries.push(MenuEntry::Heading(Ditto::words().nothing_by_that_name()));
+    }
+    if !actions.is_empty() {
+        entries.push(MenuEntry::Line);
+        entries.extend(actions.into_iter().map(MenuEntry::from));
+    }
+    let at = entries
+        .iter()
+        .position(|entry| matches!(entry, MenuEntry::Item(item) if item.checked));
+    let focus = remember(FocusRequester::new).get();
+    let searched = options.len() > MOST_UNSEARCHED;
+    launch((), async move {
+        if !searched {
+            focus.request_focus();
+        }
+    });
+    let body = menu_body(entries, close)
+        .modifier(Modifier::new().focus_requester(focus))
+        .least(opened.width)
+        .most(12)
+        .lit_optional(if blank { at } else { Some(0) })
+        .on_leave(move || {
+            if let Some(on_preview) = on_preview {
+                on_preview.call(None);
+            }
+            close.call();
+        });
+    if searched {
+        body.head(move || {
+            search_field(query.get(), move |asked| query.set(asked), search.clone())
+                .modifier(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding(room(0.0, 0.0, 0.0, 4.0)),
+                )
+                .focused(true);
+        });
+    }
+}
+
+/// Those of `all` whose name has the letters of `query`, best first.
+pub(crate) fn ranked<T: Clone>(all: &[T], query: &str, name: impl Fn(&T) -> &str) -> Vec<T> {
+    let mut found: Vec<(i32, &T)> = all
+        .iter()
+        .filter_map(|one| Some((match_score(name(one), query)?, one)))
+        .collect();
+    found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    found.into_iter().map(|(_, one)| one.clone()).collect()
+}
+
+/// What a [`pressed_field`] opens, told how wide the field is and what closes it.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Opened {
+    pub width: Dp,
+    pub close: Callback,
+}
+
+/// A field that is pressed rather than typed in, with what it opens under it: it has the arrow, and the ring while that
+/// is open. `ground` fills the whole field, its text then black or white on it, whichever reads.
+#[compost]
+pub(crate) fn pressed_field(
+    name: String,
+    value: String,
+    opened: Handler<Opened>,
+    modifier: Option<Modifier>,
+    enabled: Option<bool>,
+    error: Option<String>,
+    symbol: Option<Symbol>,
+    picture: Option<Handler>,
+    font: Option<&'static str>,
+    placeholder: Option<String>,
+    arrow: Option<bool>,
+    on_key: Option<OnKey>,
+    trail: Option<RenderSlot>,
+    ground: Option<Color>,
+    side: Option<Side>,
+    gap: Option<Dp>,
+) {
+    let enabled = enabled.unwrap_or(true);
+    let arrow = arrow.unwrap_or(true);
+    let open = remember(|| false);
+    let width = remember(|| 0.0_f32);
+    let source = remember(InteractionState::new);
+    let focus = remember(FocusRequester::new).get();
+    let wrong = error.is_some();
+    let ink = ground.map(|ground| {
+        if luminance(ground) > 0.35 {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        }
+    });
+    let close = Callback::new(move || {
+        open.set_if_changed(false);
+    });
+    let place = Beside {
+        side: side.unwrap_or(Side::Below),
+        along: Along::Start,
+        gap: gap.unwrap_or(Dp(4.0)),
+        margin: Dp::ZERO,
+    };
+    let said = placeholder.unwrap_or_default();
+    with_reason(move || {
+        let (name, value, said) = (name.clone(), value.clone(), said.clone());
+        let (on_key, opened, picture) = (on_key.clone(), opened.clone(), picture.clone());
+        boxed().children(move || {
+            let on_key = on_key.clone();
+            let mut heard = on_keys(
+                on_size(Modifier::new().fill_max_width(), move |across, _| {
+                    width.set_if_changed(across);
+                })
+                .semantics(SemanticsArgs {
+                    label: Some(name.clone()),
+                    state_description: Some(value.clone()),
+                    ..SemanticsArgs::default()
+                }),
+                move |stroke| {
+                    stroke.down()
+                        && !open.get()
+                        && on_key.as_ref().is_some_and(|on_key| on_key.call(stroke))
+                },
+            );
+            if enabled {
+                heard = heard.hover_cursor_icon(CursorIcon::Pointer);
+            }
+            let heard = heard.clickable(ClickableArgs {
+                on_click: Callback::new(move || {
+                    if open.get() {
+                        close.call();
+                    } else {
+                        open.set(true);
+                    }
+                }),
+                enabled,
+                role: Some(Role::ComboBox),
+                interaction_state: Some(source),
+                focus_requester: Some(focus),
+                ..ClickableArgs::default()
+            });
+            let quiet = Ditto::colors().on_surface_variant;
+            let ring = Ring::of(
+                wrong,
+                open.get() || focus.is_focus_visible(),
+                source.with(InteractionState::is_hovered),
+            );
+            let (value, said, picture) = (value.clone(), said.clone(), picture.clone());
+            field_frame(ring, move || {
+                let empty = value.is_empty();
+                let words = if !empty {
+                    value.clone()
+                } else if !said.is_empty() {
+                    said.clone()
+                } else {
+                    Ditto::words().mixed()
+                };
+                let mut style = Ditto::types().body;
+                if font.is_some() {
+                    style.font_family = font;
+                }
+                text(words)
+                    .modifier(Modifier::new().weight(1.0))
+                    .style(style)
+                    .color(ink.unwrap_or(if empty {
+                        quiet
+                    } else {
+                        Ditto::colors().on_surface
+                    }));
+            })
+            .modifier(heard)
+            .enabled(enabled)
+            .ground(ground.unwrap_or(Ditto::colors().well))
+            .lead(move || {
+                if let Some(picture) = &picture {
+                    picture.call(());
+                }
+                if let Some(symbol) = symbol {
+                    icon(symbol).size(Ditto::sizes().small_icon).tint(quiet);
+                }
+            })
+            .trail(move || {
+                if let Some(trail) = trail {
+                    trail.render();
+                }
+                if arrow {
+                    icon(DittoIcons::KEYBOARD_ARROW_DOWN)
+                        .size(Dp(if Ditto::touch() { 20.0 } else { 14.0 }))
+                        .tint(ink.unwrap_or(quiet));
+                }
+            });
+            if open.get() {
+                let opened = opened.clone();
+                popup(place)
+                    .isolate_keyboard_input(true)
+                    .on_dismiss_request(move || close.call())
+                    .child(move || {
+                        opened.call(Opened {
+                            width: Dp::from_pixels_f32(width.get()),
+                            close,
+                        });
+                    });
+            }
+        });
+    })
+    .reason_optional(error)
+    .modifier(modifier.unwrap_or_default());
+}
+
+/// How bright a colour is, 0 to 1.
+pub(crate) fn luminance(color: Color) -> f32 {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+}

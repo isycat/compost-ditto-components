@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use compost_components::canvas::TextMeasurer;
 pub(crate) use compost_components::{
     alignment::{Alignment, CrossAxisAlignment, MainAxisAlignment},
     boxed::boxed,
@@ -17,7 +18,7 @@ pub(crate) use compost_foundation::{
 };
 pub(crate) use compost_ui::{
     Callback, CallbackWith, Color, Dp, FocusRequester, Modifier, RenderSlot, State,
-    accesskit::Role, compost, key, launch, remember, time::delay,
+    accesskit::Role, compost, key, launch, remember, remember_with_key, time::delay,
 };
 use compost_ui::{
     CursorEventContent, KeyboardEvent, KeyboardInput, LayoutCoordinates, PointerInput,
@@ -260,4 +261,42 @@ pub(crate) fn middle_pressed(under: Modifier, press: Callback) -> Modifier {
             }
         }
     })
+}
+
+/// Whether a line of text has more to say than shows.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Cut {
+    given: State<f32>,
+    measurer: State<TextMeasurer>,
+}
+
+impl Cut {
+    pub(crate) fn remember() -> Self {
+        Self {
+            given: remember(|| f32::INFINITY),
+            measurer: remember(TextMeasurer::default),
+        }
+    }
+
+    /// Whether `words` are cut, where [`watch`](Self::watch) saw them stand.
+    pub(crate) fn of(self, words: &str, style: TextStyle) -> bool {
+        self.given.get() < self.measurer.with(|measurer| wide(measurer, words, style))
+    }
+
+    /// Sees how much room the words have.
+    pub(crate) fn watch(self, under: Modifier) -> Modifier {
+        on_size(under, move |across, _| {
+            self.given.set_if_changed(across);
+        })
+    }
+}
+
+/// How wide `words` are in one line, in pixels.
+pub(crate) fn wide(measurer: &TextMeasurer, words: &str, style: TextStyle) -> f32 {
+    measurer.measure_style(words, style).metrics().size[0] as f32
+}
+
+/// `size` in pixels.
+pub(crate) fn px(size: f64) -> f32 {
+    Dp(size).to_pixels_f32()
 }

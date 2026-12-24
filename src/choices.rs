@@ -390,13 +390,11 @@ impl LayoutPolicy for Shared {
             .unwrap_or(Px::ZERO);
         let mut result = LayoutResult::new(ComputedData {
             width: Px(widths.iter().sum::<i32>() + gaps).max(width.min),
-            height: height.clamp(tallest),
+            height: height.min.max(tallest),
         });
-        // Where there is less height than the parts take they keep it, and stand about the middle of what there is.
-        let top = Px((result.size.height.0 - tallest.0) / 2);
         let mut x = 0;
         for (child, size) in children.iter().zip(&sizes) {
-            result.place_child(*child, PxPosition::new(Px(x), top));
+            result.place_child(*child, PxPosition::new(Px(x), Px::ZERO));
             x += size.width.0 + between;
         }
         Ok(result)

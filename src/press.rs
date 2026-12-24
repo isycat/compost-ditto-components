@@ -6,7 +6,7 @@ use compost_foundation::{
     shape_def::{RoundedCorner, Shape},
 };
 use compost_ui::{
-    Callback, CallbackWith, Color, Dp, FocusRequester, Modifier, State,
+    Callback, CallbackWith, Color, Dp, FocusProperties, FocusRequester, Modifier, State,
     accesskit::Role,
     modifier::{
         BuildModifierNode, CursorModifierExt as _, ModifierBuildContext, ModifierCapabilityExt as _,
@@ -36,6 +36,7 @@ pub struct Pressable {
     pub focus: Option<FocusRequester>,
     /// Its own ground.
     pub ground: Color,
+    pub(crate) unfocusable: bool,
 }
 
 impl Pressable {
@@ -49,6 +50,7 @@ impl Pressable {
             source: None,
             focus: None,
             ground: Color::TRANSPARENT,
+            unfocusable: false,
         }
     }
 
@@ -85,6 +87,12 @@ impl Pressable {
     /// Its own ground.
     pub fn ground(mut self, ground: Color) -> Self {
         self.ground = ground;
+        self
+    }
+
+    /// Leaves the keyboard to what it stands in.
+    pub(crate) fn unfocusable(mut self) -> Self {
+        self.unfocusable = true;
         self
     }
 }
@@ -152,6 +160,9 @@ impl BuildModifierNode for Pressed {
         };
         let ground = standing.clip_shape(look.shape).background(look.ground);
         let role = Some(look.role);
+        let focus_properties = look
+            .unfocusable
+            .then(|| FocusProperties::new().can_focus(false));
         let taking = match self.take.clone() {
             Take::Press(on_click) => ground.clickable(ClickableArgs {
                 on_click,
@@ -160,6 +171,7 @@ impl BuildModifierNode for Pressed {
                 label: look.label,
                 interaction_state: Some(source),
                 focus_requester: Some(focus),
+                focus_properties,
                 ..ClickableArgs::default()
             }),
             Take::Choose(selected, on_click) => ground.selectable(SelectableArgs {
