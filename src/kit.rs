@@ -16,12 +16,16 @@ pub(crate) use compost_foundation::{
     shape_def::Shape,
 };
 pub(crate) use compost_ui::{
-    Callback, CallbackWith, Color, Dp, FocusRequester, Modifier, RenderSlot, RenderSlotWith, State,
+    Callback, CallbackWith, Color, Dp, FocusRequester, Modifier, RenderSlot, State,
     accesskit::Role, compost, key, launch, remember, time::delay,
 };
 use compost_ui::{
-    CursorEventContent, KeyboardEvent, KeyboardInput, PointerInput, PressKeyEventType, PxPosition,
-    modifier::{KeyboardInputModifierNode, ModifierCapabilityExt as _, PointerInputModifierNode},
+    CursorEventContent, KeyboardEvent, KeyboardInput, LayoutCoordinates, PointerInput,
+    PressKeyEventType, PxPosition,
+    modifier::{
+        FocusModifierExt as _, KeyboardInputModifierNode, ModifierCapabilityExt as _,
+        PointerInputModifierNode,
+    },
     winit::{
         event::ElementState,
         keyboard::{Key, ModifiersState},
@@ -86,22 +90,25 @@ pub(crate) fn choice_group(under: Modifier, role: Role) -> Modifier {
     })
 }
 
-/// One stroke of a key.
-pub(crate) struct Stroke<'a> {
+/// One stroke of a key, as a field or a list hears it.
+pub struct Stroke<'a> {
     event: &'a KeyboardEvent,
     held: ModifiersState,
 }
 
 impl Stroke<'_> {
-    pub(crate) fn down(&self) -> bool {
+    /// Whether it goes down rather than up.
+    pub fn down(&self) -> bool {
         self.event.state == ElementState::Pressed
     }
 
-    pub(crate) fn is(&self, key: NamedKey) -> bool {
+    /// Whether it is `key`.
+    pub fn is(&self, key: NamedKey) -> bool {
         self.named() == Some(key)
     }
 
-    pub(crate) fn named(&self) -> Option<NamedKey> {
+    /// The key, where it has a name.
+    pub fn named(&self) -> Option<NamedKey> {
         match self.event.logical_key {
             Key::Named(key) => Some(key),
             _ => None,
@@ -109,31 +116,35 @@ impl Stroke<'_> {
     }
 
     /// The letter it writes.
-    pub(crate) fn letter(&self) -> Option<char> {
+    pub fn letter(&self) -> Option<char> {
         match &self.event.logical_key {
             Key::Character(written) => written.chars().next(),
             _ => None,
         }
     }
 
-    pub(crate) fn event(&self) -> &KeyboardEvent {
+    /// All there is to know of it.
+    pub fn event(&self) -> &KeyboardEvent {
         self.event
     }
 
-    pub(crate) fn alt(&self) -> bool {
+    /// Whether Alt is held.
+    pub fn alt(&self) -> bool {
         self.held.alt_key()
     }
 
-    pub(crate) fn shift(&self) -> bool {
+    /// Whether Shift is held.
+    pub fn shift(&self) -> bool {
         self.held.shift_key()
     }
 
     /// Ctrl, or the Command key where that is what shortcuts are made with.
-    pub(crate) fn command(&self) -> bool {
+    pub fn command(&self) -> bool {
         self.held.control_key() || self.held.super_key()
     }
 
-    pub(crate) fn held(&self) -> ModifiersState {
+    /// The keys held with it.
+    pub fn held(&self) -> ModifiersState {
         self.held
     }
 }
@@ -170,6 +181,16 @@ impl<F: Fn(PointerInput<'_>) + 'static> PointerInputModifierNode for Pointing<F>
     fn on_pointer_input(&self, input: PointerInput<'_>) {
         (self.0)(input);
     }
+}
+
+/// Tells how wide and how high this is, in pixels, wherever that changes.
+pub(crate) fn on_size(under: Modifier, tells: impl Fn(f32, f32) + 'static) -> Modifier {
+    under.on_layout_coordinates(move |here: LayoutCoordinates| {
+        tells(
+            here.local_size.width.to_f32(),
+            here.local_size.height.to_f32(),
+        );
+    })
 }
 
 /// Hears the pointer over this, after what is within it.

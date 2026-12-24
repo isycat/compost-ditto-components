@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::kit::*;
 
 mod actions;
+mod fields;
 
 /// What a gallery draws of one part, on `width` by `height` dp.
 #[derive(Clone)]
@@ -37,7 +38,7 @@ impl Sample {
 
 /// Every sample there is.
 pub fn samples() -> Vec<Sample> {
-    [actions::samples()].concat()
+    [actions::samples(), fields::samples()].concat()
 }
 
 /// Rows of a sample.
