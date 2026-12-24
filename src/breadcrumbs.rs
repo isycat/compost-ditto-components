@@ -55,7 +55,10 @@ pub fn breadcrumbs(path: Vec<Crumb>, modifier: Option<Modifier>, docked: Option<
     let heavy = semi_bold(Ditto::types().small);
     let widths: Vec<f64> = measurer.with(|measurer| {
         path.iter()
-            .map(|crumb| Dp::from_pixels_f32(wide(measurer, &crumb.name, heavy) + 1.0).0)
+            .map(|crumb| {
+                let size = measurer.measure_style(&crumb.name, heavy).metrics().size;
+                Dp::from_pixels_f32(size[0] as f32 + 1.0).0
+            })
             .collect()
     });
     box_with_constraints(move |given: Constraint| {
@@ -116,40 +119,35 @@ fn semi_bold(mut style: TextStyle) -> TextStyle {
 
 #[compost]
 fn names(path: Vec<Crumb>, hidden: usize) {
-    let last = path.len() - 1;
-    if hidden > 0 {
-        // Kept apart from the rest, so that the first name is drawn before it.
-        name(path[0].clone(), false);
-        chevron();
-        hidden_names(path[1..=hidden].to_vec());
-    } else {
-        name(path[0].clone(), last == 0);
-    }
-    for (at, crumb) in path.iter().enumerate().skip(hidden + 1) {
-        key(at, || {
+    let (style, colors) = (Ditto::types().small, Ditto::colors());
+    for (at, crumb) in path.iter().enumerate() {
+        if at > 0 && at <= hidden {
+            if at == 1 {
+                chevron();
+                hidden_names(path[1..=hidden].to_vec());
+            }
+            continue;
+        }
+        if at > 0 {
             chevron().crumb(crumb.clone());
-            name(crumb.clone(), at == last);
-        });
+        }
+        let last = at == path.len() - 1;
+        let mut under = Modifier::new().weight_with_fill(1.0, false);
+        if !last {
+            let on_go = crumb.on_go.clone();
+            under = pressable(under, Pressable::new(rounded(Dp(6.0))), move || {
+                on_go.call(());
+            });
+        }
+        text(crumb.name.clone())
+            .modifier(under.padding_symmetric(Dp(4.0), Dp(2.0)))
+            .style(if last { semi_bold(style) } else { style })
+            .color(if last {
+                colors.on_surface
+            } else {
+                colors.on_surface_variant
+            });
     }
-}
-
-#[compost]
-fn name(crumb: Crumb, last: bool) {
-    let (small, colors) = (Ditto::types().small, Ditto::colors());
-    let mut under = Modifier::new().weight_with_fill(1.0, false);
-    if !last {
-        let on_go = crumb.on_go.clone();
-        let look = Pressable::new(rounded(Dp(6.0)));
-        under = pressable(under, look, move || on_go.call(()));
-    }
-    text(crumb.name)
-        .modifier(under.padding_symmetric(Dp(4.0), Dp(2.0)))
-        .style(if last { semi_bold(small) } else { small })
-        .color(if last {
-            colors.on_surface
-        } else {
-            colors.on_surface_variant
-        });
 }
 
 #[compost]

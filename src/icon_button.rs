@@ -1,6 +1,6 @@
 //! Actions known by an icon alone.
 
-use compost_components::canvas::{CanvasPath, DrawScope, canvas};
+use compost_components::canvas::{CanvasPath, DrawScope};
 
 use crate::{Side, kit::*, tooltip};
 
@@ -132,10 +132,15 @@ pub(crate) fn icon_button_face(face: Face, pressed: Modifier) {
     let modifier = if face.on {
         pressed.semantics(SemanticsArgs {
             selected: Some(true),
-            ..with_what_is_within()
+            ..SemanticsArgs::default()
         })
     } else {
         pressed
+    };
+    let modifier = if face.opens_menu {
+        modifier.draw_over(move |scope: DrawScope| draw_corner(scope, corner))
+    } else {
+        modifier
     };
     boxed()
         .modifier(modifier)
@@ -145,22 +150,18 @@ pub(crate) fn icon_button_face(face: Face, pressed: Modifier) {
                 .label(face.name.clone())
                 .size(face.size.icon())
                 .tint(ink);
-            if face.opens_menu {
-                // The mark of a button that holds more under it: a triangle in its bottom right corner.
-                canvas(move |scope: DrawScope| {
-                    let px = |size| Dp(size).to_pixels_f32();
-                    let size = [scope.width, scope.height];
-                    let right = size[0] - px(3.0);
-                    let foot = size[1] - px(3.0);
-                    let side = px(6.0);
-                    let mut path = CanvasPath::new();
-                    path.move_to([right, foot])
-                        .line_to([right - side, foot])
-                        .line_to([right, foot - side])
-                        .close();
-                    scope.draw_path(&path, corner);
-                })
-                .modifier(Modifier::new().match_parent_size());
-            }
         });
+}
+
+/// The mark of a button that holds more under it: a triangle in its bottom right corner.
+fn draw_corner(scope: DrawScope, color: Color) {
+    let right = scope.width - Dp(3.0).to_pixels_f32();
+    let foot = scope.height - Dp(3.0).to_pixels_f32();
+    let side = Dp(6.0).to_pixels_f32();
+    let mut path = CanvasPath::new();
+    path.move_to([right, foot])
+        .line_to([right - side, foot])
+        .line_to([right, foot - side])
+        .close();
+    scope.draw_path(&path, color);
 }

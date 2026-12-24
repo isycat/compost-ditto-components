@@ -50,7 +50,7 @@ pub fn empty_state(
                         boxed()
                             .modifier(
                                 Modifier::new()
-                                    .padding(room(0.0, 0.0, 0.0, 8.0))
+                                    .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(8.0)))
                                     .size(Dp(96.0), Dp(72.0)),
                             )
                             .children_shared(picture);

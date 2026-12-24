@@ -3,10 +3,12 @@
 use std::collections::HashSet;
 
 use super::{Sample, heard, nothing};
+use compost_components::md3::lazy_list::remember_lazy_list_state;
+
 use crate::{
-    ButtonKind, CardKind, IconSize, LazyScroll, Limits, ListItem, Measure, NestedItem, ScrollMark,
-    TableColumn, TableState, TreeItem, button, card, icon_button, item_list, kit::*, nested_list,
-    number_field, panel, popover, range_field, reorder_list, scrollbar, scrolled, table, tree,
+    ButtonKind, CardKind, IconSize, Limits, ListItem, Measure, NestedItem, ScrollMark, TableColumn,
+    TableState, TreeItem, button, card, icon_button, item_list, kit::*, nested_list, number_field,
+    panel, popover, range_field, reorder_list, scrollbar, table, tree,
 };
 
 fn model() -> Vec<TreeItem<&'static str>> {
@@ -133,19 +135,20 @@ fn deck() {
 
 #[compost]
 fn found() {
-    let list = LazyScroll::remember();
+    let list = remember_lazy_list_state();
     row().children(move || {
         let results: Vec<_> = (1..=90)
             .map(|at| TreeItem::new(at, format!("Result {at}")).icon(DittoIcons::DESCRIPTION))
             .collect();
         tree(results, HashSet::new(), heard)
-            .modifier(
-                Modifier::new()
-                    .weight(1.0)
-                    .padding(room(12.0, 0.0, 0.0, 0.0)),
-            )
+            .modifier(Modifier::new().weight(1.0).padding(Padding::new(
+                Dp(12.0),
+                Dp::ZERO,
+                Dp::ZERO,
+                Dp::ZERO,
+            )))
             .lazy(list);
-        scrollbar(scrolled(list))
+        scrollbar(list)
             .marks(vec![
                 ScrollMark::new(0.5, Ditto::colors().primary),
                 ScrollMark::new(0.7, Ditto::colors().error),

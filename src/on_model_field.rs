@@ -20,20 +20,24 @@ impl OnModelKeys {
 
     /// Types a digit, a point or a minus into the field, taking the keyboard there. False for any other key, or with
     /// no field.
-    pub fn keyed(self, stroke: &Stroke<'_>) -> bool {
+    pub fn keyed(self, event: &KeyEvent) -> bool {
         let Some(field) = self.0.get() else {
             return false;
         };
-        if !stroke.down() || stroke.command() || stroke.alt() || field.focused() {
+        if !event.is_key_down()
+            || (event.is_ctrl_pressed() || event.is_meta_pressed())
+            || event.is_alt_pressed()
+            || field.focused()
+        {
             return false;
         }
-        let Some(sign) = stroke
-            .letter()
+        let Some(sign) = event
+            .character()
             .filter(|sign| sign.is_ascii_digit() || ".,-(".contains(*sign))
         else {
             return false;
         };
-        field.focus().request_focus();
+        field.requester.request_focus();
         field.select(Chosen::All);
         field.put(&sign.to_string());
         true
@@ -112,12 +116,13 @@ pub fn on_model_field(
     let focused = focused.unwrap_or(false);
     launch((), async move {
         if focused {
-            typing.focus().request_focus();
+            typing.requester.request_focus();
             typing.select(Chosen::All);
         }
     });
     let faded = dragged.unwrap_or(false);
-    let seen = animate_number(if faded { 0.4 } else { 1.0 }, settle()) as f32;
+    let seen =
+        animate_float_as_state(if faded { 0.4 } else { 1.0 }, AnimationSpec::default()).value();
     let shape = rounded(Ditto::sizes().field_radius);
     number_box(typing, value, on_set, name)
         .modifier(

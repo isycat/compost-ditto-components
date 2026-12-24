@@ -209,16 +209,15 @@ pub(super) fn samples() -> Vec<Sample> {
                             MenuEntry::Heading("All fonts".to_owned()),
                             font("Caveat", "4 styles").into(),
                         ];
-                        menu_body(entries, || {})
-                            .least(Dp(240.0))
-                            .most(12)
-                            .head(|| {
-                                search_field("", heard, "Search fonts").modifier(
-                                    Modifier::new()
-                                        .fill_max_width()
-                                        .padding(room(0.0, 0.0, 0.0, 4.0)),
-                                );
-                            });
+                        menu_body(entries, || {}).least(Dp(240.0)).most(12).head(
+                            |on_key: CallbackWith<KeyEvent, bool>| {
+                                search_field("", heard, "Search fonts")
+                                    .on_key_shared(on_key)
+                                    .modifier(Modifier::new().fill_max_width().padding(
+                                        Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(4.0)),
+                                    ));
+                            },
+                        );
                     });
             });
         }),
@@ -309,7 +308,7 @@ pub(super) fn samples() -> Vec<Sample> {
                         .width(Dp(300.0))
                         .height(Ditto::sizes().row)
                         .background_with_shape(Ditto::colors().primary_container, rounded(Dp(8.0)))
-                        .padding(room(28.0, 0.0, 6.0, 0.0)),
+                        .padding(Padding::new(Dp(28.0), Dp::ZERO, Dp(6.0), Dp::ZERO)),
                 )
                 .item_spacing(Dp(6.0))
                 .cross_axis_alignment(CrossAxisAlignment::Center)

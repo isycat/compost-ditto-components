@@ -2,17 +2,18 @@
 
 use std::time::Duration;
 
+use compost_components::md3::{modifier::ModifierExt as _, scrollable::remember_scroll_state};
 use compost_ui::{
-    CursorEventContent, PressKeyEventType, PxPosition,
+    PointerEventPass, PressKeyEventType, Px, PxPosition, PxRect, RenderSlotWith,
     modifier::FocusModifierExt as _,
-    popup::{PopupPositionInput, PopupPositionPolicy, popup},
-    remember_with_key, with_frame_time,
+    popup::{PopupPositionPolicy, PopupPositionProvider, popup},
+    with_frame_time,
 };
 
 use crate::{
-    Along, Handler, Scroll, Side, floating_content,
+    Along, Handler, Side, floating_content,
     kit::*,
-    place::{Beside, in_window, measured, pixels, within},
+    place::{Beside, within},
     press::OFF,
     scroll_hints,
     theme::SEMI_BOLD,
@@ -190,14 +191,13 @@ pub fn menu(
     through: Option<bool>,
 ) {
     menu_popup(
-        Beside {
-            side: side.unwrap_or_default(),
-            along: along.unwrap_or_default(),
-            gap: gap.unwrap_or(Dp(4.0)),
-            margin: Dp::ZERO,
-        },
+        Beside::new(
+            side.unwrap_or_default(),
+            along.unwrap_or_default(),
+            gap.unwrap_or(Dp(4.0)).into(),
+        ),
         on_close,
-        entries.call(()),
+        move || entries.call(()),
         on_close,
     )
     .least_optional(least)
@@ -220,66 +220,70 @@ pub fn context_menu(
     content: RenderSlot,
     modifier: Option<Modifier>,
 ) {
-    let open = remember(|| None::<[i32; 2]>);
-    let times = remember(|| 0_u32);
-    let heard = on_pointer(modifier.unwrap_or_default(), move |mut input| {
-        let Some(at) = inside(&input) else { return };
-        let pressed = input.pointer_changes.iter().any(|change| {
-            !change.is_consumed()
-                && matches!(
-                    change.content,
-                    CursorEventContent::Pressed(PressKeyEventType::Right)
-                )
+    let at = remember(|| None::<PxPosition>);
+    let heard = modifier
+        .unwrap_or_default()
+        .pointer_input_once(move |mut scope| async move {
+            scope
+                .await_each_gesture(|mut scope| async move {
+                    let mut event = scope.await_pointer_event(PointerEventPass::Main).await;
+                    if event.is_press()
+                        && event.is_pressed(PressKeyEventType::Right)
+                        && event.is_pointer_inside()
+                        && !event.is_consumed()
+                    {
+                        event.consume();
+                        at.set(event.cursor_position.map(PxPosition::round));
+                    }
+                })
+                .await;
         });
-        if pressed {
-            input.consume_pointer_changes();
-            times.set(times.get().wrapping_add(1));
-            open.set(Some([at.x.round() as i32, at.y.round() as i32]));
-        }
-    });
     boxed()
         .modifier(heard)
         .propagate_min_constraints(true)
         .children(move || {
             content.render();
-            if let Some(at) = open.get() {
-                key(times.get(), || {
-                    // Listed as it is pressed, and not again while it stands open.
-                    let entries = remember(|| entries.call(())).get();
-                    if !entries.is_empty() {
-                        menu_popup(
-                            AtPoint(at),
-                            move || open.set(None),
-                            entries,
-                            move || open.set(None),
-                        );
-                    }
-                });
+            if let Some(point) = at.get() {
+                let shown =
+                    remember_with_key([point.x, point.y].map(f32::to_bits), || entries.call(()))
+                        .get();
+                if shown.is_empty() {
+                    at.set(None);
+                } else {
+                    menu_popup(
+                        AtPoint(point),
+                        move || at.set(None),
+                        move || shown.clone(),
+                        move || at.set(None),
+                    );
+                }
             }
         });
 }
 
 /// At the pointer, turned away from the window's edges.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct AtPoint(pub [i32; 2]);
+pub(crate) struct AtPoint(pub PxPosition);
 
-impl PopupPositionPolicy for AtPoint {
-    fn position(&self, input: &PopupPositionInput) -> PxPosition {
-        let (owner, size, window) = measured(input);
-        let turned = |from: i32, length: i32, room: i32| {
+impl PopupPositionProvider for AtPoint {
+    fn calculate_position(
+        &self,
+        anchor_bounds: PxRect,
+        window_size: PxSize,
+        popup_content_size: PxSize,
+    ) -> PxPosition {
+        let at = anchor_bounds.translate(self.0);
+        let turned = |from: Px, length: Px, room: Px| {
             let from = if from + length <= room {
                 from
             } else {
                 from - length
             };
-            within(from, length, room, 0)
+            within(from, length, room, Px::ZERO)
         };
-        in_window(
-            input,
-            [
-                turned(owner.left + self.0[0], size[0], window[0]),
-                turned(owner.top + self.0[1], size[1], window[1]),
-            ],
+        PxPosition::new(
+            turned(at.x, popup_content_size.width, window_size.width),
+            turned(at.y, popup_content_size.height, window_size.height),
         )
     }
 }
@@ -288,25 +292,30 @@ impl PopupPositionPolicy for AtPoint {
 /// menu's own padding higher; to the right, or to the left where the window has no room there; and up only as far as
 /// the window's end asks for.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct BesideRow {
-    pub lift: Dp,
-}
+pub(crate) struct BesideRow(pub Px);
 
-impl PopupPositionPolicy for BesideRow {
-    fn position(&self, input: &PopupPositionInput) -> PxPosition {
-        let (owner, size, window) = measured(input);
-        let right = owner.right + size[0] <= window[0] || owner.left < size[0];
+impl PopupPositionProvider for BesideRow {
+    fn calculate_position(
+        &self,
+        anchor_bounds: PxRect,
+        window_size: PxSize,
+        popup_content_size: PxSize,
+    ) -> PxPosition {
+        let width = popup_content_size.width;
+        let right = anchor_bounds.right() + width <= window_size.width || anchor_bounds.x < width;
         let x = if right {
-            owner.right
+            anchor_bounds.right()
         } else {
-            owner.left - size[0]
+            anchor_bounds.x - width
         };
-        in_window(
-            input,
-            [
-                within(x, size[0], window[0], 0),
-                within(owner.top - pixels(self.lift), size[1], window[1], 0),
-            ],
+        PxPosition::new(
+            within(x, width, window_size.width, Px::ZERO),
+            within(
+                anchor_bounds.y - self.0,
+                popup_content_size.height,
+                window_size.height,
+                Px::ZERO,
+            ),
         )
     }
 }
@@ -315,7 +324,7 @@ impl PopupPositionPolicy for BesideRow {
 pub(crate) fn menu_popup<P: PopupPositionPolicy + Copy>(
     place: P,
     on_close: Callback,
-    entries: Vec<MenuEntry>,
+    entries: CallbackWith<(), Vec<MenuEntry>>,
     on_done: Callback,
     least: Option<Dp>,
     most: Option<usize>,
@@ -327,7 +336,7 @@ pub(crate) fn menu_popup<P: PopupPositionPolicy + Copy>(
         .child(move || {
             let focus = remember(FocusRequester::new).get();
             launch((), async move { focus.request_focus() });
-            menu_body(entries.clone(), on_done)
+            menu_body(entries.call(()), on_done)
                 .modifier(Modifier::new().focus_requester(focus))
                 .least_optional(least)
                 .most_optional(most)
@@ -343,130 +352,122 @@ const ROW: Shape = rounded(Dp(12.0));
 /// there.
 const SUBMENU_WAIT: Duration = Duration::from_millis(150);
 
-/// Which row is lit, which submenu stands open, and what the keys do to both.
+/// What of a menu is lit, and what is open.
 #[derive(Clone, Copy)]
 struct Lights {
-    at: State<Option<usize>>,
-    open: State<Option<usize>>,
-    /// Counts the keys, as what they light is brought into view; what the pointer lights is there already.
-    keyed: State<u32>,
+    /// The row that is lit, or -1.
+    at: State<isize>,
+    /// The row whose submenu is open, or -1.
+    open: State<isize>,
+    keyed_at: State<u32>,
 }
 
-fn item(entries: &[MenuEntry], at: Option<usize>) -> Option<&MenuItem> {
-    match entries.get(at?) {
-        Some(MenuEntry::Item(item)) => Some(item),
-        _ => None,
-    }
+/// What a menu's keys do.
+#[derive(Clone)]
+struct Keyed {
+    entries: Vec<MenuEntry>,
+    lights: Lights,
+    /// Whether something over the entries has the keys.
+    headed: bool,
+    on_done: Callback,
+    on_leave: Callback,
 }
 
-impl Lights {
-    fn light(self, entries: &[MenuEntry], to: usize) {
-        if self.at.get() == Some(to) {
-            return;
-        }
-        self.at.set(Some(to));
-        if let Some(lit) = item(entries, Some(to)).and_then(|item| item.on_lit.as_ref()) {
-            lit.call(());
+impl Keyed {
+    fn item(&self, at: isize) -> Option<&MenuItem> {
+        match self.entries.get(usize::try_from(at).ok()?) {
+            Some(MenuEntry::Item(item)) => Some(item),
+            _ => None,
         }
     }
 
-    /// Lights the next that can run, `from` where it stands, on or back.
-    fn step(self, entries: &[MenuEntry], from: Option<usize>, back: bool) {
-        let count = entries.len();
-        let mut to = from.unwrap_or(if back { 0 } else { count.saturating_sub(1) });
-        for _ in 0..count {
-            to = (to + if back { count - 1 } else { 1 }) % count;
-            if item(entries, Some(to)).is_some_and(|item| item.enabled) {
-                return self.light(entries, to);
+    fn light(&self, to: isize) {
+        self.lights.at.set_if_changed(to);
+        if let Some(on_lit) = self.item(to).and_then(|item| item.on_lit.as_ref()) {
+            on_lit.call(());
+        }
+    }
+
+    fn step(&self, from: isize, by: isize) {
+        let mut to = from;
+        for _ in &self.entries {
+            to = (to + by).rem_euclid(self.entries.len() as isize);
+            if self.item(to).is_some_and(|item| item.enabled) {
+                return self.light(to);
             }
         }
     }
 
-    fn run(self, item: &MenuItem, index: usize, on_done: Callback) {
-        if !item.enabled {
+    fn run(&self, index: isize) {
+        let Some(item) = self.item(index).filter(|item| item.enabled) else {
             return;
-        }
+        };
         if item.submenu.is_some() {
-            self.open.set(Some(index));
+            self.lights.open.set_if_changed(index);
         } else {
-            on_done.call();
+            self.on_done.call();
             item.on_click.call(());
         }
     }
 
-    /// Up, Down, Home, End, Enter, first letters, Right into a submenu, Left or Escape out. Under a search the keys it
-    /// has a use for are left to it.
-    fn hear(
-        self,
-        stroke: &Stroke<'_>,
-        entries: &[MenuEntry],
-        searched: bool,
-        on_done: Callback,
-        on_leave: Callback,
-    ) -> bool {
-        if !stroke.down() {
+    fn keyed(&self, event: &KeyEvent) -> bool {
+        if !event.is_key_down() {
             return false;
         }
-        let at = self.at.get();
-        let lit = item(entries, at);
-        let run = || {
-            if let (Some(item), Some(at)) = (lit, at) {
-                self.run(item, at, on_done);
+        let at = self.lights.at.get();
+        match event.named() {
+            Some(NamedKey::ArrowDown) => self.step(at, 1),
+            Some(NamedKey::ArrowUp) => self.step(at.max(0), -1),
+            Some(NamedKey::Home) if !self.headed => self.step(-1, 1),
+            Some(NamedKey::End) if !self.headed => self.step(0, -1),
+            Some(NamedKey::Enter) => self.run(at),
+            Some(NamedKey::Space) if !self.headed => self.run(at),
+            Some(NamedKey::ArrowRight) if self.item(at).is_some_and(MenuItem::opens) => {
+                self.lights.open.set_if_changed(at);
             }
-        };
-        match stroke.named() {
-            Some(NamedKey::ArrowDown) => self.step(entries, at, false),
-            Some(NamedKey::ArrowUp) => self.step(entries, at, true),
-            Some(NamedKey::Home) if !searched => self.step(entries, None, false),
-            Some(NamedKey::End) if !searched => self.step(entries, None, true),
-            Some(NamedKey::Enter) => run(),
-            Some(NamedKey::Space) if !searched => run(),
-            Some(NamedKey::ArrowRight) if lit.is_some_and(MenuItem::opens) => self.open.set(at),
-            Some(NamedKey::ArrowLeft) if !searched => on_leave.call(),
-            Some(NamedKey::Escape) => on_leave.call(),
+            Some(NamedKey::ArrowLeft) if !self.headed => self.on_leave.call(),
+            Some(NamedKey::Escape) => self.on_leave.call(),
             Some(_) => return false,
             None => {
-                let Some(letter) = stroke.letter().filter(|_| !searched) else {
+                let letter = event.character();
+                let Some(letter) = letter.filter(|letter| *letter > ' ' && !self.headed) else {
                     return false;
                 };
-                if letter == ' ' {
-                    run();
-                } else {
-                    let starts = |index: usize| {
-                        item(entries, Some(index)).is_some_and(|item| {
-                            item.enabled
-                                && item
-                                    .words
-                                    .to_lowercase()
-                                    .starts_with(&letter.to_lowercase().to_string())
-                        })
-                    };
-                    let from = at.map_or(0, |at| at + 1);
-                    let next = (0..entries.len())
-                        .map(|on| (from + on) % entries.len())
-                        .find(|&index| starts(index));
-                    let Some(next) = next else { return false };
-                    self.light(entries, next);
-                }
+                let count = self.entries.len() as isize;
+                let starts = |words: &str| {
+                    (words.chars().next())
+                        .is_some_and(|first| first.to_lowercase().eq(letter.to_lowercase()))
+                };
+                let next = (0..count)
+                    .map(|on| (at + 1 + on).rem_euclid(count))
+                    .find(|&on| {
+                        self.item(on)
+                            .is_some_and(|item| item.enabled && starts(&item.words))
+                    });
+                let Some(next) = next else { return false };
+                self.light(next);
             }
         }
-        self.keyed.set(self.keyed.get().wrapping_add(1));
+        self.lights.keyed_at.with_mut(|keyed| *keyed += 1);
         true
     }
 }
 
 /// Without lines at the ends or two together, as an entry left out between them would leave.
-fn grouped(entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    let mut kept: Vec<MenuEntry> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if entry != MenuEntry::Line || kept.last().is_some_and(|last| *last != MenuEntry::Line) {
-            kept.push(entry);
-        }
-    }
-    if kept.last() == Some(&MenuEntry::Line) {
-        kept.pop();
-    }
-    kept
+fn grouped(given: &[MenuEntry]) -> Vec<MenuEntry> {
+    let line = |entry: &MenuEntry| *entry == MenuEntry::Line;
+    given
+        .iter()
+        .enumerate()
+        .filter(|&(at, entry)| {
+            !line(entry)
+                || at > 0
+                    && !line(&given[at - 1])
+                    && !given[at + 1..].iter().all(line)
+                    && !given[..at].iter().all(line)
+        })
+        .map(|(_, entry)| entry.clone())
+        .collect()
 }
 
 /// What a menu draws, and its keys. `head` stands over the entries and has the keys, as a search does.
@@ -480,118 +481,122 @@ pub(crate) fn menu_body(
     lit: Option<usize>,
     through: Option<bool>,
     on_leave: Option<Callback>,
-    head: Option<RenderSlot>,
+    head: Option<RenderSlotWith<CallbackWith<KeyEvent, bool>>>,
 ) {
-    let entries = grouped(given);
-    let on_leave = on_leave.unwrap_or(on_done);
+    let entries = grouped(&given);
     let through = through.unwrap_or(false);
-    let searched = head.is_some();
     let lights = Lights {
         at: remember_with_key(entries.len(), || {
-            lit.or_else(|| {
-                most?;
-                entries
-                    .iter()
-                    .position(|entry| matches!(entry, MenuEntry::Item(item) if item.checked))
-            })
+            let ticked = |entry: &MenuEntry| matches!(entry, MenuEntry::Item(item) if item.checked && most.is_some());
+            lit.or_else(|| entries.iter().position(ticked))
+                .map_or(-1, |at| at as isize)
         }),
-        open: remember(|| None),
-        keyed: remember(|| 0),
+        open: remember(|| -1),
+        keyed_at: remember(|| 0_u32),
     };
-    let at = lights.at.get();
+    let keys = Keyed {
+        entries: entries.clone(),
+        lights,
+        headed: head.is_some(),
+        on_done,
+        on_leave: on_leave.unwrap_or(on_done),
+    };
+    let (at, open) = (lights.at.get(), lights.open.get());
     // Resting on a row opens its submenu, and closes another's.
-    let opens = item(&entries, at).is_some_and(MenuItem::opens);
+    let resting = keys.clone();
     launch(at, async move {
-        if at.is_none() || at == lights.open.get() {
+        if at < 0 || at == lights.open.get() {
             return;
         }
         delay(SUBMENU_WAIT).await;
-        lights.open.set_if_changed(at.filter(|_| opens));
+        let opens = resting.item(at).is_some_and(MenuItem::opens);
+        lights.open.set_if_changed(if opens { at } else { -1 });
     });
-    let scroll = Scroll::remember();
+    let scroll = remember_scroll_state();
     let row = Ditto::sizes().menu_row;
-    let keyed = lights.keyed.get();
-    let above: f64 = entries
-        .iter()
-        .take(at.unwrap_or(0))
-        .map(|entry| match entry {
-            MenuEntry::Item(_) => row.0,
-            MenuEntry::Line => 7.0,
-            MenuEntry::Heading(_) => 28.0,
-        })
-        .sum();
-    launch(keyed, async move {
-        if at.is_none() {
+    // What the keys light is brought into view; what the pointer lights is there already.
+    let before = entries.clone();
+    launch(lights.keyed_at.get(), async move {
+        let Ok(above) = usize::try_from(at) else {
             return;
-        }
-        with_frame_time(|_| ()).await;
-        let from = Dp(above).to_pixels_f32();
+        };
+        let from: f64 = (before.iter().take(above))
+            .map(|entry| match entry {
+                MenuEntry::Item(_) => row.0,
+                MenuEntry::Line => 7.0,
+                MenuEntry::Heading(_) => 28.0,
+            })
+            .sum();
+        let from = Dp(from).to_pixels_f32();
         let end = from + row.to_pixels_f32();
         // Clear of the fade at either end.
         let fade = Dp(40.0).to_pixels_f32();
-        if from - fade < scroll.offset() {
-            scroll.to(from - fade);
-        } else if end + fade > scroll.offset() + scroll.viewport() {
-            scroll.to(end + fade - scroll.viewport());
+        with_frame_time(|_| ()).await;
+        if from - fade < scroll.value() {
+            scroll.scroll_to((from - fade).max(0.0));
+        } else if end + fade > scroll.value() + scroll.viewport_size() {
+            scroll.scroll_to(end + fade - scroll.viewport_size());
         }
     });
     let modifier = modifier.unwrap_or_default();
     floating_content(move || {
+        let (heard, handed) = (keys.clone(), keys.clone());
         let framed = modifier
             .clone()
             .floating(Floating::Menu)
             .size_in(Some(least.unwrap_or(Dp(200.0))), None, None, None)
             .max_intrinsic_width()
-            .padding_all(PADDING);
-        let heard = entries.clone();
-        let hears =
-            move |stroke: &Stroke<'_>| lights.hear(stroke, &heard, searched, on_done, on_leave);
-        let keyed = if searched {
-            on_keys_first(framed, hears)
+            .padding_all(PADDING)
+            .on_key_event(move |event| heard.keyed(event));
+        let framed = if head.is_none() {
+            framed.focusable()
         } else {
-            reachable(on_keys(framed, hears))
+            framed
         };
         let entries = entries.clone();
-        column().modifier(keyed).children(move || {
+        let keys = keys.clone();
+        column().modifier(framed).children(move || {
             if let Some(head) = head {
-                head.render();
+                let keys = handed.clone();
+                head.render(CallbackWith::new(move |event: KeyEvent| keys.keyed(&event)));
             }
-            let entries = entries.clone();
+            let height = most.map(|most| Dp(row.0 * most as f64));
+            let (entries, keys) = (entries.clone(), keys.clone());
             scroll_hints(scroll, move || {
-                let height = most.map(|most| Dp(row.0 * most as f64));
-                let entries = entries.clone();
+                let (entries, keys) = (entries.clone(), keys.clone());
                 column()
                     .modifier(
-                        scroll.scrolls(
-                            Modifier::new()
-                                .size_in(None, None, None, height)
-                                .fill_max_width(),
-                        ),
+                        Modifier::new()
+                            .size_in(None, None, None, height)
+                            .fill_max_width()
+                            .vertical_scroll(scroll.controller()),
                     )
                     .children(move || {
                         for (index, entry) in entries.iter().enumerate() {
+                            let index = index as isize;
                             key(index, || match entry {
-                                MenuEntry::Item(given) => {
-                                    let open = lights.open.get() == Some(index);
-                                    let at = lights.at.get();
-                                    let lit = at == Some(index)
-                                        || open
-                                        || through && at.is_some_and(|at| index < at);
-                                    let all = entries.clone();
-                                    let does = given.clone();
+                                MenuEntry::Item(item) => {
+                                    let (lit, run) = (keys.clone(), keys.clone());
                                     menu_row(
-                                        given.clone(),
-                                        lit,
-                                        open,
-                                        move || lights.light(&all, index),
-                                        move || lights.open.set(None),
+                                        item.clone(),
+                                        index == at || index == open || through && index < at,
+                                        index == open,
+                                        move || lit.light(index),
+                                        move || {
+                                            lights.open.set_if_changed(-1);
+                                        },
                                         on_done,
-                                        move || lights.run(&does, index, on_done),
+                                        move || run.run(index),
                                     );
                                 }
                                 MenuEntry::Heading(words) => {
                                     text(words.clone())
-                                        .modifier(Modifier::new().padding(room(8.0, 8.0, 8.0, 4.0)))
+                                        .modifier(Modifier::new().padding(Padding::new(
+                                            Dp(8.0),
+                                            Dp(8.0),
+                                            Dp(8.0),
+                                            Dp(4.0),
+                                        )))
                                         .style(TextStyle {
                                             font_weight: SEMI_BOLD,
                                             ..Ditto::types().caption
@@ -635,7 +640,7 @@ fn menu_row(
         boxed().children(move || {
             menu_row_face(item.clone(), lit, on_light, on_run);
             if let Some(submenu) = item.submenu.clone().filter(|_| open) {
-                popup(BesideRow { lift: PADDING })
+                popup(BesideRow(PADDING.into()))
                     .on_dismiss_request(move || on_fold.call())
                     .child(move || {
                         menu_body(submenu.call(()), on_done).on_leave_shared(on_fold);
@@ -664,25 +669,25 @@ fn menu_row_face(item: MenuItem, lit: bool, on_light: Callback, on_run: Callback
         Color::TRANSPARENT
     };
     let strength = if item.enabled { 1.0 } else { OFF };
-    let heard = on_pointer(
-        Modifier::new()
-            .fill_max_width()
-            .height(Ditto::sizes().menu_row)
-            .alpha(strength)
-            .background_with_shape(ground, ROW),
-        move |input| {
+    let heard = Modifier::new()
+        .fill_max_width()
+        .height(Ditto::sizes().menu_row)
+        .alpha(strength)
+        .background_with_shape(ground, ROW)
+        .pointer_input_once(move |mut scope| async move {
             // As the pointer moves over it, not as it lies under a menu that has just opened or scrolled.
-            let moved = input
-                .pointer_changes
-                .iter()
-                .any(|change| matches!(change.content, CursorEventContent::Moved(_)));
-            if moved && inside(&input).is_some() {
-                on_light.call();
+            loop {
+                let event = scope.await_pointer_event(PointerEventPass::Main).await;
+                if event.is_cancelled() {
+                    return;
+                }
+                if event.is_move() && event.is_pointer_inside() {
+                    on_light.call();
+                }
             }
-        },
-    );
+        });
     let pressed = if item.enabled {
-        pressable(heard, Pressable::new(ROW).role(Role::MenuItem), on_run)
+        pressable(heard, Pressable::new(ROW), on_run)
     } else {
         heard
     };
@@ -715,7 +720,12 @@ fn menu_row_face(item: MenuItem, lit: bool, on_light: Callback, on_run: Callback
                 .color(ink);
             if !item.keys.is_empty() {
                 text(item.keys.clone())
-                    .modifier(Modifier::new().padding(room(12.0, 0.0, 0.0, 0.0)))
+                    .modifier(Modifier::new().padding(Padding::new(
+                        Dp(12.0),
+                        Dp::ZERO,
+                        Dp::ZERO,
+                        Dp::ZERO,
+                    )))
                     .style(Ditto::types().small)
                     .color(quiet);
             }

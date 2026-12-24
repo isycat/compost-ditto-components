@@ -2,11 +2,16 @@
 
 use std::ops::Range;
 
-use compost_components::md3::text::{TextSpan, TextSpanStyle};
+use compost_components::md3::{
+    modifier::ModifierExt as _,
+    scrollable::remember_scroll_state,
+    text::{TextSpan, TextSpanStyle},
+    text_input::TextTransformation as _,
+};
 use compost_ui::popup::popup;
 
 use crate::{
-    Along, Scroll, Side, Suggestion, floating_content,
+    Along, Side, Suggestion, floating_content,
     frame::{Ring, field_button, field_frame},
     kit::*,
     loading_mark,
@@ -15,7 +20,7 @@ use crate::{
     suggestions::suggestion_popup,
     sums::Refusal,
     theme::BOLD,
-    typed::{Chosen, OnKey, Typing, UnitDrawn, keys_to, remember_suggestions, typed_text, united},
+    typed::{Chosen, Typing, UnitDrawn, remember_suggestions, typed_text},
 };
 
 /// A value as several chosen things have it.
@@ -133,7 +138,7 @@ pub fn field(
                 .enabled(enabled)
                 .style(style)
                 .source(source)
-                .on_key(keys_to(offered));
+                .on_key(move |event: KeyEvent| offered.keyed(&event));
         })
         .modifier(Modifier::new().fill_max_width())
         .enabled(enabled)
@@ -181,10 +186,14 @@ pub fn read_value(
         ))
         .alignment(Alignment::CenterStart)
         .children(move || {
-            united(
-                value.clone(),
-                UnitDrawn::behind(unit.clone(), unit.is_empty()),
-            );
+            let drawn = UnitDrawn {
+                suffix: unit.clone(),
+                quiet: Ditto::colors().on_surface_variant,
+                size: Ditto::types().body.font_size * 0.9,
+                written: unit.is_empty(),
+            };
+            let drawn = drawn.filter(&value);
+            text(drawn.text().to_owned()).spans(drawn.spans().to_vec());
         });
 }
 
@@ -205,11 +214,12 @@ pub(crate) fn with_reason(
             let reason = reason.clone();
             if kept {
                 boxed()
-                    .modifier(
-                        Modifier::new()
-                            .height(Dp(18.0))
-                            .padding(crate::kit::room(0.0, 4.0, 0.0, 0.0)),
-                    )
+                    .modifier(Modifier::new().height(Dp(18.0)).padding(Padding::new(
+                        Dp::ZERO,
+                        Dp(4.0),
+                        Dp::ZERO,
+                        Dp::ZERO,
+                    )))
                     .children(move || {
                         if let Some(reason) = reason.clone() {
                             text(reason)
@@ -225,27 +235,22 @@ pub(crate) fn with_reason(
 
 #[compost]
 fn reason_popup(reason: String) {
-    popup(Beside {
-        side: Side::Below,
-        along: Along::Start,
-        gap: Dp(4.0),
-        margin: Dp::ZERO,
-    })
-    .preserve_focus_on_pointer_press(true)
-    .child(move || {
-        let reason = reason.clone();
-        floating_content(move || {
-            text(reason.clone())
-                .modifier(
-                    Modifier::new()
-                        .floating(Floating::Tooltip)
-                        .padding_symmetric(Dp(8.0), Dp(5.0)),
-                )
-                .style(Ditto::types().small)
-                .color(Ditto::colors().error)
-                .lines(3);
+    popup(Beside::new(Side::Below, Along::Start, Dp(4.0).into()))
+        .preserve_focus_on_pointer_press(true)
+        .child(move || {
+            let reason = reason.clone();
+            floating_content(move || {
+                text(reason.clone())
+                    .modifier(
+                        Modifier::new()
+                            .floating(Floating::Tooltip)
+                            .padding_symmetric(Dp(8.0), Dp(5.0)),
+                    )
+                    .style(Ditto::types().small)
+                    .color(Ditto::colors().error)
+                    .lines(3);
+            });
         });
-    });
 }
 
 /// What Enter does in a [`text_area`].
@@ -294,7 +299,7 @@ pub fn text_area(
 ) {
     let typing = Typing::remember();
     let source = remember(InteractionState::new);
-    let scroll = Scroll::remember();
+    let scroll = remember_scroll_state();
     let mixed = value.is_mixed();
     let value = value.same().unwrap_or_default();
     let placeholder = if mixed {
@@ -326,13 +331,10 @@ pub fn text_area(
             scroll_hints(scroll, move || {
                 typed_text(typing, value.clone(), name.clone(), on_set)
                     .modifier(
-                        scroll
-                            .scrolls(Modifier::new().fill_max_width().size_in(
-                                None,
-                                None,
-                                Some(least),
-                                Some(most),
-                            ))
+                        Modifier::new()
+                            .fill_max_width()
+                            .size_in(None, None, Some(least), Some(most))
+                            .vertical_scroll(scroll.controller())
                             .padding_symmetric(Dp::ZERO, Dp(6.0)),
                     )
                     .on_draft_optional(on_draft)
@@ -342,15 +344,16 @@ pub fn text_area(
                     .chosen(Chosen::None)
                     .single_line(false)
                     .source(source)
-                    .on_key(OnKey::new(move |stroke| {
-                        let plain = !stroke.shift() && !stroke.command();
-                        if sends && plain && stroke.is(NamedKey::Enter) {
+                    .on_key(move |event: KeyEvent| {
+                        let plain = !event.is_shift_pressed()
+                            && !(event.is_ctrl_pressed() || event.is_meta_pressed());
+                        if sends && plain && event.is(NamedKey::Enter) {
                             typing.commit();
                             true
                         } else {
                             false
                         }
-                    }));
+                    });
             })
             .modifier(Modifier::new().weight(1.0));
         })
@@ -387,7 +390,7 @@ pub fn search_field(
     modifier: Option<Modifier>,
     on_down: Option<Callback>,
     on_enter: Option<Callback>,
-    on_key: Option<OnKey>,
+    on_key: Option<CallbackWith<KeyEvent, bool>>,
     focused: Option<bool>,
     working: Option<bool>,
     trail: Option<RenderSlot>,
@@ -396,7 +399,7 @@ pub fn search_field(
     let focused = focused.unwrap_or(false);
     launch((), async move {
         if focused {
-            typing.focus().request_focus();
+            typing.requester.request_focus();
         }
     });
     let source = remember(InteractionState::new);
@@ -418,11 +421,14 @@ pub fn search_field(
             })
             .placeholder(placeholder.clone())
             .source(source)
-            .on_key(OnKey::new(move |stroke| {
-                if on_key.as_ref().is_some_and(|on_key| on_key.call(stroke)) {
+            .on_key(move |event: KeyEvent| {
+                if on_key
+                    .as_ref()
+                    .is_some_and(|on_key| on_key.call(event.clone()))
+                {
                     return true;
                 }
-                match stroke.named() {
+                match event.named() {
                     Some(NamedKey::ArrowDown) => {
                         if let Some(on_down) = on_down {
                             on_down.call();
@@ -437,7 +443,7 @@ pub fn search_field(
                     _ => return false,
                 }
                 true
-            }));
+            });
     })
     .modifier(modifier.unwrap_or_default())
     .side(Dp(Ditto::sizes().field_padding.0 + 2.0))

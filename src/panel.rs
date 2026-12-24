@@ -1,14 +1,12 @@
 //! Panels, and what folds.
 
-use compost_ui::{
-    ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px, PxPosition,
-    layout::{MeasureScope, layout},
-    modifier::FocusModifierExt as _,
-};
+use compost_components::animated_visibility::{VisibilityTransition, animated_visibility};
+use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
+use compost_ui::modifier::FocusModifierExt as _;
 
 use crate::{
-    MenuEntry, answer_row, context_menu, drags::on_double_press, floating_content, icon_button,
-    kit::*, property_rows, scroll_column,
+    MenuEntry, answer_row, context_menu, floating_content, icon_button, kit::*, property_rows,
+    scroll_column,
 };
 
 /// The edge of the window a docked panel fills.
@@ -56,7 +54,12 @@ pub fn panel(
     let heading = move || {
         if let Some(symbol) = icon {
             crate::icon(symbol)
-                .modifier(Modifier::new().padding(room(0.0, 0.0, 6.0, 0.0)))
+                .modifier(Modifier::new().padding(Padding::new(
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp(6.0),
+                    Dp::ZERO,
+                )))
                 .size(Ditto::sizes().small_icon);
         }
         panel_title(title.clone(), Modifier::new().weight(1.0));
@@ -124,11 +127,27 @@ pub(crate) fn panel_frame(
                     context_menu(entries, move || {
                         let mut held = Modifier::new().fill_max_width().height(heading_height());
                         if let Some(on_fold) = on_fold {
-                            held = on_double_press(held, move || on_fold.call(!folded));
+                            // The taps outside the drag: they keep each press to themselves, and the drag must see it first.
+                            let double = CallbackWith::new(move |_| on_fold.call(!folded));
+                            held = held.pointer_input(
+                                (folded, on_fold),
+                                move |mut scope| async move {
+                                    let taps = TapHandlers {
+                                        on_double_tap: Some(double),
+                                        ..TapHandlers::default()
+                                    };
+                                    detect_double_tap_gestures(&mut scope, taps).await;
+                                },
+                            );
                         }
                         let side = Ditto::sizes().padding.0;
                         row()
-                            .modifier(held.then(headed.clone()).padding(room(side, 0.0, 4.0, 0.0)))
+                            .modifier(held.then(headed.clone()).padding(Padding::new(
+                                Dp(side),
+                                Dp::ZERO,
+                                Dp(4.0),
+                                Dp::ZERO,
+                            )))
                             .item_spacing(Dp(2.0))
                             .cross_axis_alignment(CrossAxisAlignment::Center)
                             .children(move || {
@@ -195,54 +214,23 @@ fn docked_line(docked: Edge) {
 fn panel_body(content: RenderSlot) {
     let side = Ditto::sizes().padding.0;
     property_rows(move || content.render()).modifier(
-        Modifier::new()
-            .fill_max_width()
-            .padding(room(side, 0.0, side, side)),
+        Modifier::new().fill_max_width().padding(Padding::new(
+            Dp(side),
+            Dp::ZERO,
+            Dp(side),
+            Dp(side),
+        )),
     );
 }
 
 /// `content` while `open`, which folds away to nothing: at once with reduced motion.
 #[compost]
 pub(crate) fn unfolding(open: bool, content: RenderSlot) {
-    let share = animate_number(
-        if open { 1.0 } else { 0.0 },
-        tween(Ditto::motion().standard()),
-    ) as f32;
-    if !open && share <= 0.0 {
-        return;
-    }
-    let modifier = if share < 1.0 {
-        Modifier::new().clip_to_bounds()
-    } else {
-        Modifier::new()
-    };
-    layout(Unfolded(share))
-        .modifier(modifier)
-        .child(move || content.render());
-}
-
-/// The top of its content, as much of it as has unfolded.
-#[derive(Clone, Copy, PartialEq)]
-struct Unfolded(f32);
-
-impl LayoutPolicy for Unfolded {
-    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
-        let given = *scope.parent_constraint().as_ref();
-        let within = Constraint::new(given.width, given.height.without_min());
-        let mut result = LayoutResult::new(ComputedData::ZERO);
-        let (mut width, mut height) = (Px::ZERO, Px::ZERO);
-        for child in scope.children() {
-            let size = child.measure(scope, &within)?.size();
-            result.place_child(child, PxPosition::new(Px::ZERO, height));
-            width = width.max(size.width);
-            height += size.height;
-        }
-        result.size = ComputedData {
-            width,
-            height: Px((height.to_f32() * self.0).round() as i32),
-        };
-        Ok(result)
-    }
+    let time = AnimationSpec::tween(Ditto::motion().standard());
+    let folds = VisibilityTransition::resize_from(Alignment::TopStart).animate_with(time);
+    animated_visibility(open, move || content.render())
+        .enter(folds)
+        .exit(folds);
 }
 
 /// # popover
@@ -305,24 +293,24 @@ pub fn one_off_panel(
     let keys = remember(FocusRequester::new).get();
     launch((), async move { keys.request_focus() });
     let floats = modifier.unwrap_or_default().floating(Floating::OneOff);
-    let heard = on_keys(floats, move |stroke| {
-        if !stroke.down() {
+    let heard = floats.on_key_event(move |event| {
+        if !event.is_key_down() {
             return false;
         }
-        if stroke.is(NamedKey::Enter) {
+        if event.is(NamedKey::Enter) {
             if enabled {
                 on_main.call();
             }
             return enabled;
         }
-        let cancels = stroke.is(NamedKey::Escape);
+        let cancels = event.is(NamedKey::Escape);
         if cancels {
             on_cancel.unwrap_or(on_main).call();
         }
         cancels
     });
     boxed()
-        .modifier(heard.focus_requester(keys).focusable())
+        .modifier(heard.focus_requester(keys).focus_target())
         .children(move || {
             let (title, main) = (title.clone(), main.clone());
             floating_content(move || {
@@ -347,7 +335,7 @@ pub fn one_off_panel(
                                 }
                                 panel_title(title.clone(), Modifier::new().weight(1.0));
                             });
-                        boxed()
+                        column()
                             .modifier(Modifier::new().weight_with_fill(1.0, false))
                             .children(move || {
                                 scroll_column(move || {
@@ -360,7 +348,12 @@ pub fn one_off_panel(
                                 .modifier(Modifier::new().fill_max_width());
                             });
                         answer_row(main.clone(), move || on_main.call())
-                            .modifier(Modifier::new().padding(room(side.0, 16.0, side.0, side.0)))
+                            .modifier(Modifier::new().padding(Padding::new(
+                                Dp(side.0),
+                                Dp(16.0),
+                                Dp(side.0),
+                                Dp(side.0),
+                            )))
                             .on_cancel_optional(on_cancel)
                             .enabled(enabled)
                             .busy(busy.unwrap_or(false))
@@ -373,13 +366,13 @@ pub fn one_off_panel(
 /// An arrow that turns over as what it heads folds.
 #[compost]
 pub(crate) fn fold_arrow(open: bool, modifier: Option<Modifier>) {
-    let turn = animate_number(
+    let turn = animate_float_as_state(
         if open { 0.0 } else { -90.0 },
-        tween(Ditto::motion().standard()),
-    );
+        AnimationSpec::tween(Ditto::motion().standard()),
+    )
+    .value();
     icon(DittoIcons::KEYBOARD_ARROW_DOWN)
-        .modifier(modifier.unwrap_or_default())
-        .rotation(turn as f32)
+        .modifier(modifier.unwrap_or_default().rotate(turn))
         .size(Dp(14.0))
         .tint(Ditto::colors().on_surface_variant);
 }

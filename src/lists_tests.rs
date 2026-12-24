@@ -2,13 +2,14 @@
 
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
+use compost_components::md3::lazy_list::remember_lazy_list_state;
 use compost_ui::winit::keyboard::ModifiersState;
 
 use crate::{
-    LazyScroll, ListItem, Moved, Shared, TableColumn, TreeItem, item_list,
+    ListItem, Moved, Shared, TableColumn, TreeItem, item_list,
     kit::*,
     room::{Heard, Room, notes},
-    scrollbar, scrolled, table, tree,
+    scrollbar, table, tree,
 };
 
 /// Rows are 28 high and 1 apart: a at 0, b at 29, c at 58, d at 87.
@@ -209,19 +210,20 @@ fn the_lane_of_a_scrollbar_goes_where_it_is_pressed() {
     let seen = Rc::new(RefCell::new(None));
     let kept = seen.clone();
     let mut room = Room::sized(400, 290, move || {
-        let list = LazyScroll::remember();
+        let list = remember_lazy_list_state();
         *kept.borrow_mut() = Some(list);
         row().children(move || {
             let rows = (0..100).map(|at| TreeItem::new(at, format!("Row {at}")));
             tree(rows.collect(), HashSet::new(), |_| {})
                 .modifier(Modifier::new().weight(1.0))
                 .lazy(list);
-            scrollbar(scrolled(list));
+            scrollbar(list);
         });
     });
     room.click(394.0, 285.0);
     room.ui.frames(3);
     let list = seen.borrow().expect("a list");
-    let shown = room.ui.run(|| list.shown());
-    assert!(shown.start > 80 && shown.end == 100, "{shown:?}");
+    let shown = room.ui.run(|| list.visible_items());
+    let (first, last) = (shown[0].index, shown[shown.len() - 1].index);
+    assert!(first > 80 && last == 99, "{first} {last}");
 }

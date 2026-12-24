@@ -2,20 +2,20 @@
 
 use std::{cell::RefCell, collections::HashSet, hash::Hash, rc::Rc, time::Duration};
 
-use compost_components::md3::text::{TextSpan, TextSpanStyle};
+use compost_components::md3::{lazy_list::LazyListState, theme::TextStyle};
+use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
 use compost_ui::{
-    CursorEventContent, PointerEventPass, PressKeyEventType, modifier::FocusModifierExt as _,
-    time::Instant,
+    DownRequirement, PointerEventPass, PressKeyEventType, PxPosition,
+    modifier::FocusModifierExt as _, time::Instant,
 };
 
 use crate::{
-    LazyScroll, MenuEntry, Moved, Shared, Tone,
+    MenuEntry, Moved, Shared, Tone,
     badge::dot,
-    context_menu,
-    drags::{Presses, on_tap},
-    inline_edit,
+    context_menu, inline_edit,
     item_list::{eye, row_arrow},
     kit::*,
+    press::DOUBLE_TAP,
     reorder_list,
 };
 
@@ -132,12 +132,12 @@ impl<K> TreeItem<K> {
 #[derive(Clone, PartialEq)]
 struct Does<K: Eq + Hash + 'static> {
     on_choose: CallbackWith<HashSet<K>>,
-    on_open: Option<CallbackWith<(K, bool)>>,
-    on_enter: Option<CallbackWith<K>>,
+    on_open: CallbackWith<(K, bool)>,
+    on_enter: CallbackWith<K>,
     on_rename: Option<CallbackWith<(K, String)>>,
     on_preview: Option<CallbackWith<K>>,
-    on_hide: Option<CallbackWith<(HashSet<K>, bool)>>,
-    on_light: Option<CallbackWith<Option<K>>>,
+    on_hide: CallbackWith<(HashSet<K>, bool)>,
+    on_light: CallbackWith<Option<K>>,
     menu: Option<CallbackWith<K, Vec<MenuEntry>>>,
     files: bool,
 }
@@ -166,14 +166,6 @@ impl<K: Clone + Eq + Hash> Now<K> {
     }
 }
 
-/// Eyes the pointer goes down over with its button held all become as the first did.
-#[derive(Clone, PartialEq)]
-struct Sweep<K> {
-    from: K,
-    hidden: bool,
-    begun: bool,
-}
-
 /// A tree's own state, which its keys and its rows share.
 struct Walk<K: Eq + Hash + 'static> {
     now: State<Now<K>>,
@@ -182,7 +174,8 @@ struct Walk<K: Eq + Hash + 'static> {
     from: State<Option<K>>,
     cursor: State<Option<K>>,
     renamed: State<Option<K>>,
-    sweep: State<Option<Sweep<K>>>,
+    /// Eyes the pointer goes down over with its button held all become as the first did.
+    sweeping: State<Option<bool>>,
     jump: State<Rc<RefCell<Jump>>>,
 }
 
@@ -237,21 +230,23 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
         }
     }
 
-    fn hears(self, stroke: &Stroke<'_>) -> bool {
+    fn hears(self, event: &KeyEvent) -> bool {
         let now = self.now.get();
-        if !stroke.down() || self.renamed.with(Option::is_some) || now.items.is_empty() {
+        if !event.is_key_down() || self.renamed.with(Option::is_some) || now.items.is_empty() {
             return false;
         }
         let does = self.does();
         let at = (self.cursor.get().and_then(|key| now.at(&key)))
             .or_else(|| (now.items.iter()).position(|item| now.chosen.contains(&item.key)));
-        let extends = stroke.shift();
-        match stroke.named() {
+        let extends = event.is_shift_pressed();
+        match event.named() {
             Some(NamedKey::ArrowDown) => self.step(at.map_or(0, |at| at + 1), extends),
             Some(NamedKey::ArrowUp) => self.step(at.map_or(0, |at| at.saturating_sub(1)), extends),
             Some(NamedKey::Home) => self.step(0, extends),
             Some(NamedKey::End) => self.step(now.items.len() - 1, extends),
-            _ if stroke.command() && matches!(stroke.letter(), Some('a' | 'A')) => {
+            _ if (event.is_ctrl_pressed() || event.is_meta_pressed())
+                && matches!(event.character(), Some('a' | 'A')) =>
+            {
                 does.on_choose
                     .call(now.items.iter().map(|item| item.key.clone()).collect());
             }
@@ -259,11 +254,7 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
                 let Some(at) = at else { return false };
                 let item = &now.items[at];
                 let own = item.key.clone();
-                let opens = |open| {
-                    if let Some(on_open) = does.on_open {
-                        on_open.call((own.clone(), open));
-                    }
-                };
+                let opens = |open| does.on_open.call((own.clone(), open));
                 match named {
                     Some(NamedKey::ArrowLeft) => {
                         if item.open == Some(true) {
@@ -277,23 +268,19 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
                         Some(true) => self.step(at + 1, false),
                         None => {}
                     },
-                    Some(NamedKey::Enter) => {
-                        if let Some(on_enter) = does.on_enter {
-                            on_enter.call(own);
-                        }
-                    }
+                    Some(NamedKey::Enter) => does.on_enter.call(own),
                     Some(NamedKey::F2) if does.on_rename.is_some() => {
                         self.renamed.set(Some(own));
                     }
-                    _ => return self.jumps(stroke, &now, at),
+                    _ => return self.jumps(event, &now, at),
                 }
             }
         }
         true
     }
 
-    fn jumps(self, stroke: &Stroke<'_>, now: &Now<K>, at: usize) -> bool {
-        let space = stroke.is(NamedKey::Space);
+    fn jumps(self, event: &KeyEvent, now: &Now<K>, at: usize) -> bool {
+        let space = event.is(NamedKey::Space);
         let jump = self.jump.get();
         if let Some(on_preview) = self.does().on_preview.filter(|_| space)
             && jump.borrow().idle()
@@ -301,10 +288,10 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
             on_preview.call(now.items[at].key.clone());
             return true;
         }
-        if stroke.command() || stroke.alt() {
+        if (event.is_ctrl_pressed() || event.is_meta_pressed()) || event.is_alt_pressed() {
             return false;
         }
-        let Some(letter) = stroke.letter().or(space.then_some(' ')) else {
+        let Some(letter) = event.character().or(space.then_some(' ')) else {
             return false;
         };
         let names: Vec<&str> = now.items.iter().map(|item| item.name.as_str()).collect();
@@ -323,25 +310,14 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
         } else {
             HashSet::from([key.clone()])
         };
-        if let Some(on_hide) = self.does().on_hide {
-            on_hide.call((which, hidden));
-        }
+        self.sweeping.set(Some(hidden));
+        self.does().on_hide.call((which, hidden));
     }
 
     /// The pointer came over the eye of `key`.
-    fn eyes(self, key: &K, hidden: Option<bool>) {
-        let Some(sweep) = self.sweep.get().filter(|sweep| sweep.from != *key) else {
-            return;
-        };
-        if !sweep.begun {
-            self.hides(&sweep.from, sweep.hidden);
-            self.sweep.set(Some(Sweep {
-                begun: true,
-                ..sweep.clone()
-            }));
-        }
-        if let Some(on_hide) = self.does().on_hide.filter(|_| hidden != Some(sweep.hidden)) {
-            on_hide.call((HashSet::from([key.clone()]), sweep.hidden));
+    fn eyes(self, key: &K, hidden: bool) {
+        if let Some(to) = self.sweeping.get().filter(|to| *to != hidden) {
+            self.does().on_hide.call((HashSet::from([key.clone()]), to));
         }
     }
 }
@@ -393,20 +369,21 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
     on_light: Option<CallbackWith<Option<K>>>,
     menu: Option<CallbackWith<K, Vec<MenuEntry>>>,
     files: Option<bool>,
-    lazy: Option<LazyScroll>,
+    lazy: Option<LazyListState>,
 ) {
     let now = Now {
         items: items.into(),
         chosen,
     };
+    let on_open = on_open.unwrap_or_else(CallbackWith::default_value);
     let does = Does {
         on_choose,
         on_open,
-        on_enter,
+        on_enter: on_enter.unwrap_or_else(CallbackWith::default_value),
         on_rename,
         on_preview,
-        on_hide,
-        on_light,
+        on_hide: on_hide.unwrap_or_else(CallbackWith::default_value),
+        on_light: on_light.unwrap_or_else(CallbackWith::default_value),
         menu,
         files: files.unwrap_or(false),
     };
@@ -417,7 +394,7 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
         from: remember(|| None),
         cursor: remember(|| None),
         renamed: remember(|| None),
-        sweep: remember(|| None),
+        sweeping: remember(|| None),
         jump: remember(Rc::default),
     };
     walk.now.set_if_changed(now.clone());
@@ -428,33 +405,48 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
         let (Some(lazy), Some(at)) = (lazy, seen) else {
             return;
         };
-        let shown = lazy.shown();
-        if !shown.is_empty() && !lazy.shows(at) {
-            let to = at.saturating_sub(shown.len() / 2);
-            lazy.list
-                .with_mut(|list| list.animate_scroll_to_item(to, Dp::ZERO));
+        let shown = lazy.visible_items();
+        let whole = shown.iter().any(|it| {
+            it.index == at && it.offset >= 0.0 && it.offset + it.size <= lazy.viewport_end_offset()
+        });
+        if !shown.is_empty() && !whole {
+            lazy.animate_scroll_to_item(at.saturating_sub(shown.len() / 2));
         }
     });
     let keys = walk.keys.get();
-    let stands = modifier.unwrap_or_default().focus_requester(keys);
-    let keyed = reachable(on_keys(stands, move |stroke| walk.hears(stroke)));
-    let cleared = on_tap(keyed, move || {
+    let clears = CallbackWith::new(move |_: PxPosition| {
         keys.request_focus();
         on_choose.call(HashSet::new());
     });
-    let swept = on_pointer(cleared, move |input| {
-        let released = (input.pointer_changes.iter())
-            .any(|change| matches!(change.content, CursorEventContent::Released(_)));
-        if released {
-            walk.sweep.set_if_changed(None);
-        }
-    });
+    let stands = modifier
+        .unwrap_or_default()
+        .focus_requester(keys)
+        .on_key_event(move |event| walk.hears(event))
+        .focusable()
+        .pointer_input_once(move |mut scope| async move {
+            let handlers = TapHandlers {
+                on_tap: Some(clears),
+                on_double_tap: None,
+            };
+            detect_double_tap_gestures(&mut scope, handlers).await;
+        })
+        .pointer_input_once(move |mut scope| async move {
+            loop {
+                let event = scope.await_pointer_event(PointerEventPass::Main).await;
+                if event.is_cancelled() {
+                    return;
+                }
+                if event.is_release() {
+                    walk.sweeping.set_if_changed(None);
+                }
+            }
+        });
     let rows: Vec<K> = now.items.iter().map(|item| item.key.clone()).collect();
     let own = refuses;
     let lit = lit.and_then(Shared::same);
     let chosen: Vec<K> = now.chosen.iter().cloned().collect();
     let indent = Ditto::sizes().indent.0;
-    boxed().modifier(swept).children(move || {
+    boxed().modifier(stands).children(move || {
         let lit = lit.clone();
         reorder_list(rows.clone(), move |key: K| {
             let lights = lit.as_ref() == Some(&key);
@@ -487,7 +479,7 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
                 let at = now.at(&key);
                 at.is_some_and(|at| now.items[at].open == Some(false))
             });
-            if let Some(on_open) = on_open.filter(|_| folded) {
+            if folded {
                 on_open.call((key, true));
             }
         })
@@ -540,8 +532,8 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
     let told = remember(|| false);
     let row = own.clone();
     launch(hovered, async move {
-        if let Some(on_light) = walk.does().on_light.filter(|_| hovered || told.get()) {
-            on_light.call(hovered.then_some(row));
+        if hovered || told.get() {
+            walk.does().on_light.call(hovered.then_some(row));
         }
         told.set_if_changed(hovered);
     });
@@ -565,12 +557,11 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
     } else {
         Color::TRANSPARENT
     };
-    let presses = Presses::remember();
     let (chooses, enters, menus) = (own.clone(), own.clone(), own.clone());
     let look = SemanticsArgs {
         role: Some(Role::Button),
         selected: Some(chosen),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     };
     let stands = Modifier::new()
         .fill_max_width()
@@ -578,24 +569,68 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
         .hoverable(source, true)
         .clip_shape(corners([top, top, foot, foot]))
         .background(ground);
-    let twice = on_pointer_first(stands, move |input| {
-        let pressed = (input.pointer_changes.iter()).any(|change| {
-            matches!(
-                change.content,
-                CursorEventContent::Pressed(PressKeyEventType::Left)
-            )
-        });
-        // The first press has chosen already.
-        if pressed && inside(&input).is_some() && presses.twice() {
-            if let Some(on_enter) = walk.does().on_enter {
-                on_enter.call(enters.clone());
+    let taking = stands
+        .pointer_input_once(move |scope| {
+            let chooses = chooses.clone();
+            async move {
+                let mut scope = scope;
+                scope
+                    .await_each_gesture(move |mut scope| {
+                        let chooses = chooses.clone();
+                        async move {
+                            let (pass, left) =
+                                (PointerEventPass::Main, Some(PressKeyEventType::Left));
+                            let unconsumed = DownRequirement::Unconsumed;
+                            let Some(down) = scope.await_first_down(pass, left, unconsumed).await
+                            else {
+                                return;
+                            };
+                            let held = down.key_modifiers;
+                            // Chosen as it is let go, so that dragging one of many takes them all.
+                            loop {
+                                let mut event = scope.await_pointer_event(pass).await;
+                                if event.is_cancelled() || event.is_consumed() {
+                                    return;
+                                }
+                                if !event.is_pressed(PressKeyEventType::Left) {
+                                    event.consume();
+                                    break;
+                                }
+                            }
+                            walk.keys.get().request_focus();
+                            let adds = held.control_key() || held.super_key();
+                            walk.press(chooses.clone(), adds, held.shift_key());
+                        }
+                    })
+                    .await
             }
-        }
-    });
-    let taking = chosen_as_let_go(twice, move |adds, runs| {
-        walk.keys.get().request_focus();
-        walk.press(chooses.clone(), adds, runs);
-    });
+        })
+        .pointer_input_once(move |mut scope| {
+            let enters = enters.clone();
+            async move {
+                // Two presses soon after one another; the first has chosen already.
+                let mut last = None::<Instant>;
+                loop {
+                    let event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                    if event.is_cancelled() {
+                        return;
+                    }
+                    if !event.is_press()
+                        || !event.is_pointer_inside()
+                        || event.is_pressed(PressKeyEventType::Right)
+                    {
+                        continue;
+                    }
+                    let time = event.changes[0].timestamp;
+                    if last.is_some_and(|last| time - last < DOUBLE_TAP) {
+                        last = None;
+                        walk.does().on_enter.call(enters.clone());
+                    } else {
+                        last = Some(time);
+                    }
+                }
+            }
+        });
     let item = now.items[at].clone();
     context_menu(
         move || {
@@ -613,7 +648,12 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
                 if !item.wrong.is_empty() {
                     let left = 48.0 + Ditto::sizes().indent.0 * item.level as f64;
                     text(item.wrong.clone())
-                        .modifier(Modifier::new().padding(room(left, 0.0, 8.0, 6.0)))
+                        .modifier(Modifier::new().padding(Padding::new(
+                            Dp(left),
+                            Dp::ZERO,
+                            Dp(8.0),
+                            Dp(6.0),
+                        )))
                         .style(Ditto::types().caption)
                         .color(Ditto::colors().error)
                         .lines(3);
@@ -621,53 +661,6 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
             });
         },
     );
-}
-
-/// Hears a press as it is let go, so that dragging one of many takes them all, with whether it adds or runs.
-fn chosen_as_let_go(under: Modifier, pressed: impl Fn(bool, bool) + 'static) -> Modifier {
-    let pressed = CallbackWith::new(move |(adds, runs)| pressed(adds, runs));
-    under.pointer_input_once(move |mut scope| async move {
-        let pass = PointerEventPass::Main;
-        loop {
-            let event = scope.await_pointer_event(pass).await;
-            let down = (event.changes.iter()).find(|change| {
-                let left = CursorEventContent::Pressed(PressKeyEventType::Left);
-                change.content == left && !change.is_consumed()
-            });
-            let Some(down) = down.filter(|_| event.is_pointer_inside()) else {
-                continue;
-            };
-            let (held, pointer) = (event.key_modifiers, down.pointer_id);
-            loop {
-                let mut event = scope.await_pointer_event(pass).await;
-                if event.is_cancelled() {
-                    break;
-                }
-                let mut ends = None;
-                for change in &mut event.changes {
-                    if change.pointer_id != pointer {
-                        continue;
-                    }
-                    let taken = change.is_consumed();
-                    match change.content {
-                        CursorEventContent::Released(PressKeyEventType::Left) => {
-                            change.consume();
-                            ends = Some(!taken);
-                        }
-                        CursorEventContent::Cancelled(_) => ends = Some(false),
-                        _ if taken => ends = Some(false),
-                        _ => {}
-                    }
-                }
-                if let Some(kept) = ends {
-                    if kept {
-                        pressed.call((held.control_key() || held.super_key(), held.shift_key()));
-                    }
-                    break;
-                }
-            }
-        }
-    })
 }
 
 #[compost]
@@ -684,7 +677,7 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
             Modifier::new()
                 .fill_max_width()
                 .height(sizes.row)
-                .padding(room(left, 0.0, 4.0, 0.0)),
+                .padding(Padding::new(Dp(left), Dp::ZERO, Dp(4.0), Dp::ZERO)),
         )
         .item_spacing(Dp(6.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -701,9 +694,7 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
             if let Some(open) = item.open {
                 let own = item.key.clone();
                 row_arrow(open, item.name.clone(), move |open| {
-                    if let Some(on_open) = walk.does().on_open {
-                        on_open.call((own.clone(), open));
-                    }
+                    walk.does().on_open.call((own.clone(), open));
                 });
             } else {
                 spacer().modifier(Modifier::new().size(Dp(14.0), Dp(14.0)));
@@ -772,14 +763,11 @@ fn tree_name<K: Clone + Eq + Hash + 'static>(
                 return;
             }
             // The name takes what it needs before the detail gets any.
-            let slanted = TextSpanStyle {
-                italic: true,
-                ..TextSpanStyle::default()
+            let style = TextStyle {
+                italic: item.suppressed,
+                ..Ditto::types().body
             };
-            let spans = (item.suppressed).then(|| TextSpan::new(0..item.name.len(), slanted));
-            text(item.name.clone())
-                .spans(spans.into_iter().collect())
-                .color(ink);
+            text(item.name.clone()).style(style).color(ink);
             for mark in &item.marks {
                 icon(*mark).size(Dp(12.0));
             }
@@ -812,28 +800,26 @@ fn tree_eye<K: Clone + Eq + Hash + 'static>(
     hidden: bool,
     hovered: bool,
 ) {
-    let over = remember(|| false);
     let side = Dp(if Ditto::touch() { 40.0 } else { 24.0 });
-    let swept = own.clone();
-    let watched = on_pointer_first(Modifier::new().size(side, side), move |input| {
-        let here = inside(&input).is_some();
-        let pressed = (input.pointer_changes.iter()).any(|change| {
-            matches!(
-                change.content,
-                CursorEventContent::Pressed(PressKeyEventType::Left)
-            )
+    let told = remember(|| hidden);
+    told.set_if_changed(hidden);
+    let under = own.clone();
+    let watched = Modifier::new()
+        .size(side, side)
+        .pointer_input_once(move |mut scope| {
+            let under = under.clone();
+            async move {
+                loop {
+                    let event = scope.await_pointer_event(PointerEventPass::Main).await;
+                    if event.is_cancelled() {
+                        return;
+                    }
+                    if event.is_enter() {
+                        walk.eyes(&under, told.get());
+                    }
+                }
+            }
         });
-        if here && pressed {
-            walk.sweep.set(Some(Sweep {
-                from: swept.clone(),
-                hidden: !hidden,
-                begun: false,
-            }));
-        } else if here && !over.get() {
-            walk.eyes(&swept, Some(hidden));
-        }
-        over.set_if_changed(here);
-    });
     boxed().modifier(watched).children(move || {
         if hovered || hidden || Ditto::touch() {
             let own = own.clone();

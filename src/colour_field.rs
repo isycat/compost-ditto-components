@@ -6,12 +6,13 @@ use compost_components::{
     canvas::{CanvasPaint, CanvasPath, DrawScope, canvas},
     flow_row::flow_row,
 };
-use compost_ui::modifier::FocusModifierExt as _;
+use compost_ui::{
+    DownRequirement, PointerEventPass, PressKeyEventType, PxPosition,
+    modifier::FocusModifierExt as _,
+};
 
 use crate::{
-    Choice, Handler, Limits, Side,
-    drags::{Dragging, Step, on_drag},
-    field, floating_content, icon_button,
+    Choice, Handler, Limits, Side, field, floating_content, icon_button,
     kit::*,
     number_field,
     press::focus_ring,
@@ -172,18 +173,18 @@ pub(crate) fn swatch(size: Dp, modifier: Modifier, color: Option<Color>) {
         Ditto::colors().edge
     };
     canvas(move |scope: DrawScope| {
-        scope.clipped(&round_path(&scope, px(4.0)), |scope| {
+        scope.clipped(&round_path(&scope, Dp(4.0).to_pixels_f32()), |scope| {
             let whole = [scope.width, scope.height];
             let Some(color) = color else {
                 scope.draw_line(
                     [scope.width, 0.0],
                     [0.0, scope.height],
-                    CanvasPaint::stroke(line, px(1.5)),
+                    CanvasPaint::stroke(line, Dp(1.5).to_pixels_f32()),
                 );
                 return;
             };
             if color.a < 1.0 {
-                checker(scope, px(4.0));
+                checker(scope, Dp(4.0).to_pixels_f32());
             }
             scope.draw_rect([0.0, 0.0], whole, color);
         });
@@ -313,7 +314,7 @@ pub fn colour_picker(
                         change.call((held, (alpha + across * 0.01).clamp(0.0, 1.0)));
                     },
                     move |scope: DrawScope| {
-                        checker(&scope, px(4.0));
+                        checker(&scope, Dp(4.0).to_pixels_f32());
                         let ends = [(0.0, held.color(0.0)), (1.0, held.color(1.0))];
                         scope.draw_linear_gradient([0.0, 0.0], [scope.width, 0.0], &ends);
                         mark(&scope, alpha);
@@ -355,7 +356,12 @@ pub fn colour_picker(
             }
             let swatches = swatches.clone();
             flow_row()
-                .modifier(Modifier::new().padding(room(0.0, 2.0, 0.0, 0.0)))
+                .modifier(Modifier::new().padding(Padding::new(
+                    Dp::ZERO,
+                    Dp(2.0),
+                    Dp::ZERO,
+                    Dp::ZERO,
+                )))
                 .item_spacing(Dp(6.0))
                 .line_spacing(Dp(6.0))
                 .children(move || {
@@ -454,17 +460,28 @@ fn draw_strengths(scope: &DrawScope, held: Hsv) {
         scope.width * held.strength,
         scope.height * (1.0 - held.light),
     ];
-    scope.draw_circle(at, px(8.5), CanvasPaint::stroke(Color::BLACK, px(1.0)));
-    scope.draw_circle(at, px(7.0), held.color(1.0));
-    scope.draw_circle(at, px(7.0), CanvasPaint::stroke(Color::WHITE, px(2.0)));
+    scope.draw_circle(
+        at,
+        Dp(8.5).to_pixels_f32(),
+        CanvasPaint::stroke(Color::BLACK, Dp(1.0).to_pixels_f32()),
+    );
+    scope.draw_circle(at, Dp(7.0).to_pixels_f32(), held.color(1.0));
+    scope.draw_circle(
+        at,
+        Dp(7.0).to_pixels_f32(),
+        CanvasPaint::stroke(Color::WHITE, Dp(2.0).to_pixels_f32()),
+    );
 }
 
 fn mark(scope: &DrawScope, share: f32) {
-    let x = (scope.width * share).clamp(px(4.0), scope.width - px(4.0));
+    let x = (scope.width * share).clamp(
+        Dp(4.0).to_pixels_f32(),
+        scope.width - Dp(4.0).to_pixels_f32(),
+    );
     scope.draw_circle(
         [x, scope.height / 2.0],
-        px(5.0),
-        CanvasPaint::stroke(Color::WHITE, px(2.0)),
+        Dp(5.0).to_pixels_f32(),
+        CanvasPaint::stroke(Color::WHITE, Dp(2.0).to_pixels_f32()),
     );
 }
 
@@ -480,33 +497,55 @@ fn pad(
     draws: CallbackWith<DrawScope>,
 ) {
     let focus = remember(FocusRequester::new).get();
-    let hears = CallbackWith::new(move |now: Dragging| {
-        if matches!(now.step, Step::Down | Step::Move) {
-            on_move.call(now.share());
-        }
-        true
-    });
     let ringed = focus_ring(modifier, rounded(corner), focus);
-    let keyed = on_keys(named(ringed, name).focus_requester(focus), move |stroke| {
-        let by = match stroke.named() {
-            Some(NamedKey::ArrowLeft) => [-1.0, 0.0],
-            Some(NamedKey::ArrowRight) => [1.0, 0.0],
-            Some(NamedKey::ArrowUp) => [0.0, -1.0],
-            Some(NamedKey::ArrowDown) => [0.0, 1.0],
-            _ => return false,
-        };
-        if stroke.down() {
-            let times = if stroke.shift() { 10.0 } else { 1.0 };
-            on_step.call(by.map(|by| by * times));
-        }
-        true
-    });
-    let keyed = reachable(keyed);
+    let keyed = ringed
+        .semantics(SemanticsArgs::labelled(name))
+        .focus_requester(focus)
+        .on_key_event(move |event| {
+            let by = match event.named() {
+                Some(NamedKey::ArrowLeft) => [-1.0, 0.0],
+                Some(NamedKey::ArrowRight) => [1.0, 0.0],
+                Some(NamedKey::ArrowUp) => [0.0, -1.0],
+                Some(NamedKey::ArrowDown) => [0.0, 1.0],
+                _ => return false,
+            };
+            if event.is_key_down() {
+                let times = if event.is_shift_pressed() { 10.0 } else { 1.0 };
+                on_step.call(by.map(|by| by * times));
+            }
+            true
+        });
+    let takes = keyed
+        .focusable()
+        .pointer_input_once(move |mut scope| async move {
+            scope
+                .await_each_gesture(|mut scope| async move {
+                    let (pass, left) = (PointerEventPass::Main, Some(PressKeyEventType::Left));
+                    let wanted = DownRequirement::Unconsumed;
+                    let Some(mut down) = scope.await_first_down(pass, left, wanted).await else {
+                        return;
+                    };
+                    let (width, height) = (down.size.width.to_f32(), down.size.height.to_f32());
+                    let at = |place: PxPosition| {
+                        let share = [place.x / width, place.y / height];
+                        on_move.call(share.map(|share| share.clamp(0.0, 1.0)));
+                    };
+                    down.consume();
+                    at(down.local_position.unwrap_or(PxPosition::ZERO));
+                    scope
+                        .drag(&down, |change| {
+                            change.consume();
+                            at(change.position);
+                        })
+                        .await;
+                })
+                .await;
+        });
     canvas(move |scope: DrawScope| {
         let shape = round_path(&scope, corner.to_pixels_f32());
         scope.clipped(&shape, |scope| draws.call(scope.clone()));
     })
-    .modifier(on_drag(keyed, hears, None));
+    .modifier(takes);
 }
 
 /// Hue 0 to 360, strength and light 0 to 1.

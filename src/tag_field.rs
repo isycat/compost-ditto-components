@@ -11,7 +11,7 @@ use crate::{
     frame::{Ring, field_frame},
     kit::*,
     suggestion_popup,
-    typed::{Chosen, OnKey, Typing, remember_suggestions, typed_text},
+    typed::{Chosen, Typing, remember_suggestions, typed_text},
 };
 
 const BLINK: Duration = Duration::from_millis(240);
@@ -118,15 +118,15 @@ pub fn tag_field(
         })
     };
     let count = tags.len();
-    let on_key = OnKey::new(move |stroke| {
-        if offered.keyed(stroke) {
+    let on_key = move |event: KeyEvent| {
+        if offered.keyed(&event) {
             return true;
         }
-        if !typing.is_empty() {
+        if !typing.text().is_empty() {
             return false;
         }
         let last = count.checked_sub(1);
-        let to = match (stroke.named(), chosen.get(), last) {
+        let to = match (event.named(), chosen.get(), last) {
             (Some(NamedKey::Backspace), Some(at), _) => {
                 without.call(at);
                 None
@@ -140,7 +140,7 @@ pub fn tag_field(
         };
         chosen.set_if_changed(to);
         true
-    });
+    };
     boxed()
         .modifier(modifier.unwrap_or_default())
         .children(move || {

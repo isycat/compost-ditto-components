@@ -1,12 +1,18 @@
 //! An angle as a direction.
 
+use std::{cell::Cell, rc::Rc};
+
 use compost_components::canvas::{CanvasPaint, DrawScope, canvas};
-use compost_ui::modifier::FocusModifierExt as _;
+use compost_ui::{
+    DownRequirement, PointerEventPass, PointerInputScope, PressKeyEventType, PxPosition,
+    modifier::FocusModifierExt as _,
+    time::{Instant, frame_time},
+};
 
 use crate::{
-    drags::{Dragging, Presses, Step, on_drag},
+    Escapes, Handler,
     kit::*,
-    press::{OFF, focus_ring},
+    press::{DOUBLE_TAP, OFF, focus_ring},
     written_number,
 };
 
@@ -65,68 +71,17 @@ pub fn dial(
     let turns = turns.unwrap_or(false);
     let size = size.unwrap_or(Dp(if Ditto::touch() { 40.0 } else { 26.0 }));
     let enabled = enabled.unwrap_or(true);
-    let presses = Presses::remember();
-    let turning = remember(|| None::<Turning>);
-    let shown = turning
-        .with(|turning| turning.as_ref().and_then(|turning| turning.held))
-        .unwrap_or(degrees);
+    let escapes = Escapes::current();
+    let now = remember(|| degrees);
+    now.set_if_changed(degrees);
+    let dragged = remember(|| None::<f64>);
+    let last_press = remember(|| None::<Instant>);
+    let shown = dragged.get().unwrap_or(degrees);
     let live = move |to: f64| {
         if let Some(on_live) = on_live {
             on_live.call(to);
         }
     };
-    let hears = CallbackWith::new(move |now: Dragging| {
-        match now.step {
-            Step::Down if presses.twice() => {
-                turning.set(None);
-                on_set.call(0.0);
-                return true;
-            }
-            Step::Down => turning.set(Some(Turning {
-                before: degrees,
-                free: degrees,
-                held: None,
-            })),
-            Step::Move => {}
-            Step::Up | Step::Lost => {
-                let Some(last) = turning.get() else {
-                    return true;
-                };
-                turning.set(None);
-                if now.step == Step::Lost {
-                    live(last.before);
-                } else if let Some(held) = last.held.filter(|&held| held != last.before) {
-                    on_set.call(held);
-                }
-                return true;
-            }
-        }
-        let Some(last) = turning.get() else {
-            return true;
-        };
-        let from = [
-            now.at.x - now.size.width.to_f32() / 2.0,
-            now.at.y - now.size.height.to_f32() / 2.0,
-        ];
-        let free = turned_to(last.free, pointed_at(from, zero, clockwise));
-        let to = if now.held.shift_key() {
-            free
-        } else {
-            held_at(free)
-        };
-        let held = Some(wrapped(to, turns));
-        turning.set(Some(Turning { free, held, ..last }));
-        if held != last.held {
-            live(wrapped(to, turns));
-        }
-        true
-    });
-    let back = Callback::new(move || {
-        if let Some(last) = turning.get() {
-            turning.set(None);
-            live(last.before);
-        }
-    });
     let focus = remember(FocusRequester::new).get();
     let seen = modifier
         .unwrap_or_default()
@@ -135,30 +90,57 @@ pub fn dial(
     let mut face = focus_ring(seen, Shape::Ellipse, focus).semantics(SemanticsArgs {
         label: Some(name),
         state_description: Some(format!("{}°", written_number(shown, 1))),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     });
     if enabled {
-        face = on_keys(face.focus_requester(focus), move |stroke| {
-            let by = match stroke.named() {
+        face = face.focus_requester(focus).on_key_event(move |event| {
+            let by = match event.named() {
                 Some(NamedKey::ArrowUp | NamedKey::ArrowRight) => 1.0,
                 Some(NamedKey::ArrowDown | NamedKey::ArrowLeft) => -1.0,
                 _ => return false,
             };
-            if stroke.down() {
-                let by = if stroke.shift() { by * 15.0 } else { by };
-                on_set.call(wrapped(degrees + by, turns));
+            if event.is_key_down() {
+                let by = if event.is_shift_pressed() {
+                    by * 15.0
+                } else {
+                    by
+                };
+                on_set.call(wrapped(now.get() + by, turns));
             }
             true
         });
-        face = on_drag(reachable(face), hears, Some(back));
+        let turn = Turn {
+            zero,
+            clockwise,
+            turns,
+            now,
+            dragged,
+            last_press,
+            set: on_set,
+            live: CallbackWith::new(live),
+        };
+        face = face
+            .focusable()
+            .pointer_input((zero, clockwise, turns), move |mut scope| {
+                let escapes = escapes.clone();
+                async move {
+                    scope
+                        .await_each_gesture(|scope| turn.drag(scope, escapes.clone()))
+                        .await;
+                }
+            });
     }
     let colors = Ditto::colors();
     canvas(move |scope: DrawScope| {
         let middle = [scope.width / 2.0, scope.height / 2.0];
-        let scale = scope.width / px(40.0);
-        let round = scope.width / 2.0 - px(2.0) * scale;
+        let scale = scope.width / Dp(40.0).to_pixels_f32();
+        let round = scope.width / 2.0 - Dp(2.0).to_pixels_f32() * scale;
         scope.draw_circle(middle, round, colors.surface_lowest);
-        scope.draw_circle(middle, round, CanvasPaint::stroke(colors.outline, px(1.5)));
+        scope.draw_circle(
+            middle,
+            round,
+            CanvasPaint::stroke(colors.outline, Dp(1.5).to_pixels_f32()),
+        );
         let turn = (zero.degrees() + if clockwise { -shown } else { shown }).to_radians();
         let hand = [
             middle[0] + turn.cos() as f32 * round,
@@ -167,19 +149,104 @@ pub fn dial(
         scope.draw_line(
             middle,
             hand,
-            CanvasPaint::stroke(colors.primary, px(3.0)).rounded(),
+            CanvasPaint::stroke(colors.primary, Dp(3.0).to_pixels_f32()).rounded(),
         );
-        scope.draw_circle(middle, px(3.0) * scale.min(1.0), colors.primary);
+        scope.draw_circle(
+            middle,
+            Dp(3.0).to_pixels_f32() * scale.min(1.0),
+            colors.primary,
+        );
     })
     .modifier(face);
 }
 
-/// What a drag of the hand has come to: the angle `before`, where the pointer has turned it, and where it `held`.
+/// What turning the hand reads and tells.
 #[derive(Clone, Copy)]
-struct Turning {
-    before: f64,
-    free: f64,
-    held: Option<f64>,
+struct Turn {
+    zero: Zero,
+    clockwise: bool,
+    turns: bool,
+    now: State<f64>,
+    dragged: State<Option<f64>>,
+    last_press: State<Option<Instant>>,
+    set: CallbackWith<f64>,
+    live: CallbackWith<f64>,
+}
+
+impl Turn {
+    async fn drag(self, mut scope: PointerInputScope, escapes: Escapes) {
+        /// Lets go of the drag however it ends.
+        struct Held(Escapes, Handler, State<Option<f64>>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.remove(&self.1);
+                if self.2.is_alive() {
+                    self.2.set_if_changed(None);
+                }
+            }
+        }
+        let (pass, left) = (PointerEventPass::Main, Some(PressKeyEventType::Left));
+        let wanted = DownRequirement::Unconsumed;
+        let Some(mut down) = scope.await_first_down(pass, left, wanted).await else {
+            return;
+        };
+        down.consume();
+        let before = self.now.get();
+        let time = frame_time();
+        if (self.last_press.get()).is_some_and(|last| time - last < DOUBLE_TAP) {
+            self.last_press.set(None);
+            self.set.call(0.0);
+            return;
+        }
+        self.last_press.set(Some(time));
+        let taken = Rc::new(Cell::new(false));
+        let mut free = before;
+        let middle = PxPosition::from_f32_xy(
+            down.size.width.to_f32() / 2.0,
+            down.size.height.to_f32() / 2.0,
+        );
+        let mut at = |place: PxPosition, shift: bool| {
+            let from = place - middle;
+            free = turned_to(
+                free,
+                pointed_at([from.x, from.y], self.zero, self.clockwise),
+            );
+            let held = wrapped(if shift { free } else { held_at(free) }, self.turns);
+            if self.dragged.get() == Some(held) {
+                return;
+            }
+            self.dragged.set(Some(held));
+            self.live.call(held);
+        };
+        let back = Handler::new({
+            let taken = taken.clone();
+            move |()| {
+                taken.set(true);
+                self.dragged.set(None);
+                self.live.call(before);
+            }
+        });
+        escapes.add(back.clone());
+        let _held = Held(escapes, back, self.dragged);
+        let place = down.local_position.unwrap_or(PxPosition::ZERO);
+        at(place, down.key_modifiers.shift_key());
+        let ended = scope
+            .drag(&down, |change| {
+                change.consume();
+                if !taken.get() {
+                    at(change.position, change.key_modifiers.shift_key());
+                }
+            })
+            .await;
+        if taken.get() {
+            return;
+        }
+        match self.dragged.get().filter(|&result| result != before) {
+            Some(result) if ended => self.set.call(result),
+            _ if !ended => self.live.call(before),
+            _ => {}
+        }
+    }
 }
 
 /// The angle a place `from` the middle is at, 0 until 360.

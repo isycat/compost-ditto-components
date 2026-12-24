@@ -161,7 +161,7 @@ pub fn diagram_tile(
                 } else {
                     (Dp(1.0), colors.line)
                 };
-                let look = Pressable::new(shape).ground(ground).label(name.clone());
+                let look = Pressable::new(shape).ground(ground);
                 let stands = Modifier::new().fill_max_width().height(Dp(92.0));
                 boxed()
                     .modifier(
@@ -173,7 +173,12 @@ pub fn diagram_tile(
                         diagram(drawing);
                     });
                 text(name.clone())
-                    .modifier(Modifier::new().padding(room(4.0, 0.0, 0.0, 0.0)))
+                    .modifier(Modifier::new().padding(Padding::new(
+                        Dp(4.0),
+                        Dp::ZERO,
+                        Dp::ZERO,
+                        Dp::ZERO,
+                    )))
                     .style(heavy(Ditto::types().body))
                     .color(colors.on_surface)
                     .lines(2);
@@ -363,7 +368,7 @@ pub struct PresetGroup {
 fn heading(under: Modifier, level: u32) -> Modifier {
     under.semantics(SemanticsArgs {
         heading_level: Some(level),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     })
 }
 
@@ -434,18 +439,22 @@ pub fn start_page(
         .fill_max_size()
         .background(Ditto::colors().surface)
         .clip_to_bounds();
-    let keyed = on_keys(stands, move |stroke| {
-        if !stroke.down() || typing.get() || stroke.command() || stroke.alt() {
+    let keyed = stands.on_key_event(move |event| {
+        if !event.is_key_down()
+            || typing.get()
+            || (event.is_ctrl_pressed() || event.is_meta_pressed())
+            || event.is_alt_pressed()
+        {
             return false;
         }
         let asks = query.with(|query| !query.is_empty());
-        match stroke.named() {
+        match event.named() {
             Some(NamedKey::Escape) if asks => query.set(String::new()),
             Some(NamedKey::Enter) if asks => open_first.call(),
             Some(NamedKey::Backspace) if asks => query.with_mut(|query| {
                 query.pop();
             }),
-            _ => match stroke.letter().filter(|letter| !letter.is_whitespace()) {
+            _ => match event.character().filter(|letter| !letter.is_whitespace()) {
                 Some(letter) => query.with_mut(|query| query.push(letter)),
                 None => return false,
             },
@@ -454,7 +463,7 @@ pub fn start_page(
     });
     let foot = foot.unwrap_or_default();
     boxed()
-        .modifier(reachable(keyed.focus_requester(page)))
+        .modifier(keyed.focus_requester(page).focusable())
         .children(move || {
             // The mark once more, large and faint, off the corner.
             let large = mark.clone();
@@ -483,7 +492,7 @@ pub fn start_page(
                             Modifier::new()
                                 .fill_max_height()
                                 .vertical_scroll(left)
-                                .padding(room(56.0, 56.0, 24.0, 40.0))
+                                .padding(Padding::new(Dp(56.0), Dp(56.0), Dp(24.0), Dp(40.0)))
                                 .width(Dp(300.0)),
                         )
                         .item_spacing(Dp(4.0))
@@ -524,7 +533,12 @@ pub fn start_page(
                                     Modifier::new()
                                         .fill_max_size()
                                         .vertical_scroll(right)
-                                        .padding(room(24.0, 56.0, 40.0, 40.0)),
+                                        .padding(Padding::new(
+                                            Dp(24.0),
+                                            Dp(56.0),
+                                            Dp(40.0),
+                                            Dp(40.0),
+                                        )),
                                 )
                                 .children(move || {
                                     search_line(query, typing, open_first);
@@ -568,7 +582,7 @@ pub fn start_page(
                     .modifier(
                         Modifier::new()
                             .align(Alignment::BottomEnd)
-                            .padding(room(0.0, 0.0, 14.0, 12.0)),
+                            .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp(14.0), Dp(12.0))),
                     )
                     .style(Ditto::types().caption)
                     .color(Ditto::colors().on_surface_variant);
@@ -579,11 +593,12 @@ pub fn start_page(
 #[compost]
 fn search_line(query: State<String>, typing: State<bool>, open_first: Callback) {
     row()
-        .modifier(
-            Modifier::new()
-                .fill_max_width()
-                .padding(room(0.0, 0.0, 0.0, 14.0)),
-        )
+        .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+            Dp::ZERO,
+            Dp::ZERO,
+            Dp::ZERO,
+            Dp(14.0),
+        )))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             let words = Ditto::words();
@@ -613,7 +628,7 @@ fn tiles(content: RenderSlot) {
 fn preset_tiles(group: PresetGroup) {
     text(group.name)
         .modifier(heading(
-            Modifier::new().padding(room(0.0, 32.0, 0.0, 14.0)),
+            Modifier::new().padding(Padding::new(Dp::ZERO, Dp(32.0), Dp::ZERO, Dp(14.0))),
             2,
         ))
         .style(Ditto::types().headline)
@@ -641,7 +656,7 @@ fn begins(action: StartAction, main: bool) {
     };
     let look = Pressable::new(rounded(Dp(14.0))).ground(ground);
     let stands = Modifier::new()
-        .padding(room(0.0, 6.0, 0.0, 0.0))
+        .padding(Padding::new(Dp::ZERO, Dp(6.0), Dp::ZERO, Dp::ZERO))
         .fill_max_width()
         .size_in(None, None, Some(Dp(60.0)), None);
     let does = action.on_click.clone();

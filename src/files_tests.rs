@@ -43,12 +43,13 @@ fn shown(work: FileWork, name: &'static str, choice: FileChoice) -> Shown {
     let (keeps, looked) = (kept.clone(), disk.clone());
     let mut room = Room::sized(1000, 640, move || {
         let disk: Rc<dyn Disk> = looked.clone();
-        let browser = FileBrowser::remember(disk, Some("/home/parts"), choice.clone());
+        let browser = FileBrowser::remember(disk.clone(), Some("/home/parts"), choice.clone());
         *keeps.borrow_mut() = Some(browser);
         let (picks, cancels) = (says.clone(), says.clone());
         file_picker(
             "Files",
             work,
+            disk,
             browser,
             move |picked: Vec<String>| picks(picked.join(" ")),
             move || cancels("cancelled".into()),

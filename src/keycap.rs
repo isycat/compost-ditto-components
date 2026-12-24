@@ -64,29 +64,23 @@ pub fn keycap(#[prop(into)] key: String, modifier: Option<Modifier>) {
 #[compost]
 pub fn keycaps(keys: Vec<String>, modifier: Option<Modifier>, refused: Option<bool>) {
     let color = Ditto::colors().on_surface;
-    boxed()
-        .modifier(modifier.unwrap_or_default())
+    let modifier = modifier.unwrap_or_default();
+    let modifier = if refused.unwrap_or(false) {
+        modifier.draw_over(move |scope: DrawScope| {
+            let middle = scope.height / 2.0;
+            let line = CanvasPaint::stroke(color, Dp(1.0).to_pixels_f32());
+            scope.draw_line([0.0, middle], [scope.width, middle], line);
+        })
+    } else {
+        modifier
+    };
+    row()
+        .modifier(modifier)
+        .item_spacing(Dp(3.0))
+        .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
-            let keys = keys.clone();
-            row()
-                .item_spacing(Dp(3.0))
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .children(move || {
-                    for key in &keys {
-                        keycap(key.clone());
-                    }
-                });
-            if refused.unwrap_or(false) {
-                canvas(move |scope: DrawScope| {
-                    let size = [scope.width, scope.height];
-                    let middle = size[1] / 2.0;
-                    scope.draw_line(
-                        [0.0, middle],
-                        [size[0], middle],
-                        CanvasPaint::stroke(color, Dp(1.0).to_pixels_f32()),
-                    );
-                })
-                .modifier(Modifier::new().match_parent_size());
+            for key in &keys {
+                keycap(key.clone());
             }
         });
 }

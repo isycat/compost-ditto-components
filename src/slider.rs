@@ -5,13 +5,13 @@ use compost_components::{
     md3::text::TextAlign,
 };
 use compost_ui::{
+    DownRequirement, PointerEventPass, PointerInputScope, PressKeyEventType, PxPosition,
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
     winit::window::CursorIcon,
 };
 
 use crate::{
     Limits,
-    drags::{Dragging, Step, on_drag},
     kit::*,
     press::{OFF, focus_ring},
     written_number,
@@ -69,33 +69,6 @@ pub fn slider(
     let shown = held.get().unwrap_or(value).clamp(min, max);
     let handle = if small { SMALL_HANDLE } else { HANDLE };
     let focus = remember(FocusRequester::new).get();
-    let hears = CallbackWith::new(move |now: Dragging| {
-        if matches!(now.step, Step::Up | Step::Lost) {
-            if let Some(at) = held.get() {
-                held.set(None);
-                on_set.call(at);
-            }
-            return true;
-        }
-        let across = now.size.width.to_f32() - px(handle);
-        let share = ((now.at.x - px(handle) / 2.0) / across).clamp(0.0, 1.0);
-        let raw = min + (max - min) * f64::from(share);
-        let away = |stop: f64| (stop - raw).abs();
-        let stop = stops
-            .iter()
-            .copied()
-            .min_by(|&a, &b| away(a).total_cmp(&away(b)))
-            .filter(|&stop| (away(stop) / (max - min)) as f32 * across < px(10.0));
-        let next =
-            stop.unwrap_or_else(|| plain((raw / step).round_ties_even() * step).clamp(min, max));
-        if Some(next) != held.get() {
-            held.set(Some(next));
-            if let Some(on_live) = on_live {
-                on_live.call(next);
-            }
-        }
-        true
-    });
     let mut track = focus_ring(
         Modifier::new()
             .weight(1.0)
@@ -108,13 +81,23 @@ pub fn slider(
         label: Some(name),
         numeric_value: Some(shown),
         numeric_range: Some((min, max)),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     });
     if enabled {
         let stepped = move |by: f64| on_set.call(plain((value + by * step).clamp(min, max)));
-        track = on_drag(
-            reachable(on_keys(track.focus_requester(focus), move |stroke| {
-                let does: &dyn Fn() = match stroke.named() {
+        let slide = Slide {
+            limits,
+            step,
+            handle: Dp(handle),
+            held,
+            set: on_set,
+            live: on_live,
+        };
+        let pulled = stops.clone();
+        track = track
+            .focus_requester(focus)
+            .on_key_event(move |event| {
+                let does: &dyn Fn() = match event.named() {
                     Some(NamedKey::ArrowRight | NamedKey::ArrowUp) => &|| stepped(1.0),
                     Some(NamedKey::ArrowLeft | NamedKey::ArrowDown) => &|| stepped(-1.0),
                     Some(NamedKey::PageUp) => &|| stepped(10.0),
@@ -123,15 +106,24 @@ pub fn slider(
                     Some(NamedKey::End) => &|| on_set.call(max),
                     _ => return false,
                 };
-                if stroke.down() {
+                if event.is_key_down() {
                     does();
                 }
                 true
-            }))
-            .hover_cursor_icon(CursorIcon::Pointer),
-            hears,
-            None,
-        );
+            })
+            .focusable()
+            .hover_cursor_icon(CursorIcon::Pointer)
+            .pointer_input(
+                (min.to_bits(), max.to_bits(), Stops(stops)),
+                move |mut scope| {
+                    let stops = pulled.clone();
+                    async move {
+                        scope
+                            .await_each_gesture(|scope| slide.drag(scope, &stops))
+                            .await;
+                    }
+                },
+            );
     }
     let dimmed = modifier
         .unwrap_or_default()
@@ -156,14 +148,83 @@ pub fn slider(
         });
 }
 
+/// The stops as a key: other ones start it anew.
+#[derive(Clone, PartialEq)]
+struct Stops(Vec<f64>);
+
+/// What moving the handle reads and tells.
+#[derive(Clone, Copy)]
+struct Slide {
+    limits: Limits,
+    step: f64,
+    handle: Dp,
+    held: State<Option<f64>>,
+    set: CallbackWith<f64>,
+    live: Option<CallbackWith<f64>>,
+}
+
+impl Slide {
+    async fn drag(self, mut scope: PointerInputScope, stops: &[f64]) {
+        /// Lets go of the value however the drag ends.
+        struct Held(State<Option<f64>>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                if self.0.is_alive() {
+                    self.0.set_if_changed(None);
+                }
+            }
+        }
+        let Limits { min, max, .. } = self.limits;
+        let (pass, left) = (PointerEventPass::Main, Some(PressKeyEventType::Left));
+        let wanted = DownRequirement::Unconsumed;
+        let Some(mut down) = scope.await_first_down(pass, left, wanted).await else {
+            return;
+        };
+        let handle = self.handle.to_pixels_f32();
+        let room = down.size.width.to_f32() - handle;
+        let mut at = self.held.get();
+        let mut slide = |x: f32| {
+            let share = ((x - handle / 2.0) / room).clamp(0.0, 1.0);
+            let raw = min + (max - min) * f64::from(share);
+            let away = |stop: f64| (stop - raw).abs();
+            let nearest = (stops.iter().copied()).min_by(|&a, &b| away(a).total_cmp(&away(b)));
+            let near = Dp(10.0).to_pixels_f32();
+            let stop = nearest.filter(|&stop| (away(stop) / (max - min)) as f32 * room < near);
+            let next = stop.unwrap_or_else(|| {
+                plain((raw / self.step).round_ties_even() * self.step).clamp(min, max)
+            });
+            if Some(next) == at {
+                return;
+            }
+            at = Some(next);
+            self.held.set(Some(next));
+            if let Some(live) = self.live {
+                live.call(next);
+            }
+        };
+        let _held = Held(self.held);
+        down.consume();
+        slide(down.local_position.unwrap_or(PxPosition::ZERO).x);
+        scope
+            .drag(&down, |change| {
+                change.consume();
+                slide(change.position.x);
+            })
+            .await;
+        if let Some(at) = at {
+            self.set.call(at);
+        }
+    }
+}
+
 fn draw_track(scope: &DrawScope, [at, from]: [f32; 2], small: bool, on: Color, off: Color) {
-    let handle = px(if small { SMALL_HANDLE } else { HANDLE });
+    let handle = Dp(if small { SMALL_HANDLE } else { HANDLE }).to_pixels_f32();
     let middle = scope.height / 2.0;
     let place = |share: f32| handle / 2.0 + (scope.width - handle) * share;
     let x = place(at);
     let start = if from <= 0.0 { 0.0 } else { place(from) };
     if small {
-        let height = px(6.0);
+        let height = Dp(6.0).to_pixels_f32();
         let top = middle - height / 2.0;
         scope.draw_round_rect([0.0, top], [scope.width, height], height / 2.0, off);
         scope.draw_round_rect(
@@ -175,13 +236,19 @@ fn draw_track(scope: &DrawScope, [at, from]: [f32; 2], small: bool, on: Color, o
         scope.draw_circle([x, middle], handle / 2.0, on);
         return;
     }
-    let height = px(16.0);
-    let clear = px(5.0) + handle / 2.0;
+    let height = Dp(16.0).to_pixels_f32();
+    let clear = Dp(5.0).to_pixels_f32() + handle / 2.0;
     let piece = |left: f32, right: f32, color: Color| {
         if right - left < 1.0 {
             return;
         }
-        let end = |outer: bool| if outer { height / 2.0 } else { px(4.0) };
+        let end = |outer: bool| {
+            if outer {
+                height / 2.0
+            } else {
+                Dp(4.0).to_pixels_f32()
+            }
+        };
         let (l, r) = (end(left <= 0.0), end(right >= scope.width));
         let mut path = CanvasPath::new();
         path.add_round_rect(
@@ -204,9 +271,9 @@ fn draw_track(scope: &DrawScope, [at, from]: [f32; 2], small: bool, on: Color, o
     }
     piece((x + clear).max(start), scope.width, off);
     scope.draw_round_rect(
-        [x - handle / 2.0, middle - px(18.0)],
-        [handle, px(36.0)],
-        px(2.0),
+        [x - handle / 2.0, middle - Dp(18.0).to_pixels_f32()],
+        [handle, Dp(36.0).to_pixels_f32()],
+        Dp(2.0).to_pixels_f32(),
         on,
     );
 }

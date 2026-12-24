@@ -93,11 +93,12 @@ pub(crate) fn field_frame(
             }
             let start = side.0 + if axis.is_some() { 3.0 } else { 0.0 };
             row()
-                .modifier(
-                    Modifier::new()
-                        .fill_max_width()
-                        .padding(room(start, 0.0, end.0, 0.0)),
-                )
+                .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                    Dp(start),
+                    Dp::ZERO,
+                    Dp(end.0),
+                    Dp::ZERO,
+                )))
                 .item_spacing(gap.unwrap_or(Dp(6.0)))
                 .cross_axis_alignment(if lines {
                     CrossAxisAlignment::Start
@@ -145,7 +146,7 @@ fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
                             spacer().modifier(
                                 Modifier::new()
                                     .align(Alignment::BottomStart)
-                                    .padding(room(4.0, 0.0, 0.0, 0.0))
+                                    .padding(Padding::new(Dp(4.0), Dp::ZERO, Dp::ZERO, Dp::ZERO))
                                     .fill_max_width()
                                     .height(Dp(2.0))
                                     .background(colors.primary),

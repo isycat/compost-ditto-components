@@ -42,11 +42,12 @@ pub fn first_run(
         move || {
             let words = Ditto::words();
             row()
-                .modifier(
-                    Modifier::new()
-                        .fill_max_width()
-                        .padding(room(24.0, 6.0, 24.0, 24.0)),
-                )
+                .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                    Dp(24.0),
+                    Dp(6.0),
+                    Dp(24.0),
+                    Dp(24.0),
+                )))
                 .item_spacing(Dp(8.0))
                 .children(move || {
                     let picks = move |fill| move || on_choose.call(fill);
@@ -84,7 +85,7 @@ fn way(name: String, on: bool, on_choose: Callback, bar: RenderSlot) {
         .modifier(
             choosable(Modifier::new().weight(1.0), look, on, on_choose)
                 .inside_line(Dp(2.0), line, shape)
-                .padding(room(8.0, 8.0, 8.0, 12.0)),
+                .padding(Padding::new(Dp(8.0), Dp(8.0), Dp(8.0), Dp(12.0))),
         )
         .item_spacing(Dp(10.0))
         .children(move || {
@@ -106,7 +107,7 @@ fn bar_picture(bar: RenderSlot) {
         .clip_shape(rounded(Dp(8.0)))
         .background(Ditto::colors().surface_lowest);
     let ruled = draw_behind(stands, move |draw: DrawScope| {
-        let step = px(24.0);
+        let step = Dp(24.0).to_pixels_f32();
         let mut at = step;
         while at < draw.width {
             let thin = CanvasPaint::stroke(line, 1.0);
@@ -133,6 +134,10 @@ fn bar_picture(bar: RenderSlot) {
                 )
                 .children_shared(bar);
             // Lies over the bar and hears nothing itself, so that a press goes to the card.
-            boxed().modifier(on_pointer(Modifier::new().match_parent_size(), |_| {}));
+            boxed().modifier(
+                Modifier::new()
+                    .match_parent_size()
+                    .pointer_input_once(|_| async {}),
+            );
         });
 }

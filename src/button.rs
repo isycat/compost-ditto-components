@@ -54,8 +54,7 @@ impl ButtonKind {
         match self {
             Self::Main => colors.on_primary,
             Self::MainDelete => {
-                let error = colors.error;
-                if 0.2126 * error.r + 0.7152 * error.g + 0.0722 * error.b > 0.3 {
+                if colors.error.luminance() > 0.3 {
                     Color::from_srgba8(0x2A, 0x00, 0x06, 0xFF)
                 } else {
                     Color::WHITE
@@ -66,6 +65,15 @@ impl ButtonKind {
             Self::Delete | Self::Danger => colors.error,
             Self::Plain => Ditto::ink(),
         }
+    }
+}
+
+/// How a part comes to rest: on a spring that goes a little past.
+pub(crate) fn settle() -> AnimationSpec {
+    if Ditto::motion().reduced {
+        AnimationSpec::Snap
+    } else {
+        AnimationSpec::spring(0.6, AnimationSpec::STIFFNESS_MEDIUM_LOW)
     }
 }
 
@@ -172,8 +180,8 @@ fn sized_button(label: Label, on_click: Callback, modifier: Modifier, enabled: b
         };
         // The pill squares its corners while pressed, on the spring.
         let round = kind.filled() && !source.with(InteractionState::is_pressed);
-        let radius = animate_number(if round { height.0 / 2.0 } else { 8.0 }, settle());
-        let shape = rounded(Dp(radius));
+        let radius = if round { height / 2.0 } else { Dp(8.0) };
+        let shape = rounded(animate_dp_as_state(radius, settle()).value());
         let line = if kind == ButtonKind::Danger {
             Ditto::colors().error
         } else {
@@ -300,8 +308,8 @@ pub fn split_button(
         busy: busy.unwrap_or(false),
         large,
     };
-    let opens = on_keys(modifier.unwrap_or_default(), move |stroke| {
-        let opens = stroke.down() && stroke.is(NamedKey::ArrowDown) && stroke.alt();
+    let opens = modifier.unwrap_or_default().on_key_event(move |event| {
+        let opens = event.is_key_down() && event.is(NamedKey::ArrowDown) && event.is_alt_pressed();
         if opens {
             open.set(true);
         }
@@ -314,14 +322,14 @@ pub fn split_button(
             let outer = Dp(height.0 / 2.0);
             let inner = |source: State<InteractionState>| {
                 if source.with(|now| !now.is_hovered() && !now.is_pressed()) {
-                    4.0
+                    Dp(4.0)
                 } else if large {
-                    12.0
+                    Dp(12.0)
                 } else {
-                    8.0
+                    Dp(8.0)
                 }
             };
-            let near = Dp(animate_number(inner(main), settle()));
+            let near = animate_dp_as_state(inner(main), settle()).value();
             let label = label.clone();
             boxed()
                 .modifier(
@@ -334,9 +342,9 @@ pub fn split_button(
                         on_click,
                     )
                     .padding(if large {
-                        room(16.0, 0.0, 12.0, 0.0)
+                        Padding::new(Dp(16.0), Dp::ZERO, Dp(12.0), Dp::ZERO)
                     } else {
-                        room(12.0, 0.0, 10.0, 0.0)
+                        Padding::new(Dp(12.0), Dp::ZERO, Dp(10.0), Dp::ZERO)
                     }),
                 )
                 .alignment(Alignment::Center)
@@ -344,10 +352,8 @@ pub fn split_button(
                     button_label(label.clone());
                 });
             let opened = open.get();
-            let far = Dp(animate_number(
-                if opened { outer.0 } else { inner(more) },
-                settle(),
-            ));
+            let far =
+                animate_dp_as_state(if opened { outer } else { inner(more) }, settle()).value();
             let words = words.clone();
             boxed().children(move || {
                 let words = words.clone();

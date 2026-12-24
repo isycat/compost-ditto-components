@@ -1,147 +1,176 @@
 //! Scrolling by the middle button.
 
+use compost_components::md3::scrollable::ScrollState;
 use compost_ui::{
-    CursorEventContent, DownRequirement, PointerEventPass, PressKeyEventType,
-    modifier::CursorModifierExt as _, winit::window::CursorIcon, with_frame_time,
+    CursorEventContent, PointerEvent, PointerEventPass, PressKeyEventType, PxPosition,
+    modifier::CursorModifierExt as _, spawn_local, winit::window::CursorIcon, with_frame_time,
 };
 
-use crate::{Handler, Scroll, kit::*};
+use crate::{Handler, kit::*};
 
-/// What the middle button scrolls.
-#[derive(Clone, PartialEq)]
+/// Scrolling by the middle button: a middle press on a view whose content is longer than it starts it; the view scrolls
+/// towards the pointer at [`auto_scroll_speed`] of its distance from the press. Held and moved, letting go ends it; a
+/// click (let go before the pointer has moved far enough to scroll) keeps it on until a wheel turn or any other press,
+/// which it takes. The pointer shows the way it scrolls. A press something inside takes first (a tab closing on it) is
+/// left to it.
+pub fn middle_scroll(under: Modifier, scroll: impl Into<ScrollState>) -> Modifier {
+    let state = scroll.into();
+    middle_scroll_by(
+        under,
+        MiddleScroll {
+            can_scroll: Handler::new(move |()| {
+                state.can_scroll_forward() || state.can_scroll_backward()
+            }),
+            vertical: true,
+            horizontal: false,
+            scroll: Handler::new(move |by: PxPosition| state.scroll_by(by.y)),
+        },
+    )
+}
+
+/// What [`middle_scroll_by`] scrolls.
+#[derive(Clone)]
 pub struct MiddleScroll {
     /// Whether its content is longer than it.
     pub can_scroll: Handler<(), bool>,
-    /// Whether it goes up and down.
+    /// Whether it scrolls up and down.
     pub vertical: bool,
-    /// Whether it goes across.
+    /// Whether it scrolls sideways.
     pub horizontal: bool,
-    /// Scrolls it by so many pixels right and down.
-    pub scroll: Handler<[f32; 2]>,
+    /// Scrolls it by so many pixels: positive is down and right.
+    pub scroll: Handler<PxPosition>,
 }
 
-/// Scrolls `scroll` by the middle button.
-///
-/// A middle press on a view whose content is longer than it starts it, and the view scrolls towards the pointer the
-/// faster the further that is. Held and moved, letting go ends it; a click keeps it on until a wheel turn or any other
-/// press, which it takes. A press something within takes first, as a tab closing on it, is left to it.
-pub fn middle_scroll(under: Modifier, scroll: impl Into<Scroll>) -> Modifier {
-    let scroll = scroll.into();
-    let what = remember(move || MiddleScroll {
-        can_scroll: Handler::new(move |()| scroll.most() > 0.5),
-        vertical: true,
-        horizontal: false,
-        scroll: Handler::new(move |[_, down]: [f32; 2]| scroll.by(down)),
-    });
-    middle_scroll_by(under, what.get())
-}
-
-/// [`middle_scroll`] for a view that scrolls itself, up and down, across or both.
+/// [`middle_scroll`] for a view that scrolls itself.
 pub fn middle_scroll_by(under: Modifier, what: MiddleScroll) -> Modifier {
-    let now = remember(|| what.clone());
-    now.set_if_changed(what);
-    // Where it began, and where the pointer is.
-    let going = remember(|| None::<([f32; 2], [f32; 2])>);
-    let runs = going.with(Option::is_some);
-    launch(runs, async move {
-        if !runs {
-            return;
-        }
-        let mut last = with_frame_time(|time| time).await;
-        while let Some((anchor, at)) = going.get() {
-            let time = with_frame_time(|time| time).await;
-            let seconds = time.saturating_duration_since(last).as_secs_f32().min(0.05);
-            last = time;
-            let by = speed(&now.get(), anchor, at).map(|speed| speed * seconds);
-            if by != [0.0; 2] {
-                now.with(|what| what.scroll.clone()).call(by);
-            }
-        }
-    });
-    let under = if runs {
-        under.override_cursor_icon(if now.with(|what| what.vertical) {
-            CursorIcon::NsResize
-        } else {
-            CursorIcon::EwResize
-        })
-    } else {
-        under
+    let pointer = remember(|| None::<CursorIcon>);
+    let under = match pointer.get() {
+        Some(icon) => under.override_cursor_icon(icon),
+        None => under,
     };
-    under.pointer_input_once(move |mut scope| async move {
-        let middle = PressKeyEventType::Middle;
-        loop {
-            let pass = PointerEventPass::Main;
-            let wanted = DownRequirement::Unconsumed;
-            let Some(mut down) = scope.await_first_down(pass, Some(middle), wanted).await else {
-                continue;
+    let what = remember(|| what).get();
+    under.pointer_input_once(move |mut scope| {
+        let MiddleScroll {
+            can_scroll,
+            vertical,
+            horizontal,
+            scroll,
+        } = what.clone();
+        async move {
+            let speed = move |anchor: PxPosition, at: PxPosition| {
+                let density = Dp(1.0).to_pixels_f32();
+                let along = |goes: bool, distance: f32| {
+                    if goes {
+                        auto_scroll_speed(distance, density)
+                    } else {
+                        0.0
+                    }
+                };
+                PxPosition::from_f32_xy(
+                    along(horizontal, at.x - anchor.x),
+                    along(vertical, at.y - anchor.y),
+                )
             };
-            let Some(anchor) = down.local_position.filter(|_| {
-                let can = now.with(|what| what.can_scroll.clone());
-                can.call(())
-            }) else {
-                continue;
-            };
-            down.change.consume();
-            let anchor = [anchor.x, anchor.y];
-            going.set(Some((anchor, anchor)));
-            let (mut held, mut dragged) = (true, false);
-            // The button whose press ended it: its release is taken too.
-            let mut ending = None;
             loop {
-                let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
-                if event.is_cancelled() {
-                    break;
+                let mut down = scope.await_pointer_event(PointerEventPass::Main).await;
+                if down.is_cancelled() {
+                    return;
                 }
-                if let Some(at) = event.cursor_position {
-                    let at = [at.x, at.y];
-                    if ending.is_none() {
-                        going.set_if_changed(Some((anchor, at)));
+                let middle = |event: &PointerEvent, content: CursorEventContent| {
+                    event.changes.iter().any(|change| change.content == content)
+                };
+                let pressed = CursorEventContent::Pressed(PressKeyEventType::Middle);
+                if !middle(&down, pressed) || !down.is_pointer_inside() {
+                    continue;
+                }
+                let Some(anchor) = down.cursor_position else {
+                    continue;
+                };
+                if down.is_consumed() || !can_scroll.call(()) {
+                    continue;
+                }
+                down.consume();
+                let at = std::rc::Rc::new(std::cell::Cell::new(anchor));
+                let mut held = true;
+                let mut dragged_while_held = false;
+                pointer.set(Some(if vertical {
+                    CursorIcon::NsResize
+                } else {
+                    CursorIcon::EwResize
+                }));
+                let scrolling = spawn_local({
+                    let (at, scroll) = (at.clone(), scroll.clone());
+                    async move {
+                        let mut last = with_frame_time(|now| now).await;
+                        loop {
+                            let now = with_frame_time(|now| now).await;
+                            let seconds =
+                                now.saturating_duration_since(last).as_secs_f32().min(0.05);
+                            last = now;
+                            let speed = speed(anchor, at.get());
+                            if speed != PxPosition::ZERO && seconds > 0.0 {
+                                scroll.call(speed * seconds);
+                            }
+                        }
                     }
-                    dragged |= held && speed(&now.get(), anchor, at) != [0.0; 2];
-                }
-                let mut ends = false;
-                for change in &mut event.changes {
-                    match change.content {
-                        CursorEventContent::Released(button) if Some(button) == ending => {
-                            change.consume();
-                            ends = true;
+                });
+                // Set when a press ended it: its release is autoscroll's too.
+                let mut swallow_release = false;
+                loop {
+                    let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                    if event.is_cancelled() {
+                        break;
+                    }
+                    if event.is_scroll() {
+                        break;
+                    }
+                    if event.is_press() {
+                        event.consume();
+                        swallow_release = true;
+                        break;
+                    }
+                    at.set(event.cursor_position.unwrap_or(at.get()));
+                    let moved = speed(anchor, at.get()) != PxPosition::ZERO;
+                    dragged_while_held |= held && moved;
+                    if middle(
+                        &event,
+                        CursorEventContent::Released(PressKeyEventType::Middle),
+                    ) {
+                        event.consume();
+                        if dragged_while_held {
+                            break;
                         }
-                        _ if ending.is_some() => change.consume(),
-                        CursorEventContent::Scroll(_) => ends = true,
-                        CursorEventContent::Pressed(button) => {
-                            change.consume();
-                            ending = Some(button);
-                            going.set(None);
-                        }
-                        CursorEventContent::Released(PressKeyEventType::Middle) => {
-                            change.consume();
-                            ends = dragged;
-                            held = false;
-                        }
-                        CursorEventContent::Moved(_) => change.consume(),
-                        _ => {}
+                        held = false;
+                    } else if event.is_move() {
+                        event.consume();
                     }
                 }
-                if ends {
-                    break;
+                if swallow_release {
+                    loop {
+                        let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                        if event.is_cancelled() {
+                            break;
+                        }
+                        if event.is_release() || event.is_press() {
+                            event.consume();
+                        }
+                        if ![
+                            PressKeyEventType::Left,
+                            PressKeyEventType::Right,
+                            PressKeyEventType::Middle,
+                        ]
+                        .iter()
+                        .any(|button| event.is_pressed(*button))
+                        {
+                            break;
+                        }
+                    }
                 }
+                drop(scrolling);
+                pointer.set(None);
             }
-            going.set_if_changed(None);
         }
     })
-}
-
-/// How fast it scrolls each way, in pixels a second.
-fn speed(what: &MiddleScroll, anchor: [f32; 2], at: [f32; 2]) -> [f32; 2] {
-    let density = px(1.0);
-    let along = |goes: bool, way: usize| {
-        if goes {
-            auto_scroll_speed(at[way] - anchor[way], density)
-        } else {
-            0.0
-        }
-    };
-    [along(what.horizontal, 0), along(what.vertical, 1)]
 }
 
 /// Pixels a second at `distance` pixels from where it began, in the direction the pointer went: none within 4 dp, then

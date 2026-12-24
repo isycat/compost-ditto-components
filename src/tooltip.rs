@@ -2,7 +2,10 @@
 
 use std::{cell::Cell, time::Duration};
 
-use compost_ui::{modifier::FocusModifierExt as _, popup::popup, runtime_resource, time::Instant};
+use compost_ui::{
+    PointerEventPass, modifier::FocusModifierExt as _, popup::popup, runtime_resource,
+    time::Instant,
+};
 
 use crate::{Along, DittoMotion, Side, floating_content, keycaps, kit::*, place::Beside};
 
@@ -221,20 +224,26 @@ pub(crate) fn tipped(
         delay(Duration::from_millis(wait)).await;
         open.set(true);
     });
-    let heard = on_any_press(
-        on_keys_first(
-            modifier
-                .unwrap_or_default()
-                .hoverable(source, true)
-                .focus_requester(focus)
-                .focus_group(None),
-            move |_| {
-                put.set_if_changed(true);
-                false
-            },
-        ),
-        move || put.set(true),
-    );
+    let heard = modifier
+        .unwrap_or_default()
+        .hoverable(source, true)
+        .focus_requester(focus)
+        .focus_group(None)
+        .on_preview_key_event(move |_| {
+            put.set_if_changed(true);
+            false
+        })
+        .pointer_input_once(move |mut scope| async move {
+            loop {
+                let event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                if event.is_cancelled() {
+                    return;
+                }
+                if event.is_press() && event.is_pointer_inside() {
+                    put.set_if_changed(true);
+                }
+            }
+        });
     boxed()
         .modifier(heard)
         .propagate_min_constraints(true)
@@ -249,11 +258,5 @@ pub(crate) fn tipped(
 #[compost]
 fn standing_tip(side: Side, tip: RenderSlot) {
     remember(|| Standing);
-    popup(Beside {
-        side,
-        along: Along::Middle,
-        gap: Dp(8.0),
-        margin: Dp(8.0),
-    })
-    .child(tip);
+    popup(Beside::new(side, Along::Middle, Dp(8.0).into()).margin(Dp(8.0).into())).child(tip);
 }

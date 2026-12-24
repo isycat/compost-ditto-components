@@ -1,8 +1,9 @@
 //! What is offered while something is typed.
 
+use compost_components::md3::{modifier::ModifierExt as _, scrollable::remember_scroll_state};
 use compost_ui::popup::popup;
 
-use crate::{Scroll, field::found, floating_content, kit::*, place::Beside, scroll_hints};
+use crate::{field::found, floating_content, kit::*, place::Beside, scroll_hints};
 
 /// One way to finish what is typed.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,13 +115,13 @@ impl Suggestions {
     }
 
     /// Takes a key pressed in the field, or leaves it to the field and says so with `false`.
-    pub fn keyed(self, stroke: &Stroke<'_>) -> bool {
+    pub fn keyed(self, event: &KeyEvent) -> bool {
         let count = self.shown.with(Vec::len);
-        if count == 0 || !stroke.down() {
+        if count == 0 || !event.is_key_down() {
             return false;
         }
         let lit = self.lit.get();
-        match stroke.named() {
+        match event.named() {
             Some(NamedKey::ArrowDown) => {
                 self.lit.set(Some(lit.map_or(0, |lit| (lit + 1) % count)));
             }
@@ -154,12 +155,11 @@ pub fn suggestion_popup(suggestions: Suggestions, width: Option<Dp>, most: Optio
     if !suggestions.is_open() {
         return;
     }
-    popup(Beside {
-        side: crate::Side::Below,
-        along: crate::Along::Start,
-        gap: Dp(4.0),
-        margin: Dp::ZERO,
-    })
+    popup(Beside::new(
+        crate::Side::Below,
+        crate::Along::Start,
+        Dp(4.0).into(),
+    ))
     .preserve_focus_on_pointer_press(true)
     .child(move || {
         suggestion_body(suggestions, width.unwrap_or(Dp(280.0)), most.unwrap_or(8));
@@ -168,28 +168,27 @@ pub fn suggestion_popup(suggestions: Suggestions, width: Option<Dp>, most: Optio
 
 #[compost]
 pub(crate) fn suggestion_body(suggestions: Suggestions, width: Dp, most: usize) {
-    let scroll = Scroll::remember();
+    let scroll = remember_scroll_state();
     let row_height = Ditto::sizes().menu_row;
     let lit = suggestions.lit.get();
     launch(lit, async move {
         let Some(lit) = lit else { return };
         let height = row_height.to_pixels_f32();
         let from = lit as f32 * height;
-        if from < scroll.offset() {
-            scroll.to(from);
-        } else if from + height > scroll.offset() + scroll.viewport() {
-            scroll.to(from + height - scroll.viewport());
+        if from < scroll.value() {
+            scroll.scroll_to(from);
+        } else if from + height > scroll.value() + scroll.viewport_size() {
+            scroll.scroll_to(from + height - scroll.viewport_size());
         }
     });
     floating_content(move || {
         scroll_hints(scroll, move || {
             column()
-                .modifier(scroll.scrolls(Modifier::new().size_in(
-                    None,
-                    None,
-                    None,
-                    Some(Dp(row_height.0 * most as f64)),
-                )))
+                .modifier(
+                    Modifier::new()
+                        .size_in(None, None, None, Some(row_height * most as f64))
+                        .vertical_scroll(scroll.controller()),
+                )
                 .children(move || {
                     for (at, suggestion) in suggestions.shown.get().into_iter().enumerate() {
                         key(at, || suggestion_row(suggestions, at, suggestion));

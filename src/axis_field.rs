@@ -181,7 +181,12 @@ pub fn axis_field(
                 for at in 0..3 {
                     let field = field.clone();
                     boxed()
-                        .modifier(Modifier::new().padding(room(start, 0.0, 0.0, 0.0)))
+                        .modifier(Modifier::new().padding(Padding::new(
+                            Dp(start),
+                            Dp::ZERO,
+                            Dp::ZERO,
+                            Dp::ZERO,
+                        )))
                         .children(move || field(at, Modifier::new().fill_max_width()));
                 }
             });
@@ -203,13 +208,15 @@ fn fold_label(name: String, names: Dp, open: State<bool>) {
     } else {
         words.unfold(&name)
     };
-    let look = Pressable::new(rounded(Dp(4.0))).label(says);
+    let look = Pressable::new(rounded(Dp(4.0)));
     let sized = Modifier::new()
         .size_in(Some(names), None, None, None)
         .height(Ditto::sizes().control);
     row()
         .modifier(
-            pressable(sized, look, move || open.set(!open.get())).padding(room(0.0, 0.0, 4.0, 0.0)),
+            pressable(sized, look, move || open.set(!open.get()))
+                .semantics(SemanticsArgs::labelled(says))
+                .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO)),
         )
         .item_spacing(Dp(1.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)

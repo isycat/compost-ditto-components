@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use compost_ui::{provide_context, use_context};
+use compost_ui::{keyboard_modifiers, provide_context, use_context};
 
 use crate::{
     kit::*,
@@ -154,16 +154,17 @@ fn foldable(
     remember_with_key(name.clone(), || Shown::new(folds.clone(), name.clone()));
     let open = !folds.holds(&name);
     let source = remember(InteractionState::new);
-    let focus = remember(FocusRequester::new).get();
-    let alt = remember(|| false);
+    let over = remember(InteractionState::new);
+    let pointed = over.with(InteractionState::is_hovered);
+    let focused = source.with(InteractionState::is_focused);
     let sub = symbol.is_some();
     // A sub-section's arrow stands before its name and always shows.
-    let shows = sub
-        || !open
-        || Ditto::touch()
-        || focus.is_focused()
-        || source.with(InteractionState::is_hovered);
-    let arrow = animate_number(if shows { 1.0 } else { 0.0 }, tween(Ditto::motion().fast())) as f32;
+    let shows = sub || !open || pointed || focused || Ditto::touch();
+    let arrow = animate_float_as_state(
+        if shows { 1.0 } else { 0.0 },
+        AnimationSpec::tween(Ditto::motion().fast()),
+    )
+    .value();
     let words = Ditto::words();
     let says = if open {
         words.fold_named(&name)
@@ -177,16 +178,14 @@ fn foldable(
             let above = if sub { 0.0 } else { 8.0 };
             let least = Dp(if Ditto::touch() { 48.0 } else { 24.0 });
             let (folds, called) = (folds.clone(), name.clone());
-            let look = Pressable::new(rounded(Dp(6.0))).source(source).focus(focus);
+            let look = Pressable::new(rounded(Dp(6.0))).source(source);
             let stands = Modifier::new()
                 .fill_max_width()
-                .padding(room(0.0, above, 0.0, 0.0))
+                .padding(Padding::new(Dp::ZERO, Dp(above), Dp::ZERO, Dp::ZERO))
+                .hoverable(over, true)
                 .size_in(None, None, Some(least), None);
-            let heard = on_pointer_first(stands, move |input| {
-                alt.set_if_changed(input.key_modifiers.alt_key());
-            });
-            let pressed = pressable(heard, look, move || {
-                if alt.get() {
+            let pressed = pressable(stands, look, move || {
+                if keyboard_modifiers().alt_key() {
                     folds.fold_all(open);
                 } else {
                     folds.fold(&called, open);
@@ -194,7 +193,7 @@ fn foldable(
             })
             .semantics(SemanticsArgs {
                 state_description: Some(says.clone()),
-                ..with_what_is_within()
+                ..SemanticsArgs::default()
             });
             let (name, summary) = (name.clone(), summary.clone());
             row()
@@ -230,11 +229,12 @@ fn foldable(
             unfolding(open, move || {
                 let gap = Ditto::sizes().gap;
                 column()
-                    .modifier(
-                        Modifier::new()
-                            .fill_max_width()
-                            .padding(room(0.0, gap.0, 0.0, 0.0)),
-                    )
+                    .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                        Dp::ZERO,
+                        Dp(gap.0),
+                        Dp::ZERO,
+                        Dp::ZERO,
+                    )))
                     .item_spacing(gap)
                     .children_shared(content);
             });

@@ -1,38 +1,38 @@
 //! The one dialog that opens files, saves one or chooses a directory.
 
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
     time::Duration,
 };
 
 use compost_components::md3::{
-    lazy_list::lazy_column,
+    lazy_list::{lazy_column, remember_lazy_list_state},
     modifier::ModifierExt as _,
-    scrollable::{ScrollBarBehavior, ScrollableController},
+    scrollable::{ScrollBarBehavior, ScrollState, remember_scroll_state},
     text::TextAlign,
 };
 use compost_ui::{
-    CursorEventContent, FocusState, PressKeyEventType, PxPosition, Task, geometry::rotated_box,
-    modifier::FocusModifierExt as _, spawn_local, with_frame_time,
+    DownRequirement, FocusState, PointerEventPass, PressKeyEventType, Task,
+    modifier::FocusModifierExt as _, spawn_local, time::Instant,
 };
 
 use crate::{
     ButtonKind, Disk, Dropped, DroppedFile, FileBrowser, FileEntry, FileKind, FileOrder, FilePlace,
-    LazyScroll, NoticeAction, Pickable, Refusal, Shared, Suggestion, Tone, TreeItem, Usual,
-    answer_row, dialog_frame,
-    drags::Presses,
-    drop_target,
+    NoticeAction, Pickable, Refusal, Shared, Suggestion, Tone, TreeItem, Usual, answer_row,
+    dialog_frame, drop_target,
     file_browser::{compare_names, ends_with},
     frame::{Ring, field_frame},
     icon_button, inline_edit,
     kit::*,
     middle_scroll, notice_bar,
-    press::choosable,
-    scroll_column, scrollbar, scrolled, search_field, select_field, suggestion_popup,
+    platform::on_mac,
+    press::{DOUBLE_TAP, choosable},
+    scroll_column, scrollbar, search_field, select_field, suggestion_popup,
     theme::SEMI_BOLD,
     tree,
-    typed::{Chosen, Typing, keys_to, remember_suggestions, typed_text},
+    typed::{Chosen, Typing, remember_suggestions, typed_text},
     written_number,
 };
 
@@ -56,8 +56,6 @@ const PAGE: isize = 12;
 /// How long a directory is read before that is said.
 const SLOW: Duration = Duration::from_millis(150);
 
-const ON_MAC: bool = cfg!(target_os = "macos");
-
 /// # file_picker
 ///
 /// Opens files, saves one or chooses a directory: one dialog in every program.
@@ -73,6 +71,7 @@ const ON_MAC: bool = cfg!(target_os = "macos");
 ///
 /// - `title` — its title.
 /// - `work` — what it is asked for.
+/// - `disk` — the files there are.
 /// - `browser` — where it is and what may be chosen.
 /// - `on_pick` — takes the paths chosen: one, unless the browser takes many.
 /// - `on_cancel` — closes it with nothing chosen.
@@ -84,6 +83,7 @@ const ON_MAC: bool = cfg!(target_os = "macos");
 pub fn file_picker(
     #[prop(into)] title: String,
     work: FileWork,
+    disk: Rc<dyn Disk>,
     browser: FileBrowser,
     on_pick: CallbackWith<Vec<String>>,
     on_cancel: Callback,
@@ -101,6 +101,7 @@ pub fn file_picker(
     let name = name.unwrap_or_default();
     let picking = Picking {
         browser,
+        disk: remember(|| disk.clone()),
         work,
         pick: on_pick,
         name: remember(|| bare_name(&name, browser)),
@@ -117,6 +118,7 @@ pub fn file_picker(
         place: remember(|| None),
         tasks: remember(Vec::new),
     };
+    picking.disk.set_if_changed(disk);
     let places = remember(Vec::<FilePlace>::new);
     launch(browser.directory(), async move {
         picking.replacing.set_if_changed(None);
@@ -124,20 +126,18 @@ pub fn file_picker(
     });
     launch((), async move {
         if browser.within().is_none() {
-            places.set(browser.disk().places().await.unwrap_or_default());
+            places.set(picking.disk().places().await.unwrap_or_default());
         }
     });
-    let keyed = on_keys_first(
-        modifier
-            .unwrap_or_default()
-            .size_in(None, Some(Dp(1000.0)), None, None)
-            .fill_max_width()
-            .size_in(None, None, None, Some(Dp(640.0)))
-            .fill_max_height(),
-        move |stroke| {
-            stroke.down() && places.with(|places| picking.keyed(stroke, places, on_cancel))
-        },
-    );
+    let keyed = modifier
+        .unwrap_or_default()
+        .size_in(None, Some(Dp(1000.0)), None, None)
+        .fill_max_width()
+        .size_in(None, None, None, Some(Dp(640.0)))
+        .fill_max_height()
+        .on_preview_key_event(move |event| {
+            event.is_key_down() && places.with(|places| picking.keyed(event, places, on_cancel))
+        });
     dialog_frame(
         title,
         move || on_cancel.call(),
@@ -167,8 +167,8 @@ fn files_of(picking: Picking, places: State<Vec<FilePlace>>) {
     drop_target(
         move |_: Vec<DroppedFile>| Some(Dropped::Taken(opens.clone())),
         move |files: Vec<DroppedFile>| {
-            if let Some(file) = files.first() {
-                picking.reveal(file.path.to_string_lossy().into_owned());
+            if let Some(path) = files.iter().find_map(|file| file.path.as_ref()) {
+                picking.reveal(path.to_string_lossy().into_owned());
             }
         },
         move || {
@@ -179,18 +179,15 @@ fn files_of(picking: Picking, places: State<Vec<FilePlace>>) {
                     .children(move || {
                         let side = Modifier::new().width(Dp(196.0)).fill_max_height();
                         if picking.browser.within().is_some() {
-                            within_tree(picking.browser, side);
+                            within_tree(picking, side);
                         } else {
                             places_of(places.get(), picking, side);
                         }
-                        // Each directory begins at its top.
                         boxed()
                             .modifier(Modifier::new().weight(1.0).fill_max_height())
                             .propagate_min_constraints(true)
                             .children(move || {
-                                key(picking.browser.directory(), || {
-                                    rows_of(picking);
-                                });
+                                rows_of(picking);
                             });
                     });
             });
@@ -206,11 +203,12 @@ fn foot_of(picking: Picking, options: Option<RenderSlot>) {
     let work = picking.work;
     let has_kinds = !picking.browser.kinds().is_empty();
     column()
-        .modifier(
-            Modifier::new()
-                .fill_max_width()
-                .padding(room(24.0, 14.0, 24.0, 4.0)),
-        )
+        .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+            Dp(24.0),
+            Dp(14.0),
+            Dp(24.0),
+            Dp(4.0),
+        )))
         .item_spacing(Dp(10.0))
         .children(move || {
             if work == FileWork::Save {
@@ -235,7 +233,7 @@ fn foot_of(picking: Picking, options: Option<RenderSlot>) {
             }
             if let Some(file) = picking.replacing.get() {
                 let words = Ditto::words();
-                let name = picking.browser.disk().name(&file);
+                let name = picking.disk().name(&file);
                 notice_bar(words.already_there(&name))
                     .modifier(Modifier::new().fill_max_width())
                     .tone(Tone::Warning)
@@ -266,6 +264,7 @@ enum Part {
 #[derive(Clone, Copy, PartialEq)]
 struct Picking {
     browser: FileBrowser,
+    disk: State<Rc<dyn Disk>>,
     work: FileWork,
     pick: CallbackWith<Vec<String>>,
     name: State<String>,
@@ -282,6 +281,16 @@ struct Picking {
 }
 
 impl Picking {
+    fn disk(self) -> Rc<dyn Disk> {
+        self.disk.get()
+    }
+
+    /// `path` and all that it lies in, from the inside.
+    fn way(self, path: Option<String>) -> impl Iterator<Item = String> {
+        let disk = self.disk();
+        std::iter::successors(path, move |path| disk.parent(path))
+    }
+
     /// What choosing a directory takes: the one chosen, or the one open.
     fn directory(self) -> Option<String> {
         let chosen = self.browser.now.with(|now| {
@@ -422,7 +431,7 @@ impl Picking {
 
     fn go_to(self, to: Usual) {
         self.later(async move {
-            let places = self.browser.disk().places().await.unwrap_or_default();
+            let places = self.disk().places().await.unwrap_or_default();
             if let Some(place) = places.iter().find(|place| place.usual == Some(to)) {
                 self.browser.go(Some(&place.path));
             }
@@ -432,14 +441,14 @@ impl Picking {
     /// The keys before what has the keyboard hears them: those of Windows (Alt with D, the arrows and N, F2, F4, F5,
     /// F6), of Linux (Ctrl with L and H, Alt Home) and of a Mac (Cmd with the arrows and brackets, and with Shift and G,
     /// H, D, O, L, N or a full stop).
-    fn keyed(self, stroke: &Stroke<'_>, places: &[FilePlace], cancel: Callback) -> bool {
+    fn keyed(self, event: &KeyEvent, places: &[FilePlace], cancel: Callback) -> bool {
         let browser = self.browser;
-        let (named, held) = (stroke.named(), stroke.held());
-        let letter = stroke.letter().map(|letter| letter.to_ascii_lowercase());
+        let (named, held) = (event.named(), event.modifiers());
+        let letter = event.character().map(|letter| letter.to_ascii_lowercase());
         let is = |key: char| letter == Some(key);
         let (shift, ctrl, command) = (held.shift_key(), held.control_key(), held.super_key());
         // Alt with Ctrl types letters on many keyboards, as Option does on a Mac.
-        let alt = held.alt_key() && !ctrl && !ON_MAC;
+        let alt = held.alt_key() && !ctrl && !on_mac();
         let enter = named == Some(NamedKey::Enter);
         let replacing = self.replacing.get();
         let on = self.on.get();
@@ -508,7 +517,7 @@ impl Picking {
                 self.renaming.set(browser.under().map(|entry| entry.path));
             }
             _ if on == Part::Button => return false,
-            _ if on == Part::Places => return self.placed(stroke, places),
+            _ if on == Part::Places => return self.placed(event, places),
             _ if on == Part::Name => {
                 if !enter {
                     return false;
@@ -518,7 +527,7 @@ impl Picking {
             // Something copied to be found by its letters is left to the field.
             _ if (ctrl || command) && is('v') => {
                 self.later(async move {
-                    if let Ok(Some(path)) = browser.disk().copied().await {
+                    if let Ok(Some(path)) = self.disk().copied().await {
                         browser.search("");
                         self.reveal(path);
                     }
@@ -539,13 +548,13 @@ impl Picking {
         true
     }
 
-    fn placed(self, stroke: &Stroke<'_>, places: &[FilePlace]) -> bool {
+    fn placed(self, event: &KeyEvent, places: &[FilePlace]) -> bool {
         let Some(last) = places.len().checked_sub(1) else {
             return false;
         };
         let at = self.place.get();
-        let space = stroke.is(NamedKey::Space) || stroke.letter() == Some(' ');
-        let to = match stroke.named() {
+        let space = event.is(NamedKey::Space) || event.character() == Some(' ');
+        let to = match event.named() {
             Some(NamedKey::ArrowDown) => at.map_or(0, |at| (at + 1).min(last)),
             Some(NamedKey::ArrowUp) => at.map_or(0, |at| at.saturating_sub(1)),
             Some(NamedKey::Home) => 0,
@@ -611,7 +620,7 @@ fn tools(picking: Picking) {
     let words = Ditto::words();
     let search = remember(FocusRequester::new).get();
     let keys = |mac: &str, others: &str| -> Vec<String> {
-        if ON_MAC {
+        if on_mac() {
             vec!["Cmd".into(), mac.into()]
         } else {
             vec!["Alt".into(), others.into()]
@@ -623,7 +632,7 @@ fn tools(picking: Picking) {
             Modifier::new()
                 .fill_max_width()
                 .size_in(None, None, Some(Dp(40.0)), None)
-                .padding(room(14.0, 0.0, 14.0, 8.0)),
+                .padding(Padding::new(Dp(14.0), Dp::ZERO, Dp(14.0), Dp(8.0))),
         )
         .item_spacing(Dp(6.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -642,10 +651,12 @@ fn tools(picking: Picking) {
             .keys(up.clone())
             .enabled(browser.can_go_up());
             path_line(picking, Modifier::new().weight(1.0));
-            let looks = Modifier::new().width(Dp(200.0));
-            let looks = picking.part_of(looks, Part::Search, search, || ());
+            let looks = Modifier::new()
+                .width(Dp(200.0))
+                .focus_requester(search)
+                .focus_group(None);
             boxed()
-                .modifier(looks.focus_group(None).focus_requester(search))
+                .modifier(picking.part_of(looks, Part::Search, search, || ()))
                 .children(move || {
                     let says = Ditto::words().search_directory();
                     search_field(
@@ -656,7 +667,7 @@ fn tools(picking: Picking) {
                     .modifier(Modifier::new().fill_max_width());
                 });
             if picking.work != FileWork::Open {
-                let first = if ON_MAC { "Cmd" } else { "Ctrl" };
+                let first = if on_mac() { "Cmd" } else { "Ctrl" };
                 icon_button(
                     DittoIcons::CREATE_NEW_FOLDER,
                     words.new_directory(),
@@ -671,7 +682,7 @@ fn tools(picking: Picking) {
             } else {
                 (DittoIcons::VISIBILITY_OFF, words.show_hidden_files())
             };
-            let keys: &[&str] = if ON_MAC {
+            let keys: &[&str] = if on_mac() {
                 &["Cmd", "Shift", "."]
             } else {
                 &["Ctrl", "H"]
@@ -699,9 +710,9 @@ fn path_line(picking: Picking, modifier: Modifier) {
     let source = remember(InteractionState::new);
     let here = browser.directory();
     let steps: Rc<[(String, String)]> = {
-        let (disk, within) = (browser.disk(), browser.within());
+        let (disk, within) = (picking.disk(), browser.within());
         let mut steps = Vec::new();
-        for step in browser.way(here.clone()) {
+        for step in picking.way(here.clone()) {
             let last = Some(&step) == within.as_ref();
             steps.push((disk.name(&step), step));
             if last {
@@ -711,9 +722,15 @@ fn path_line(picking: Picking, modifier: Modifier) {
         steps.reverse();
         steps.into()
     };
-    let suggests = CallbackWith::new(move |text: String| offers(browser, &text));
+    let suggests = CallbackWith::new(move |text: String| offers(browser, &*picking.disk(), &text));
     let offered = remember_suggestions(typing, Some(suggests), false, move |taken| {
         typing.replace(&taken.text);
+    });
+    // A long way shows its end.
+    let scroll = remember_scroll_state();
+    let far = scroll.max_value();
+    launch((steps.clone(), far.to_bits()), async move {
+        scroll.scroll_to(far);
     });
     let ring = Ring::of(
         false,
@@ -723,7 +740,7 @@ fn path_line(picking: Picking, modifier: Modifier) {
     let typed = Modifier::new()
         .fill_max_width()
         .alpha(if typing.focused() { 1.0 } else { 0.0 });
-    let typed = picking.part_of(typed, Part::Path, typing.focus(), move || {
+    let typed = picking.part_of(typed, Part::Path, typing.requester, move || {
         typing.select(Chosen::All);
     });
     boxed().modifier(modifier).children(move || {
@@ -755,9 +772,9 @@ fn path_line(picking: Picking, modifier: Modifier) {
                     .modifier(typed.clone())
                     .placeholder(says)
                     .chosen_by_press(true)
-                    .on_key(keys_to(offered));
+                    .on_key(move |event: KeyEvent| offered.keyed(&event));
                     if !typing.focused() {
-                        way(browser, steps.clone());
+                        way(browser, steps.clone(), scroll);
                     }
                 });
         })
@@ -773,25 +790,19 @@ fn path_line(picking: Picking, modifier: Modifier) {
 
 /// The names on the way to the directory, each of which goes there.
 #[compost]
-fn way(browser: FileBrowser, steps: Rc<[(String, String)]>) {
-    let scroll = remember(ScrollableController::new);
-    // A long way shows its end.
-    let far = scroll.with(|now| now.scroll_extent().width.to_f32());
-    launch((steps.clone(), far.to_bits()), async move {
-        let end = PxPosition::from_f32_xy(-far, 0.0);
-        scroll.with_mut(|now| now.set_scroll_position(end));
-    });
+fn way(browser: FileBrowser, steps: Rc<[(String, String)]>, scroll: ScrollState) {
     let colors = Ditto::colors();
     let body = Ditto::types().body;
     row()
-        .modifier(Modifier::new().horizontal_scroll(scroll))
+        .modifier(Modifier::new().horizontal_scroll(scroll.controller()))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             if steps.is_empty() {
                 text(Ditto::words().this_computer()).style(heavy(body));
             }
             for (at, (name, path)) in steps.iter().enumerate() {
-                let sides = Modifier::new().padding(room(2.0, 0.0, 2.0, 0.0));
+                let sides =
+                    Modifier::new().padding(Padding::new(Dp(2.0), Dp::ZERO, Dp(2.0), Dp::ZERO));
                 if at > 0 {
                     text("/")
                         .modifier(sides.clone())
@@ -812,9 +823,9 @@ fn way(browser: FileBrowser, steps: Rc<[(String, String)]>) {
 }
 
 /// The directories of the one open that go on as `text` does.
-fn offers(browser: FileBrowser, text: &str) -> Vec<Suggestion> {
+fn offers(browser: FileBrowser, disk: &dyn Disk, text: &str) -> Vec<Suggestion> {
     let here = browser.directory();
-    let Some(path) = browser.disk().resolve(here.as_deref(), text) else {
+    let Some(path) = disk.resolve(here.as_deref(), text) else {
         return Vec::new();
     };
     let path = path.to_lowercase();
@@ -830,7 +841,7 @@ fn places_of(places: Vec<FilePlace>, picking: Picking, modifier: Modifier) {
     let browser = picking.browser;
     // The nearest one that the directory open is in.
     let inside =
-        (browser.way(browser.directory())).find(|at| places.iter().any(|place| place.path == *at));
+        (picking.way(browser.directory())).find(|at| places.iter().any(|place| place.path == *at));
     let keys = remember(FocusRequester::new).get();
     let near = places
         .iter()
@@ -844,18 +855,24 @@ fn places_of(places: Vec<FilePlace>, picking: Picking, modifier: Modifier) {
     scroll_column(move || {
         let (places, inside) = (places.clone(), inside.clone());
         column()
-            .modifier(
-                Modifier::new()
-                    .fill_max_width()
-                    .padding(room(14.0, 0.0, 8.0, 4.0)),
-            )
+            .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                Dp(14.0),
+                Dp::ZERO,
+                Dp(8.0),
+                Dp(4.0),
+            )))
             .item_spacing(Dp(1.0))
             .children(move || {
                 for (at, place) in places.iter().enumerate() {
                     if at == 0 || places[at - 1].group != place.group {
                         let top = if at == 0 { 6.0 } else { 14.0 };
                         text(place.group.clone())
-                            .modifier(Modifier::new().padding(room(8.0, top, 0.0, 6.0)))
+                            .modifier(Modifier::new().padding(Padding::new(
+                                Dp(8.0),
+                                Dp(top),
+                                Dp::ZERO,
+                                Dp(6.0),
+                            )))
                             .style(heavy(Ditto::types().caption))
                             .color(Ditto::colors().on_surface_variant);
                     }
@@ -898,10 +915,12 @@ fn place_row(picking: Picking, place: FilePlace, at: usize, here: bool) {
         (colors.on_surface_variant, colors.on_surface)
     };
     row()
-        .modifier(
-            goes.height(Ditto::sizes().row)
-                .padding(room(26.0, 0.0, 4.0, 0.0)),
-        )
+        .modifier(goes.height(Ditto::sizes().row).padding(Padding::new(
+            Dp(26.0),
+            Dp::ZERO,
+            Dp(4.0),
+            Dp::ZERO,
+        )))
         .item_spacing(Dp(6.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
@@ -914,7 +933,8 @@ fn place_row(picking: Picking, place: FilePlace, at: usize, here: bool) {
 
 /// The directories of the one the picker is kept within, each read as it first opens.
 #[compost]
-fn within_tree(browser: FileBrowser, modifier: Modifier) {
+fn within_tree(picking: Picking, modifier: Modifier) {
+    let browser = picking.browser;
     let Some(root) = browser.within() else {
         return;
     };
@@ -924,7 +944,7 @@ fn within_tree(browser: FileBrowser, modifier: Modifier) {
     let outermost = root.clone();
     launch(browser.directory(), async move {
         let mut way = Vec::new();
-        for path in browser.way(browser.directory()) {
+        for path in picking.way(browser.directory()) {
             let last = path == outermost;
             way.push((path, true));
             if last {
@@ -943,7 +963,7 @@ fn within_tree(browser: FileBrowser, modifier: Modifier) {
     });
     launch(unread.clone(), async move {
         for path in unread {
-            let found = browser.disk().list(Some(&path)).await.unwrap_or_default();
+            let found = picking.disk().list(Some(&path)).await.unwrap_or_default();
             let mut found: Vec<FileEntry> = (found.into_iter())
                 .filter(|entry| entry.directory && !entry.hidden)
                 .collect();
@@ -953,7 +973,7 @@ fn within_tree(browser: FileBrowser, modifier: Modifier) {
     });
     let mut rows = Vec::new();
     inside.with(|inside| {
-        open.with(|open| add_rows(&mut rows, &*browser.disk(), inside, open, &root, 0));
+        open.with(|open| add_rows(&mut rows, &*picking.disk(), inside, open, &root, 0));
     });
     let chosen: HashSet<String> = browser.directory().into_iter().collect();
     tree(rows, chosen, move |chosen: HashSet<String>| {
@@ -963,7 +983,7 @@ fn within_tree(browser: FileBrowser, modifier: Modifier) {
             open.with_mut(|open| open.insert(path, true));
         }
     })
-    .modifier(modifier.padding(room(14.0, 0.0, 8.0, 0.0)))
+    .modifier(modifier.padding(Padding::new(Dp(14.0), Dp::ZERO, Dp(8.0), Dp::ZERO)))
     .on_open(move |(path, now): (String, bool)| {
         open.with_mut(|open| open.insert(path, now));
     });
@@ -992,19 +1012,21 @@ fn add_rows(
 fn rows_of(picking: Picking) {
     let browser = picking.browser;
     let rows = browser.shown();
-    let list = LazyScroll::remember();
+    // Each directory begins at its top.
+    let list = key(browser.directory(), remember_lazy_list_state);
     let source = remember(InteractionState::new);
     let cursor = browser.cursor();
     launch((cursor, rows.clone()), async move {
-        // Once the rows have their places.
-        with_frame_time(|_| ()).await;
-        let (Some(at), seen) = (cursor, list.shown()) else {
+        let (Some(at), seen) = (cursor, list.visible_items()) else {
             return;
         };
-        if seen.is_empty() || list.shows(at) {
+        let whole = seen.iter().any(|it| {
+            it.index == at && it.offset >= 0.0 && it.offset + it.size <= list.viewport_end_offset()
+        });
+        let Some(first) = seen.first().filter(|_| !whole) else {
             return;
-        }
-        list.to_row(if at <= seen.start {
+        };
+        list.scroll_to_item(if at <= first.index {
             at
         } else {
             (at + 2).saturating_sub(seen.len())
@@ -1016,7 +1038,7 @@ fn rows_of(picking: Picking) {
                 Modifier::new()
                     .fill_max_width()
                     .height(Dp(28.0))
-                    .padding(room(18.0, 0.0, 26.0, 0.0)),
+                    .padding(Padding::new(Dp(18.0), Dp::ZERO, Dp(26.0), Dp::ZERO)),
             )
             .item_spacing(Dp(10.0))
             .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -1039,15 +1061,16 @@ fn rows_of(picking: Picking) {
             )
             .children(move || {
                 let (listed, paths) = (rows.clone(), rows.clone());
-                let stands = Modifier::new()
-                    .fill_max_width()
-                    .padding(room(8.0, 0.0, 14.0, 0.0));
+                let stands = Modifier::new().fill_max_width().padding(Padding::new(
+                    Dp(8.0),
+                    Dp::ZERO,
+                    Dp(14.0),
+                    Dp::ZERO,
+                ));
                 lazy_column()
                     .modifier(middle_scroll(stands, list))
-                    .controller(list.list)
-                    .viewport_controller(list.scroll.0)
+                    .state(list)
                     .scrollbar_behavior(ScrollBarBehavior::Hidden)
-                    .estimated_item_size(Ditto::sizes().row)
                     .item_spacing(Dp(1.0))
                     .items_with_key(
                         rows.len(),
@@ -1060,8 +1083,7 @@ fn rows_of(picking: Picking) {
                     .modifier(Modifier::new().match_parent_size())
                     .alignment(Alignment::TopEnd)
                     .children(move || {
-                        scrollbar(scrolled(list))
-                            .pointed(source.with(InteractionState::is_hovered));
+                        scrollbar(list).pointed(source.with(InteractionState::is_hovered));
                     });
                 state_of(browser, rows.is_empty());
             });
@@ -1072,8 +1094,8 @@ fn rows_of(picking: Picking) {
 #[compost]
 fn state_of(browser: FileBrowser, empty: bool) {
     // Said only once it has taken a while, so that a quick directory never flickers.
-    let slow = remember(|| false);
-    launch((), async move {
+    let slow = remember_with_key(browser.directory(), || false);
+    launch(browser.directory(), async move {
         delay(SLOW).await;
         slow.set(true);
     });
@@ -1110,7 +1132,7 @@ fn state_of(browser: FileBrowser, empty: bool) {
                 Modifier::new()
                     .align(Alignment::BottomCenter)
                     .fill_max_width()
-                    .padding(room(8.0, 0.0, 14.0, 0.0)),
+                    .padding(Padding::new(Dp(8.0), Dp::ZERO, Dp(14.0), Dp::ZERO)),
             )
             .tone(Tone::Warning)
             .in_panel(true)
@@ -1138,11 +1160,10 @@ fn head(browser: FileBrowser, by: FileOrder, name: String, modifier: Modifier, e
                 .style(if sorted { heavy(style) } else { style })
                 .color(Ditto::colors().on_surface_variant);
             if sorted {
-                rotated_box(if descending { 180.0 } else { 0.0 }).child(|| {
-                    icon(DittoIcons::ARROW_UPWARD)
-                        .size(Dp(12.0))
-                        .tint(Ditto::colors().primary);
-                });
+                icon(DittoIcons::ARROW_UPWARD)
+                    .modifier(Modifier::new().rotate(if descending { 180.0 } else { 0.0 }))
+                    .size(Dp(12.0))
+                    .tint(Ditto::colors().primary);
             }
         });
 }
@@ -1150,11 +1171,12 @@ fn head(browser: FileBrowser, by: FileOrder, name: String, modifier: Modifier, e
 #[compost]
 fn file_row(picking: Picking, entry: FileEntry, at: usize) {
     let browser = picking.browser;
-    let disk = browser.disk();
+    let disk = picking.disk();
     let colors = Ditto::colors();
     let chosen = browser.now.with(|now| now.chosen.contains(&entry.path));
     let source = remember(InteractionState::new);
-    let presses = Presses::remember();
+    let own = remember(|| at);
+    own.set_if_changed(at);
     let dim = entry.hidden || picking.work == FileWork::Directory && !entry.directory;
     let ink = if chosen {
         colors.on_secondary_container
@@ -1176,7 +1198,7 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
         .height(Ditto::sizes().row)
         .semantics(SemanticsArgs {
             selected: Some(chosen),
-            ..with_what_is_within()
+            ..SemanticsArgs::default()
         })
         .hoverable(source, true)
         .clip_shape(shape)
@@ -1184,25 +1206,31 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
     if browser.cursor() == Some(at) && !chosen {
         stands = stands.inside_line(Dp(1.0), colors.outline, shape);
     }
-    let taking = on_pointer(stands, move |input| {
-        let down = inside(&input).is_some()
-            && (input.pointer_changes.iter()).any(|change| {
-                let left = CursorEventContent::Pressed(PressKeyEventType::Left);
-                change.content == left && !change.is_consumed()
-            });
-        if !down {
-            return;
-        }
-        let held = input.key_modifiers;
-        let adds = held.control_key() || held.super_key();
-        if adds || held.shift_key() {
-            presses.forget();
-            picking.press(at, adds, held.shift_key());
-        } else if presses.twice() {
-            picking.enter(Some(at), true);
-        } else {
-            picking.press(at, false, false);
-        }
+    let taking = stands.pointer_input(entry.path.clone(), move |mut scope| async move {
+        let last = Cell::new(None::<Instant>);
+        scope
+            .await_each_gesture(|mut scope| {
+                let last = &last;
+                async move {
+                    let (pass, left) = (PointerEventPass::Main, Some(PressKeyEventType::Left));
+                    let unconsumed = DownRequirement::Unconsumed;
+                    let Some(down) = scope.await_first_down(pass, left, unconsumed).await else {
+                        return;
+                    };
+                    let (held, time) = (down.key_modifiers, down.change.timestamp);
+                    let adds = held.control_key() || held.super_key();
+                    let again = !adds
+                        && !held.shift_key()
+                        && last.get().is_some_and(|last| time - last < DOUBLE_TAP);
+                    last.set((!again).then_some(time));
+                    if again {
+                        picking.enter(Some(own.get()), true);
+                    } else {
+                        picking.press(own.get(), adds, held.shift_key());
+                    }
+                }
+            })
+            .await;
     });
     let symbol = entry.icon.unwrap_or(match entry.directory {
         true if browser.directory().is_none() => DittoIcons::HARD_DRIVE,
@@ -1212,7 +1240,7 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
     let written = entry.modified.map(|modified| disk.written(modified));
     let sized = entry.size.filter(|_| !entry.directory).map(size_of);
     row()
-        .modifier(taking.padding(room(10.0, 0.0, 12.0, 0.0)))
+        .modifier(taking.padding(Padding::new(Dp(10.0), Dp::ZERO, Dp(12.0), Dp::ZERO)))
         .item_spacing(Dp(10.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
@@ -1232,7 +1260,10 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
             } else {
                 text(entry.name.clone()).modifier(rest).color(ink);
             }
-            let quiet = Ditto::types().caption;
+            let quiet = TextStyle {
+                font_features: Some("tnum"),
+                ..Ditto::types().caption
+            };
             text(written.clone().unwrap_or_default())
                 .modifier(Modifier::new().width(DATE))
                 .style(quiet)
@@ -1249,7 +1280,7 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
 fn renaming(picking: Picking, entry: FileEntry, modifier: Modifier) {
     let typed = remember(|| None::<String>);
     let path = entry.path.clone();
-    let disk = picking.browser.disk();
+    let disk = picking.disk();
     inline_edit(
         entry.name.clone(),
         move |name: String| typed.set(Some(name)),
@@ -1282,7 +1313,7 @@ fn name_field(picking: Picking, modifier: Modifier) {
         .and_then(|kind| kind.endings.into_iter().next());
     let all = ending.is_some();
     let stands = Modifier::new().weight(1.0);
-    let stands = picking.part_of(stands, Part::Name, typing.focus(), move || {
+    let stands = picking.part_of(stands, Part::Name, typing.requester, move || {
         typing.select(if all {
             Chosen::All
         } else {
@@ -1333,8 +1364,9 @@ fn said(picking: Picking) {
     let words = Ditto::words();
     let count = picking.browser.files().len();
     let says = match picking.work {
-        FileWork::Directory => (picking.directory())
-            .map(|directory| words.choose(&picking.browser.disk().name(&directory))),
+        FileWork::Directory => {
+            (picking.directory()).map(|directory| words.choose(&picking.disk().name(&directory)))
+        }
         FileWork::Open => (count > 1).then(|| words.files(count)),
         FileWork::Save => None,
     };

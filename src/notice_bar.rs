@@ -1,14 +1,12 @@
 //! What is wrong, and how far along something is.
 
-use std::time::Duration;
-
-use compost_components::canvas::{DrawScope, canvas};
+use compost_components::{
+    animation::{Easing, remember_infinite_transition},
+    canvas::{DrawScope, canvas},
+};
 use compost_ui::accesskit::Live;
 
-use crate::{
-    ButtonKind, Handler, Tone, badge, button, floating_content, icon_button, kit::*,
-    motion::turning,
-};
+use crate::{ButtonKind, Handler, Tone, badge, button, floating_content, icon_button, kit::*};
 
 /// What a [`notice_bar`] offers: the fix, named as what it does.
 #[derive(Clone, PartialEq)]
@@ -88,7 +86,7 @@ pub fn notice_bar(
         } else {
             Live::Polite
         }),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     });
     let said = Said {
         words,
@@ -142,7 +140,7 @@ fn notice_body(
         .modifier(
             Modifier::new()
                 .size_in(None, None, Some(Dp(48.0)), None)
-                .padding(room(16.0, 8.0, 8.0, 8.0)),
+                .padding(Padding::new(Dp(16.0), Dp(8.0), Dp(8.0), Dp(8.0))),
         )
         .main_axis_alignment(MainAxisAlignment::SpaceBetween)
         .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -186,8 +184,14 @@ fn notice_body(
                                     .lines(3);
                             }
                             if let Some(progress) = said.progress {
-                                progress_bar(progress)
-                                    .modifier(Modifier::new().padding(room(0.0, 5.0, 0.0, 2.0)));
+                                progress_bar(progress).modifier(
+                                    Modifier::new().padding(Padding::new(
+                                        Dp::ZERO,
+                                        Dp(5.0),
+                                        Dp::ZERO,
+                                        Dp(2.0),
+                                    )),
+                                );
                             }
                         });
                     if count > 1 {
@@ -196,7 +200,12 @@ fn notice_body(
                 });
             let actions = actions.clone();
             row()
-                .modifier(Modifier::new().padding(room(8.0, 0.0, 0.0, 0.0)))
+                .modifier(Modifier::new().padding(Padding::new(
+                    Dp(8.0),
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp::ZERO,
+                )))
                 .item_spacing(Dp(8.0))
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .children(move || {
@@ -236,13 +245,17 @@ pub fn progress_bar(progress: Progress, modifier: Option<Modifier>) {
         Progress::Share(share) => Some(share.clamp(0.0, 1.0)),
         Progress::Unknown => None,
     };
-    let told = animate_number(
-        f64::from(share.unwrap_or(0.0)),
-        tween(Ditto::motion().standard()),
-    ) as f32;
+    let told = animate_float_as_state(
+        share.unwrap_or(0.0),
+        AnimationSpec::tween(Ditto::motion().standard()),
+    )
+    .value();
     // Without motion a bar that runs stands still, in its middle.
     let runs = if share.is_none() && !Ditto::motion().reduced {
-        turning(Duration::from_millis(1400)).get() as f32
+        let across = AnimationSpec::tween(1400).easing(Easing::Linear);
+        remember_infinite_transition()
+            .animate_float(0.0, 1.0, across)
+            .get()
     } else {
         0.5
     };
@@ -272,7 +285,7 @@ pub fn progress_bar(progress: Progress, modifier: Option<Modifier>) {
                 role: Some(Role::ProgressIndicator),
                 numeric_value: share.map(f64::from),
                 numeric_range: share.map(|_| (0.0, 1.0)),
-                ..with_what_is_within()
+                ..SemanticsArgs::default()
             }),
     );
 }

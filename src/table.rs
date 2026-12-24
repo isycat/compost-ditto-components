@@ -1,31 +1,28 @@
 //! Rows and columns.
 
-use std::{cmp::Ordering, collections::HashSet, hash::Hash, rc::Rc};
+use std::{cell::Cell, cmp::Ordering, collections::HashSet, hash::Hash, rc::Rc};
 
 use compost_components::{
     boxed::box_with_constraints,
-    canvas::TextMeasurer,
+    canvas::{DrawScope, TextMeasurer},
     md3::{
-        lazy_list::lazy_column,
+        lazy_list::{LazyListState, lazy_column, remember_lazy_list_state},
         modifier::ModifierExt as _,
-        scrollable::{ScrollBarBehavior, ScrollableController},
+        scrollable::{ScrollBarBehavior, remember_scroll_state},
     },
 };
-use compost_foundation::modifier::SemanticsArgs;
+use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
 use compost_platform::clipboard;
 use compost_ui::{
-    Constraint, CursorEventContent, PressKeyEventType,
+    Constraint, DownRequirement, PointerEventPass, PressKeyEventType, PxPosition,
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
+    time::frame_time,
     winit::window::CursorIcon,
 };
 
 use crate::{
-    LazyScroll, MenuEntry, MenuItem, context_menu,
-    drags::{Carried, Dragging, Lifts, Presses, Step, on_carry, on_drag, on_tap},
-    inline_edit,
-    kit::*,
-    middle_scroll, scrollbar, scrolled,
-    theme::SEMI_BOLD,
+    Escapes, MenuEntry, MenuItem, carry::carries, context_menu, inline_edit, kit::*, middle_scroll,
+    press::DOUBLE_TAP, scrollbar, theme::SEMI_BOLD,
 };
 
 type Compares<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
@@ -514,28 +511,33 @@ impl<T: Clone + 'static, K: Clone + Eq + Hash + 'static> Desk<T, K> {
         }
     }
 
-    fn hears(self, stroke: &Stroke<'_>) -> bool {
-        if !stroke.down() || self.editing.with(Option::is_some) {
+    fn hears(self, event: &KeyEvent) -> bool {
+        if !event.is_key_down() || self.editing.with(Option::is_some) {
             return false;
         }
-        let held = stroke.command();
+        let held = event.is_ctrl_pressed() || event.is_meta_pressed();
         let at = self.row_at();
-        match (stroke.named(), stroke.letter()) {
+        match (event.named(), event.character()) {
             (_, Some('c' | 'C')) if held => self.copy(),
             (_, Some('v' | 'V')) if held => self.paste(),
             (_, Some('a' | 'A')) if held => {
                 let all = |rows: &Rc<[(K, T)]>| rows.iter().map(|(key, _)| key.clone()).collect();
                 self.choose(self.rows.with(all));
             }
-            (Some(NamedKey::ArrowDown), _) => self.go(at.map_or(0, |at| at + 1), stroke.shift()),
+            (Some(NamedKey::ArrowDown), _) => {
+                self.go(at.map_or(0, |at| at + 1), event.is_shift_pressed())
+            }
             (Some(NamedKey::ArrowUp), _) => {
-                self.go(at.map_or(0, |at| at.saturating_sub(1)), stroke.shift());
+                self.go(
+                    at.map_or(0, |at| at.saturating_sub(1)),
+                    event.is_shift_pressed(),
+                );
             }
             (Some(NamedKey::ArrowLeft), _) => self.stand(self.column_at().saturating_sub(1)),
             (Some(NamedKey::ArrowRight), _) => self.stand(self.column_at() + 1),
-            (Some(NamedKey::Home), _) => self.go(0, stroke.shift()),
-            (Some(NamedKey::End), _) => self.go(usize::MAX, stroke.shift()),
-            _ if at.is_none() || held || stroke.alt() => return false,
+            (Some(NamedKey::Home), _) => self.go(0, event.is_shift_pressed()),
+            (Some(NamedKey::End), _) => self.go(usize::MAX, event.is_shift_pressed()),
+            _ if at.is_none() || held || event.is_alt_pressed() => return false,
             (Some(NamedKey::Enter | NamedKey::F2), _) => self.enters(),
             (_, Some(letter)) if letter > ' ' => {
                 if self.can_edit(self.column_at()) {
@@ -580,11 +582,11 @@ pub fn table<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     on_choose: Option<CallbackWith<HashSet<K>>>,
     on_enter: Option<CallbackWith<T>>,
     menu: Option<CallbackWith<T, Vec<MenuEntry>>>,
-    list: Option<LazyScroll>,
+    list: Option<LazyListState>,
 ) {
     let own = TableState::remember(None);
     let state = state.unwrap_or(own);
-    let own = LazyScroll::remember();
+    let own = remember_lazy_list_state();
     let list = list.unwrap_or(own);
     let sorted: Rc<[(K, T)]> = (state.sorted(&rows, &columns).into_iter())
         .map(|row| (key.call(row.clone()), row))
@@ -607,17 +609,19 @@ pub fn table<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     desk.chosen.set_if_changed(chosen);
     launch(desk.row.get(), async move {
         let Some(at) = desk.row_at() else { return };
-        let shown = list.shown();
-        if !shown.is_empty() && !list.shows(at) {
-            list.to_row(if at <= shown.start {
+        let seen = list.visible_items();
+        let whole = seen.iter().any(|it| {
+            it.index == at && it.offset >= 0.0 && it.offset + it.size <= list.viewport_end_offset()
+        });
+        if let Some(first) = seen.first().filter(|_| !whole) {
+            list.scroll_to_item(if at <= first.index {
                 at
             } else {
-                (at + 2).saturating_sub(shown.len())
+                (at + 2).saturating_sub(seen.len())
             });
         }
     });
     let source = remember(InteractionState::new);
-    let across = remember(ScrollableController::new);
     box_with_constraints(move |given: Constraint| {
         let room = given.width.max.map_or(NARROW, |most| Dp::from(most).0);
         let laid = state.0.with(|kept| kept.laid(&columns, room - LANE));
@@ -630,19 +634,25 @@ pub fn table<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
                 let columns = columns.clone();
                 let stands = Modifier::new()
                     .fill_max_width()
-                    .horizontal_scroll(across)
+                    .horizontal_scroll(remember_scroll_state().controller())
                     .focus_requester(desk.keys.get());
                 column()
-                    .modifier(reachable(on_keys(stands, move |stroke| desk.hears(stroke))))
+                    .modifier(
+                        stands
+                            .on_key_event(move |event| desk.hears(event))
+                            .focusable(),
+                    )
                     .children(move || {
                         heads(state, columns.clone(), desk);
                         table_rows(desk, list).menu_optional(menu);
                     });
                 boxed()
-                    .modifier(Modifier::new().match_parent_size().padding(room_over()))
+                    .modifier(Modifier::new().match_parent_size())
                     .alignment(Alignment::TopEnd)
                     .children(move || {
-                        scrollbar(scrolled(list))
+                        let under = Padding::new(Dp::ZERO, HEAD, Dp::ZERO, Dp::ZERO);
+                        scrollbar(list)
+                            .modifier(Modifier::new().padding(under))
                             .pointed(source.with(InteractionState::is_hovered));
                     });
             });
@@ -650,14 +660,10 @@ pub fn table<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     .modifier(modifier.unwrap_or_default());
 }
 
-fn room_over() -> compost_foundation::modifier::Padding {
-    room(0.0, HEAD.0, 0.0, 0.0)
-}
-
 #[compost]
 fn table_rows<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     desk: Desk<T, K>,
-    list: LazyScroll,
+    list: LazyListState,
     menu: Option<CallbackWith<T, Vec<MenuEntry>>>,
 ) {
     let whole: f64 = (desk.laid).with(|laid| laid.iter().map(|(_, wide)| wide).sum());
@@ -665,24 +671,26 @@ fn table_rows<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
         .width(Dp(whole + LANE))
         .weight_with_fill(1.0, false);
     let rows = desk.rows.get();
+    let keyed = rows.clone();
     lazy_column()
         .modifier(middle_scroll(stands, list))
-        .controller(list.list)
-        .viewport_controller(list.scroll.0)
+        .state(list)
         .scrollbar_behavior(ScrollBarBehavior::Hidden)
         .estimated_item_size(Ditto::sizes().row)
-        .items(rows.len(), move |at| {
-            let (own, item) = rows[at].clone();
-            key(own.clone(), || {
+        .items_with_key(
+            rows.len(),
+            move |at| keyed[at].0.clone(),
+            move |at| {
+                let (own, item) = rows[at].clone();
                 table_row(desk, own, item).menu_optional(menu);
-            });
-        });
+            },
+        );
 }
 
 /// The column at `x` pixels from the left edge of the first, or the last.
 fn column_under<T>(laid: &[(TableColumn<T>, f64)], mut x: f32) -> Option<&TableColumn<T>> {
     let hit = laid.iter().find(|(_, wide)| {
-        x -= px(*wide);
+        x -= Dp(*wide).to_pixels_f32();
         x < 0.0
     });
     hit.or(laid.last()).map(|(column, _)| column)
@@ -752,60 +760,75 @@ fn head<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
         let carried = carried.as_ref();
         carried.is_some_and(|(from, onto)| *onto == column.key && *from != column.key)
     });
-    let own = column.key.clone();
-    let carries = CallbackWith::new(move |now: Carried| match now {
-        Carried::Gone { by, press } => desk.laid.with(|laid| {
-            // The column under the pointer, counted from this one's left edge.
-            let before = laid.iter().take_while(|(one, _)| one.key != own);
-            let left: f32 = before.map(|(_, wide)| px(*wide)).sum();
-            if let Some(onto) = column_under(laid, left + press.x + by[0]) {
-                carried.set_if_changed(Some((own.clone(), onto.key.clone())));
-            }
-        }),
-        Carried::Ends { kept } => {
-            let end = carried.get();
-            carried.set(None);
-            if let Some((from, onto)) = end.filter(|_| kept) {
-                state.0.with_mut(|kept| kept.put(&from, &onto, &all));
-            }
-        }
-    });
-    boxed()
-        .modifier(Modifier::new().width(Dp(wide)).fill_max_height())
-        .children(move || {
+    let line = Ditto::colors().primary;
+    let escapes = Escapes::current();
+    let marks = Modifier::new()
+        .width(Dp(wide))
+        .fill_max_height()
+        .draw_behind(move |scope: DrawScope| {
             if target {
-                spacer().modifier(
-                    Modifier::new()
-                        .width(Dp(2.0))
-                        .fill_max_height()
-                        .background(Ditto::colors().primary),
-                );
+                scope.draw_rect([0.0, 0.0], [Dp(2.0).to_pixels_f32(), scope.height], line);
             }
-            let lifts = Lifts {
-                within: true,
-                by_touch: false,
-            };
-            let sorts = column.key.clone();
-            let taps = on_tap(Modifier::new().fill_max_size(), move || state.press(&sorts));
-            let shown = column.clone();
-            row()
-                .modifier(on_carry(taps, lifts, carries).padding_symmetric(Dp(12.0), Dp::ZERO))
-                .main_axis_alignment(aligned(column.numeric))
-                .item_spacing(Dp(4.0))
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .children(move || {
-                    text(shown.name.clone())
-                        .modifier(Modifier::new().weight_with_fill(1.0, false))
-                        .style(head_style())
-                        .color(Ditto::colors().on_surface_variant);
-                    if state.sorted_by().as_ref() == Some(&shown.key) {
-                        icon(DittoIcons::ARROW_UPWARD)
-                            .rotation(if state.descending() { 180.0 } else { 0.0 })
-                            .size(Dp(14.0));
-                    }
-                });
-            head_edge(state, desk, column.clone());
         });
+    boxed().modifier(marks).children(move || {
+        let (escapes, all) = (escapes.clone(), all.clone());
+        let (own, sorts) = (column.key.clone(), column.key.clone());
+        let stands = Modifier::new()
+            .fill_max_width()
+            .fill_max_height()
+            .pointer_input(column.key.clone(), move |scope| {
+                let (all, own) = (all.clone(), own.clone());
+                let on_move = move |by: PxPosition, press: PxPosition| {
+                    desk.laid.with(|laid| {
+                        // The column under the pointer, counted from this one's left edge.
+                        let before = laid.iter().take_while(|(one, _)| one.key != own);
+                        let left: f32 = before.map(|(_, wide)| Dp(*wide).to_pixels_f32()).sum();
+                        if let Some(onto) = column_under(laid, left + press.x + by.x) {
+                            carried.set_if_changed(Some((own.clone(), onto.key.clone())));
+                        }
+                    });
+                };
+                let on_end = move |kept: bool| {
+                    let at = carried.get();
+                    carried.set(None);
+                    if let Some((from, onto)) = at.filter(|_| kept) {
+                        state.0.with_mut(|kept| kept.put(&from, &onto, &all));
+                    }
+                };
+                carries(scope, escapes.clone(), true, false, on_move, on_end)
+            })
+            .pointer_input(column.key.clone(), move |mut scope| {
+                let sorts = sorts.clone();
+                let on_tap = CallbackWith::new(move |_: PxPosition| state.press(&sorts));
+                async move {
+                    let handlers = TapHandlers {
+                        on_tap: Some(on_tap),
+                        on_double_tap: None,
+                    };
+                    detect_double_tap_gestures(&mut scope, handlers).await;
+                }
+            })
+            .padding_symmetric(Dp(12.0), Dp::ZERO);
+        let shown = column.clone();
+        row()
+            .modifier(stands)
+            .main_axis_alignment(aligned(column.numeric))
+            .item_spacing(Dp(4.0))
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .children(move || {
+                text(shown.name.clone())
+                    .modifier(Modifier::new().weight_with_fill(1.0, false))
+                    .style(head_style())
+                    .color(Ditto::colors().on_surface_variant);
+                if state.sorted_by().as_ref() == Some(&shown.key) {
+                    let turn = if state.descending() { 180.0 } else { 0.0 };
+                    icon(DittoIcons::ARROW_UPWARD)
+                        .modifier(Modifier::new().rotate(turn))
+                        .size(Dp(14.0));
+                }
+            });
+        head_edge(state, desk, column.clone());
+    });
 }
 
 fn aligned(numeric: bool) -> MainAxisAlignment {
@@ -824,46 +847,65 @@ fn head_edge<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     column: TableColumn<T>,
 ) {
     let measurer = remember(TextMeasurer::default);
-    let presses = Presses::remember();
-    let sized = remember(|| 0.0_f64);
-    let hears = CallbackWith::new(move |now: Dragging| {
-        match now.step {
-            Step::Down if presses.twice() => {
-                let widest = measurer.with(|measurer| {
-                    let named = wide(measurer, &column.name, head_style());
-                    desk.rows.with(|rows| {
-                        (rows.iter().take(FITTED))
-                            .map(|(_, row)| {
-                                wide(measurer, &(column.text)(row), Ditto::types().body)
-                            })
-                            .fold(named, f32::max)
-                    })
-                });
-                let icons = if column.icon.is_some() { 24.0 } else { 0.0 };
-                let fits = Dp::from_pixels_f32(widest).0 + 24.0 + 16.0 + icons;
-                state.0.with_mut(|kept| kept.set_width(&column.key, fits));
-            }
-            Step::Down => sized.set(desk.laid.with(|laid| {
-                let own = laid.iter().find(|(one, _)| one.key == column.key);
-                own.map_or(0.0, |(_, wide)| *wide)
-            })),
-            Step::Move => {
-                presses.forget();
-                sized.set(sized.get() + Dp::from_pixels_f32(now.by[0]).0);
-                state
-                    .0
-                    .with_mut(|kept| kept.set_width(&column.key, sized.get()));
-            }
-            Step::Up | Step::Lost => {}
-        }
-        true
+    let (body, head) = (Ditto::types().body, head_style());
+    let own = column.key.clone();
+    let fit = CallbackWith::new(move |_: PxPosition| {
+        let widest = measurer.with(|measurer| {
+            let wide = |words: &str, style| measurer.measure_style(words, style).metrics().size[0];
+            desk.rows.with(|rows| {
+                let cells = rows.iter().take(FITTED);
+                cells
+                    .map(|(_, row)| wide(&(column.text)(row), body))
+                    .fold(wide(&column.name, head), u32::max)
+            })
+        });
+        let icons = if column.icon.is_some() { 24.0 } else { 0.0 };
+        let fits = Dp::from_pixels_f32(widest as f32).0 + 24.0 + 16.0 + icons;
+        state.0.with_mut(|kept| kept.set_width(&column.key, fits));
     });
     let edge = Modifier::new()
         .align(Alignment::CenterEnd)
         .width(Dp(6.0))
         .fill_max_height()
-        .hover_cursor_icon(CursorIcon::EwResize);
-    spacer().modifier(on_drag(edge, hears, None));
+        .hover_cursor_icon(CursorIcon::EwResize)
+        .pointer_input(own.clone(), move |mut scope| async move {
+            let handlers = TapHandlers {
+                on_tap: None,
+                on_double_tap: Some(fit),
+            };
+            detect_double_tap_gestures(&mut scope, handlers).await;
+        })
+        .pointer_input(own.clone(), move |mut scope| {
+            let own = own.clone();
+            async move {
+                scope
+                    .await_each_gesture(|mut scope| {
+                        let own = own.clone();
+                        async move {
+                            let (pass, left) = (PointerEventPass::Main, PressKeyEventType::Left);
+                            let wanted = DownRequirement::Any;
+                            let Some(down) = scope.await_first_down(pass, Some(left), wanted).await
+                            else {
+                                return;
+                            };
+                            let wide = desk.laid.with(|laid| {
+                                let own = laid.iter().find(|(one, _)| one.key == own);
+                                own.map(|(_, wide)| *wide)
+                            });
+                            let Some(mut wide) = wide else { return };
+                            scope
+                                .drag(&down, |change| {
+                                    wide += Dp::from_pixels_f32(change.position_change.x).0;
+                                    change.consume();
+                                    state.0.with_mut(|kept| kept.set_width(&own, wide));
+                                })
+                                .await;
+                        }
+                    })
+                    .await;
+            }
+        });
+    boxed().modifier(edge);
 }
 
 #[compost]
@@ -884,15 +926,10 @@ fn table_row<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     } else {
         Color::TRANSPARENT
     };
-    let presses = Presses::remember();
-    let pressed = CallbackWith::new(move |(x, adds, runs): (f32, bool, bool)| {
-        if presses.twice() {
-            desk.enters();
-            return;
-        }
+    let line = colors.outline_variant;
+    let pressed = CallbackWith::new(move |(column, adds, runs): (Option<String>, bool, bool)| {
         desk.keys.get().request_focus();
         desk.editing.set_if_changed(None);
-        let column = (desk.laid).with(|laid| column_under(laid, x).map(|one| one.key.clone()));
         desk.column.set_if_changed(column);
         if adds {
             desk.row.set(Some(own.clone()));
@@ -912,50 +949,60 @@ fn table_row<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
         .semantics(SemanticsArgs {
             selected: Some(chosen),
             role: Some(Role::Row),
-            ..with_what_is_within()
+            ..SemanticsArgs::default()
         })
         .hoverable(source, true)
-        .background(ground);
-    let taking = on_pointer(stands, move |input| {
-        let Some(here) = inside(&input) else { return };
-        let held = input.key_modifiers;
-        let down = (input.pointer_changes.iter()).any(|change| {
-            let left = CursorEventContent::Pressed(PressKeyEventType::Left);
-            change.content == left && !change.is_consumed()
+        .background(ground)
+        .draw_behind(move |scope: DrawScope| {
+            scope.draw_rect([0.0, 0.0], [scope.width, Dp(1.0).to_pixels_f32()], line);
+        })
+        .pointer_input_once(move |mut scope| async move {
+            let last = Cell::new(None);
+            scope
+                .await_each_gesture(|mut scope| {
+                    let last = &last;
+                    async move {
+                        let (pass, left) = (PointerEventPass::Main, PressKeyEventType::Left);
+                        let wanted = DownRequirement::Unconsumed;
+                        let Some(down) = scope.await_first_down(pass, Some(left), wanted).await
+                        else {
+                            return;
+                        };
+                        let held = down.key_modifiers;
+                        let x = down.local_position.map_or(0.0, |at| at.x);
+                        let at = (desk.laid)
+                            .with(|laid| column_under(laid, x).map(|one| one.key.clone()));
+                        let time = frame_time();
+                        let again = (last.get()).is_some_and(|last| time - last < DOUBLE_TAP);
+                        last.set((!again).then_some(time));
+                        if again {
+                            desk.enters();
+                        } else {
+                            let adds = held.control_key() || held.super_key();
+                            pressed.call((at, adds, held.shift_key()));
+                        }
+                    }
+                })
+                .await;
         });
-        if down {
-            let adds = held.control_key() || held.super_key();
-            pressed.call((here.x, adds, held.shift_key()));
-        }
-    });
     let of = item.clone();
     context_menu(
         move || menu.map_or_else(Vec::new, |menu| menu.call(of.clone())),
         move || {
             let item = item.clone();
-            boxed().modifier(taking.clone()).children(move || {
-                let item = item.clone();
-                row()
-                    .modifier(Modifier::new().fill_max_size())
-                    .cross_axis_alignment(CrossAxisAlignment::Center)
-                    .children(move || {
-                        for (column, wide) in desk.laid.get().iter() {
-                            let on =
-                                at && (desk.column).with(|now| now.as_ref() == Some(&column.key));
-                            let editing = desk.editing.get().filter(|_| on);
-                            key(column.key.clone(), || {
-                                cell(desk, item.clone(), column.clone(), *wide, chosen)
-                                    .editing_optional(editing);
-                            });
-                        }
-                    });
-                spacer().modifier(
-                    Modifier::new()
-                        .fill_max_width()
-                        .height(Dp(1.0))
-                        .background(Ditto::colors().outline_variant),
-                );
-            });
+            row()
+                .modifier(stands.clone())
+                .cross_axis_alignment(CrossAxisAlignment::Center)
+                .children(move || {
+                    for (column, wide) in desk.laid.get().iter() {
+                        let on = at && (desk.column).with(|now| now.as_ref() == Some(&column.key));
+                        let editing = desk.editing.get().filter(|_| on);
+                        key(column.key.clone(), || {
+                            cell(desk, item.clone(), column.clone(), *wide, chosen)
+                                .editing_optional(editing);
+                        });
+                    }
+                });
         },
     );
 }
@@ -986,8 +1033,12 @@ fn cell<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             let says = (column.text)(&item);
+            let style = TextStyle {
+                font_features: Some("tnum"),
+                ..Ditto::types().body
+            };
             if let Some(typed) = editing.clone() {
-                edited_cell(desk, item.clone(), column.clone(), says, typed);
+                edited_cell(desk, item.clone(), column.clone(), says, typed, style);
                 return;
             }
             let symbol = column.icon.as_ref().and_then(|icon| icon(&item));
@@ -996,6 +1047,7 @@ fn cell<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
             }
             text(says)
                 .modifier(Modifier::new().weight_with_fill(1.0, false))
+                .style(style)
                 .color(ink);
         });
 }
@@ -1007,14 +1059,17 @@ fn edited_cell<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
     column: TableColumn<T>,
     says: String,
     typed: String,
+    style: TextStyle,
 ) {
     let down = remember(|| false);
-    let watched = on_keys_first(Modifier::new().weight(1.0), move |stroke| {
-        if stroke.down() {
-            down.set_if_changed(stroke.is(NamedKey::Enter));
-        }
-        false
-    });
+    let watched = Modifier::new()
+        .weight(1.0)
+        .on_preview_key_event(move |event| {
+            if event.is_key_down() {
+                down.set_if_changed(event.is(NamedKey::Enter));
+            }
+            false
+        });
     inline_edit(
         says,
         move |typed| {
@@ -1025,6 +1080,7 @@ fn edited_cell<T: Clone + PartialEq + 'static, K: Clone + Eq + Hash + 'static>(
         move |next| desk.ended(next, down.get()),
     )
     .modifier(watched)
+    .style(style)
     .begun_optional((!typed.is_empty()).then_some(typed));
 }
 

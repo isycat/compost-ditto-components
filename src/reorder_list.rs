@@ -1,20 +1,29 @@
 //! Rows put in another order by dragging.
 
-use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    hash::Hash,
+    rc::Rc,
+    time::Duration,
+};
 
-use compost_components::md3::{lazy_list::lazy_column, scrollable::ScrollBarBehavior};
+use compost_components::{
+    animation::Animatable,
+    canvas::DrawScope,
+    md3::{
+        lazy_list::{LazyListState, lazy_column},
+        scrollable::{ScrollBarBehavior, ScrollState},
+    },
+    popup_alignment::AlignedPopup,
+};
 use compost_ui::{
-    FloatRect, LayoutCoordinates, modifier::FocusModifierExt as _, popup::popup, with_frame_time,
+    FloatRect, LayoutCoordinates, PointerInputScope, PxPosition, Task,
+    modifier::FocusModifierExt as _, popup::popup, spawn_local, with_frame_time,
 };
 
 use crate::{
-    LazyScroll, Scroll, count_badge,
-    drags::{Carried, Lifts, on_carry},
-    drawing::Elevation,
-    kit::*,
-    motion::{STANDARD, cubic, play},
-    scroll_hints::scroll_around,
-    tabs::Lifted,
+    Escapes, carry::carries, count_badge, drawing::Elevation, kit::*, scroll_hints::local_scroll,
     tooltip::tooltip_body,
 };
 
@@ -52,31 +61,62 @@ pub struct Moved<K> {
     pub to: DropAt<K>,
 }
 
-/// What is carried.
+/// What is carried: `rows` taken hold of by `by`, drawn as its face from where it `stood`.
 #[derive(Clone, PartialEq)]
-struct Up<K> {
+struct Lifted<K> {
     rows: Vec<K>,
-    /// The one taken hold of.
     by: K,
-    /// Where that stood, from the corner of the list, in pixels.
     stood: FloatRect,
-    /// Where it is drawn.
-    at: [f32; 2],
-    pointer: [f32; 2],
+    at: PxPosition,
+    pointer: PxPosition,
     to: Option<DropAt<K>>,
     refused: Option<String>,
-    /// Let go, and on its way to where it goes.
-    settles: Option<[f32; 2]>,
 }
 
-type Places<K> = Rc<RefCell<HashMap<K, FloatRect>>>;
+/// Where the list and its rows are.
+struct Stands<K> {
+    placed: Rc<RefCell<HashMap<K, LayoutCoordinates>>>,
+    list: Rc<Cell<Option<LayoutCoordinates>>>,
+}
 
-/// Takes a row out of the places as it goes.
-struct Standing<K: Eq + Hash>(Places<K>, K);
+impl<K> Clone for Stands<K> {
+    fn clone(&self) -> Self {
+        Self {
+            placed: self.placed.clone(),
+            list: self.list.clone(),
+        }
+    }
+}
 
-impl<K: Eq + Hash> Drop for Standing<K> {
+impl<K> PartialEq for Stands<K> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.placed, &other.placed)
+    }
+}
+
+impl<K> Default for Stands<K> {
+    fn default() -> Self {
+        Self {
+            placed: Rc::default(),
+            list: Rc::default(),
+        }
+    }
+}
+
+impl<K: Eq + Hash> Stands<K> {
+    fn rect_of(&self, key: &K) -> Option<FloatRect> {
+        let from = self.list.get()?;
+        let placed = self.placed.borrow();
+        Some(from.local_bounding_box_of(*placed.get(key)?))
+    }
+}
+
+/// Takes a row out as what draws it goes.
+struct Gone<K: Eq + Hash>(Stands<K>, K);
+
+impl<K: Eq + Hash> Drop for Gone<K> {
     fn drop(&mut self) {
-        self.0.borrow_mut().remove(&self.1);
+        self.0.placed.borrow_mut().remove(&self.1);
     }
 }
 
@@ -91,21 +131,16 @@ struct Asked<K: 'static> {
     on_move: Option<CallbackWith<Moved<K>>>,
 }
 
-impl<K: Clone + PartialEq> Asked<K> {
+impl<K: Clone + Eq + Hash> Asked<K> {
     fn deep(&self, row: &K) -> f64 {
         self.indent.map_or(0.0, |indent| indent.call(row.clone()).0)
     }
 
-    /// Where rows let go at `y` would land, with where each row is.
-    fn drop_at(
-        &self,
-        y: f32,
-        moved: &[K],
-        place: impl Fn(&K) -> Option<FloatRect>,
-    ) -> Option<DropAt<K>> {
+    /// Where rows let go at `y` would land.
+    fn drop_at(&self, y: f32, moved: &[K], stands: &Stands<K>) -> Option<DropAt<K>> {
         let away = |rect: &FloatRect| (rect.y - y).max(y - rect.y - rect.height).max(0.0);
         let (index, rect) = (self.rows.iter().enumerate())
-            .filter_map(|(index, row)| Some((index, place(row)?)))
+            .filter_map(|(index, row)| Some((index, stands.rect_of(row)?)))
             .min_by(|(_, one), (_, other)| away(one).total_cmp(&away(other)))?;
         let row = &self.rows[index];
         let share = (y - rect.y) / rect.height;
@@ -168,12 +203,10 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
     into_rows: Option<bool>,
     refuses: Option<CallbackWith<Moved<K>, Option<String>>>,
     on_rest: Option<CallbackWith<K>>,
-    lazy: Option<LazyScroll>,
+    lazy: Option<LazyListState>,
 ) {
     let gap = gap.unwrap_or(Dp(1.0));
-    // Where the rows and the list are, in the window.
-    let places: Places<K> = remember(Places::default).get();
-    let list = remember(|| Rc::new(RefCell::new(FloatRect::default()))).get();
+    let stands = remember(Stands::<K>::default).get();
     let now = Asked {
         rows: rows.clone(),
         chosen: chosen.unwrap_or_default(),
@@ -184,94 +217,98 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
     };
     let asked = remember(|| now.clone());
     asked.set_if_changed(now);
-    let up = remember(|| None::<Up<K>>);
-    let place = {
-        let (places, list) = (places.clone(), list.clone());
-        Handler::new(move |row: K| {
-            let here = *places.borrow().get(&row)?;
-            let list = list.borrow();
-            Some(FloatRect {
-                x: here.x - list.x,
-                y: here.y - list.y,
-                ..here
-            })
-        })
+    let lifted = remember(|| None::<Lifted<K>>);
+    // Read by the drag, which may be let go before its last move was drawn.
+    let held = remember(|| None::<Lifted<K>>);
+    let escapes = Escapes::current();
+    let around = local_scroll();
+    let scroll = lazy.map(ScrollState::from).or(around);
+    let settles = Settles {
+        at: remember_animatable([0.0; 2]),
+        task: remember(|| None),
+        millis: Ditto::motion().standard(),
     };
-    let place = remember(|| place).get();
-    let millis = Ditto::motion().standard();
-    let hears = carried(asked, up, place.clone(), millis > 0);
-
-    let settling = up.with(|up| up.as_ref().and_then(|up| up.settles));
-    launch(settling, async move {
-        let (Some(to), Some(end)) = (settling, up.get()) else {
-            return;
-        };
-        // Settles where it goes, and only then is there.
-        play(millis, |gone| {
-            let share = cubic(STANDARD, gone) as f32;
-            let between = |way: usize| end.at[way] + (to[way] - end.at[way]) * share;
-            up.set(Some(Up {
-                at: [between(0), between(1)],
-                ..end.clone()
-            }));
-        })
-        .await;
-        up.set(None);
-        if let (Some(on_move), Some(to)) = (asked.with(|asked| asked.on_move), end.to) {
-            on_move.call(Moved { rows: end.rows, to });
-        }
-    });
-    let resting = up.with(|up| {
-        let up = up.as_ref().filter(|up| up.refused.is_none())?;
+    let touch = Ditto::touch();
+    let mut takes = Modifier::new();
+    if on_move.is_some() {
+        let stands = stands.clone();
+        takes = takes.pointer_input(touch, move |scope| {
+            let (escapes, stands) = (escapes.clone(), stands.clone());
+            carried(scope, escapes, touch, asked, stands, lifted, held, settles)
+        });
+    }
+    let resting = lifted.with(|lifted| {
+        let up = lifted.as_ref().filter(|up| up.refused.is_none())?;
         let to = up.to.as_ref()?;
         (to.side == DropSide::Into).then(|| to.at.clone())
     });
     launch(resting.clone(), async move {
-        if let (Some(row), Some(on_rest)) = (resting, on_rest) {
-            delay(REST).await;
-            on_rest.call(row);
+        let Some(resting) = resting else { return };
+        delay(REST).await;
+        if let Some(on_rest) = on_rest {
+            on_rest.call(resting);
         }
     });
-    let scroll = lazy.map(|lazy| lazy.scroll).or_else(scroll_around);
-    let carrying = up.with(|up| up.as_ref().is_some_and(|up| up.settles.is_none()));
-    let seen = list.clone();
-    launch(carrying, async move {
-        if let Some(scroll) = scroll.filter(|_| carrying) {
-            scroll_near_edges(scroll, up, seen, lazy.is_some()).await;
+    let near = Dp(28.0).to_pixels_f32();
+    let scrolls = scroll.filter(|_| lifted.with(Option::is_some));
+    let seen = stands.clone();
+    launch(scrolls.is_some(), async move {
+        let Some(scroll) = scrolls else { return };
+        let mut last = with_frame_time(|now| now).await;
+        loop {
+            let time = with_frame_time(|now| now).await;
+            let seconds = (time - last).as_secs_f32().min(0.05);
+            last = time;
+            let (Some(at), Some(from)) = (held.get(), seen.list.get()) else {
+                continue;
+            };
+            // The part of the list that can be seen, in the window, where the pointer is.
+            let seen = from
+                .parent_layout_coordinates()
+                .unwrap_or(from)
+                .bounds_in_window();
+            let y = from.local_to_window.map_point(at.pointer).y;
+            let (top, bottom) = (seen.y + near, seen.y + seen.height - near);
+            let past = if y < top {
+                y - top
+            } else if y > bottom {
+                y - bottom
+            } else {
+                0.0
+            };
+            if past != 0.0 {
+                scroll.scroll_by(past * FASTER * seconds);
+            }
         }
     });
-
-    let mut stands = modifier.unwrap_or_default();
-    let here = list.clone();
-    stands = stands.on_layout_coordinates(move |at: LayoutCoordinates| {
-        *here.borrow_mut() = at.window_bounds();
-    });
-    if on_move.is_some() {
-        let lifts = Lifts {
-            within: true,
-            by_touch: Ditto::touch(),
-        };
-        stands = on_carry(stands, lifts, hears);
-    }
-    let face = CallbackWith::new(move |one: K| {
-        row_place(places.clone(), one.clone(), up, move || {
-            row.call(one.clone())
+    let line = Ditto::colors().primary;
+    let (faces, over, here) = (stands.clone(), stands.clone(), stands.clone());
+    let face = CallbackWith::new(move |key: K| {
+        row_face(faces.clone(), key.clone(), lifted, move || {
+            row.call(key.clone());
         });
     });
-    boxed().modifier(stands).children(move || {
+    let modifier = modifier
+        .unwrap_or_default()
+        .on_layout_coordinates(move |it: LayoutCoordinates| here.list.set(Some(it)))
+        .then(takes)
+        .draw_over(move |scope: DrawScope| {
+            draw_landing(&scope, asked, &over, lifted, gap, line);
+        });
+    boxed().modifier(modifier).children(move || {
         let rows = rows.clone();
         if let Some(lazy) = lazy {
+            let keys = rows.clone();
             lazy_column()
                 .modifier(Modifier::new().fill_max_width())
-                .controller(lazy.list)
-                .viewport_controller(lazy.scroll.0)
+                .state(lazy)
                 .scrollbar_behavior(ScrollBarBehavior::Hidden)
                 .item_spacing(gap)
-                .estimated_item_size(Ditto::sizes().row)
-                .items(rows.len(), move |at| {
-                    let row = rows[at].clone();
-                    key(row.clone(), || face.call(row));
-                });
+                .items_with_key(
+                    rows.len(),
+                    move |at| keys[at].clone(),
+                    move |at| face.call(rows[at].clone()),
+                );
         } else {
             column()
                 .modifier(Modifier::new().fill_max_width())
@@ -282,239 +319,204 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
                     }
                 });
         }
-        landing(asked, up, place.clone(), gap);
-        carried_face(up, row);
+        // Above everything, so no panel cuts it.
+        if let Some(up) = lifted.get() {
+            let offset = PxPosition::from_f32_xy(up.at.x.round(), up.at.y.round());
+            popup(AlignedPopup::new(Alignment::TopStart, offset)).child(move || {
+                let (by, stood, count) = (up.by.clone(), up.stood, up.rows.len());
+                let refused = up.refused.clone().unwrap_or_default();
+                column()
+                    .modifier(Modifier::new().clear_and_set_semantics(SemanticsArgs::default()))
+                    .item_spacing(Dp(4.0))
+                    .children(move || {
+                        let by = by.clone();
+                        boxed().children(move || {
+                            let shape = rounded(Dp(8.0));
+                            let by = by.clone();
+                            boxed()
+                                .modifier(
+                                    Modifier::new()
+                                        .width(Dp::from_pixels_f32(stood.width))
+                                        .outer_shadow(Elevation::Popup, shape)
+                                        .clip_shape(shape)
+                                        .background(Ditto::colors().surface_bright),
+                                )
+                                .children(move || {
+                                    row.call(by.clone());
+                                });
+                            if count > 1 {
+                                count_badge(count).modifier(
+                                    Modifier::new()
+                                        .align(Alignment::TopEnd)
+                                        .offset(Dp(6.0), Dp(-6.0)),
+                                );
+                            }
+                        });
+                        if !refused.is_empty() {
+                            let refused = refused.clone();
+                            let start = Padding::new(Dp(12.0), Dp::ZERO, Dp::ZERO, Dp::ZERO);
+                            boxed()
+                                .modifier(Modifier::new().padding(start))
+                                .children(move || {
+                                    tooltip_body(refused.clone(), Vec::new());
+                                });
+                        }
+                    });
+            });
+        }
     });
 }
 
 /// One row, whose place is known for as long as it stands.
 #[compost]
-fn row_place<K: Clone + Eq + Hash + 'static>(
-    #[prop(into)] places: Standings<K>,
-    row: K,
-    up: State<Option<Up<K>>>,
-    content: RenderSlot,
+fn row_face<K: Clone + Eq + Hash + 'static>(
+    stands: Stands<K>,
+    key: K,
+    lifted: State<Option<Lifted<K>>>,
+    row: RenderSlot,
 ) {
-    let places = places.0;
-    remember(|| Standing(places.clone(), row.clone()));
-    let lifted = up.with(|up| up.as_ref().is_some_and(|up| up.rows.contains(&row)));
+    remember(|| Gone(stands.clone(), key.clone()));
+    let up = lifted.with(|up| up.as_ref().is_some_and(|up| up.rows.contains(&key)));
     boxed()
         .modifier(
             Modifier::new()
                 .fill_max_width()
-                .on_layout_coordinates(move |at: LayoutCoordinates| {
-                    places.borrow_mut().insert(row.clone(), at.window_bounds());
+                .on_layout_coordinates(move |it: LayoutCoordinates| {
+                    stands.placed.borrow_mut().insert(key.clone(), it);
                 })
-                .alpha(if lifted { 0.38 } else { 1.0 }),
+                .alpha(if up { 0.38 } else { 1.0 }),
         )
-        .children_shared(content);
+        .children_shared(row);
 }
 
-/// [`Places`], the same only where they are the very same.
-#[derive(Clone)]
-struct Standings<K>(Places<K>);
-
-impl<K> PartialEq for Standings<K> {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
+/// How what is let go settles where it goes.
+#[derive(Clone, Copy)]
+struct Settles {
+    at: Animatable<[f32; 2]>,
+    task: State<Option<Task>>,
+    millis: u64,
 }
 
-impl<K> From<Places<K>> for Standings<K> {
-    fn from(places: Places<K>) -> Self {
-        Self(places)
-    }
-}
-
-/// What carrying a row does.
+/// Carries a row, and the chosen ones with it.
 fn carried<K: Clone + Eq + Hash + 'static>(
+    scope: PointerInputScope,
+    escapes: Escapes,
+    touch: bool,
     asked: State<Asked<K>>,
-    up: State<Option<Up<K>>>,
-    place: Handler<K, Option<FloatRect>>,
-    moves: bool,
-) -> CallbackWith<Carried> {
-    CallbackWith::new(move |now: Carried| match now {
-        Carried::Gone { by, press } => {
-            let asked = asked.get();
-            let before = up.get().filter(|up| up.settles.is_none());
-            let taken = before.map(|up| (up.by, up.stood)).or_else(|| {
-                (asked.rows.iter()).find_map(|row| {
-                    let rect = place.call(row.clone())?;
-                    rect.contains(press).then(|| (row.clone(), rect))
-                })
+    stands: Stands<K>,
+    lifted: State<Option<Lifted<K>>>,
+    held: State<Option<Lifted<K>>>,
+    settles: Settles,
+) -> impl Future<Output = ()> {
+    let from = Rc::new(RefCell::new(None::<K>));
+    let (goes, stood) = (from.clone(), stands.clone());
+    let on_move = move |by: PxPosition, press: PxPosition| {
+        let now = asked.get();
+        if goes.borrow().is_none() {
+            let hit = now.rows.iter().find(|key| {
+                let rect = stood.rect_of(key);
+                rect.is_some_and(|rect| rect.contains(press))
             });
-            let Some((row, stood)) = taken else { return };
-            let rows: Vec<K> = if asked.chosen.contains(&row) {
-                let each = asked.rows.iter();
-                each.filter(|row| asked.chosen.contains(row))
-                    .cloned()
-                    .collect()
-            } else {
-                vec![row.clone()]
-            };
-            let pointer = [press.x + by[0], press.y + by[1]];
-            let to = asked.drop_at(pointer[1], &rows, |row| place.call(row.clone()));
-            let refused = to.clone().zip(asked.refuses).and_then(|(to, refuses)| {
-                refuses.call(Moved {
-                    rows: rows.clone(),
-                    to,
-                })
-            });
-            up.set(Some(Up {
-                rows,
-                by: row,
-                stood,
-                at: [stood.x + by[0], stood.y + by[1]],
-                pointer,
-                to,
-                refused,
-                settles: None,
-            }));
+            *goes.borrow_mut() = hit.cloned();
         }
-        Carried::Ends { kept } => {
-            let end = up.get().filter(|up| kept && up.refused.is_none());
-            let Some((end, to)) = end.and_then(|end| end.to.clone().map(|to| (end, to))) else {
-                up.set_if_changed(None);
-                return;
-            };
-            let target = place.call(to.at.clone()).map(|rect| {
-                let under = if to.side == DropSide::After {
-                    rect.height
-                } else {
-                    0.0
-                };
-                [end.stood.x, rect.y + under]
-            });
-            match target.filter(|_| moves) {
-                Some(target) => up.set(Some(Up {
-                    settles: Some(target),
-                    ..end
-                })),
-                None => {
-                    up.set(None);
-                    if let Some(on_move) = asked.with(|asked| asked.on_move) {
-                        on_move.call(Moved { rows: end.rows, to });
-                    }
-                }
-            }
-        }
-    })
-}
-
-/// Scrolls while what is carried is near an end of what shows.
-async fn scroll_near_edges<K: Clone + PartialEq + 'static>(
-    scroll: Scroll,
-    up: State<Option<Up<K>>>,
-    list: Rc<RefCell<FloatRect>>,
-    itself: bool,
-) {
-    let near = px(28.0);
-    let mut last = with_frame_time(|time| time).await;
-    loop {
-        let time = with_frame_time(|time| time).await;
-        let seconds = time.saturating_duration_since(last).as_secs_f32().min(0.05);
-        last = time;
-        let Some(at) = up.with(|up| up.as_ref().map(|up| up.pointer[1])) else {
-            continue;
+        let Some(key) = goes.borrow().clone() else {
+            return;
         };
-        let list = *list.borrow();
-        // The part of the list that can be seen.
-        let seen = if itself { list } else { scroll.1.get() };
-        let y = list.y + at;
-        let (top, end) = (seen.y + near, seen.y + seen.height - near);
-        let past = if y < top {
-            y - top
-        } else if y > end {
-            y - end
+        let before = held.with(|held| held.as_ref().map(|held| held.stood));
+        let Some(rect) = before.or_else(|| stood.rect_of(&key)) else {
+            return;
+        };
+        let rows: Vec<K> = if now.chosen.contains(&key) {
+            let each = now.rows.iter();
+            each.filter(|row| now.chosen.contains(row))
+                .cloned()
+                .collect()
         } else {
-            continue;
+            vec![key.clone()]
         };
-        scroll.by(past * FASTER * seconds);
-    }
+        let to = now.drop_at(press.y + by.y, &rows, &stood);
+        let refused = to.clone().zip(now.refuses).and_then(|(to, refuses)| {
+            let rows = rows.clone();
+            refuses.call(Moved { rows, to })
+        });
+        held.set(Some(Lifted {
+            rows,
+            by: key,
+            stood: rect,
+            at: PxPosition::from_f32_xy(rect.x, rect.y) + by,
+            pointer: press + by,
+            to,
+            refused,
+        }));
+        lifted.set(held.get());
+    };
+    let on_end = move |kept: bool| {
+        let end = held.get();
+        *from.borrow_mut() = None;
+        held.set(None);
+        let end = end.filter(|end| kept && end.refused.is_none());
+        let Some((end, to)) = end.and_then(|end| end.to.clone().map(|to| (end, to))) else {
+            lifted.set_if_changed(None);
+            return;
+        };
+        // Settles where it goes, and only then is there.
+        let target = stands.rect_of(&to.at).map(|rect| {
+            let under = if to.side == DropSide::After {
+                rect.height
+            } else {
+                0.0
+            };
+            [end.stood.x, rect.y + under]
+        });
+        settles.task.set(Some(spawn_local(async move {
+            if let Some(target) = target.filter(|_| settles.millis > 0) {
+                settles.at.snap_to([end.at.x, end.at.y]);
+                let spec = AnimationSpec::tween(settles.millis);
+                let each = |[x, y]: [f32; 2]| {
+                    lifted.set(Some(Lifted {
+                        at: PxPosition::from_f32_xy(x, y),
+                        ..end.clone()
+                    }));
+                };
+                settles.at.animate_to_with(target, spec, each).await;
+            }
+            lifted.set(None);
+            if let Some(on_move) = asked.with(|asked| asked.on_move) {
+                on_move.call(Moved { rows: end.rows, to });
+            }
+        })));
+    };
+    carries(scope, escapes, true, touch, on_move, on_end)
 }
 
 /// The line where what is carried will land, or the row that takes it in.
-#[compost]
-fn landing<K: Clone + Eq + Hash + 'static>(
+fn draw_landing<K: Clone + Eq + Hash + 'static>(
+    scope: &DrawScope,
     asked: State<Asked<K>>,
-    up: State<Option<Up<K>>>,
-    place: Handler<K, Option<FloatRect>>,
+    stands: &Stands<K>,
+    lifted: State<Option<Lifted<K>>>,
     gap: Dp,
+    line: Color,
 ) {
-    let to = up.with(|up| {
-        let up = up.as_ref().filter(|up| up.refused.is_none())?;
-        up.to.clone()
-    });
-    let Some((to, rect)) = to.and_then(|to| Some((to.clone(), place.call(to.at)?))) else {
+    let at = lifted.get().filter(|up| up.refused.is_none());
+    let Some(to) = at.and_then(|at| at.to) else {
         return;
     };
-    let line = Ditto::colors().primary;
-    let at = |x: f32, y: f32, wide: f32, high: f32| {
-        Modifier::new()
-            .offset(Dp::from_pixels_f32(x), Dp::from_pixels_f32(y))
-            .size(Dp::from_pixels_f32(wide), Dp::from_pixels_f32(high))
+    let Some(rect) = stands.rect_of(&to.at) else {
+        return;
     };
-    let drawn = if to.side == DropSide::Into {
-        at(rect.x, rect.y, rect.width, rect.height)
-            .background_with_shape(line.with_alpha(0.16), rounded(Dp(8.0)))
+    let px = |dp: f64| Dp(dp).to_pixels_f32();
+    if to.side == DropSide::Into {
+        let (at, size) = ([rect.x, rect.y], [rect.width, rect.height]);
+        scope.draw_round_rect(at, size, px(8.0), line.with_alpha(0.16));
+        return;
+    }
+    let left = rect.x + px(asked.with(|asked| asked.deep(&to.at)));
+    let y = if to.side == DropSide::Before {
+        rect.y - gap.to_pixels_f32() / 2.0
     } else {
-        let deep = px(asked.with(|asked| asked.deep(&to.at)));
-        let half = gap.to_pixels_f32() / 2.0;
-        let y = if to.side == DropSide::Before {
-            rect.y - half
-        } else {
-            rect.y + rect.height + half
-        };
-        at(rect.x + deep, y - px(1.0), rect.width - deep, px(2.0))
-            .background_with_shape(line, rounded(Dp(1.0)))
+        rect.y + rect.height + gap.to_pixels_f32() / 2.0
     };
-    // Laid over the rows without making the list any longer.
-    boxed()
-        .modifier(Modifier::new().size(Dp::ZERO, Dp::ZERO))
-        .children(move || {
-            spacer().modifier(drawn.clone());
-        });
-}
-
-/// What is carried, above everything, so that no panel cuts it.
-#[compost]
-fn carried_face<K: Clone + Eq + Hash + 'static>(up: State<Option<Up<K>>>, row: CallbackWith<K>) {
-    let Some(now) = up.get() else { return };
-    popup(Lifted(now.at)).child(move || {
-        let (rows, by, stood) = (now.rows.len(), now.by.clone(), now.stood);
-        let refused = now.refused.clone().unwrap_or_default();
-        column().item_spacing(Dp(4.0)).children(move || {
-            let by = by.clone();
-            boxed().children(move || {
-                let shape = rounded(Dp(8.0));
-                let by = by.clone();
-                boxed()
-                    .modifier(
-                        Modifier::new()
-                            .width(Dp::from_pixels_f32(stood.width))
-                            .outer_shadow(Elevation::Popup, shape)
-                            .clip_shape(shape)
-                            .background(Ditto::colors().surface_bright),
-                    )
-                    .children(move || {
-                        row.call(by.clone());
-                    });
-                if rows > 1 {
-                    count_badge(rows).modifier(
-                        Modifier::new()
-                            .align(Alignment::TopEnd)
-                            .offset(Dp(6.0), Dp(-6.0)),
-                    );
-                }
-            });
-            if !refused.is_empty() {
-                let refused = refused.clone();
-                boxed()
-                    .modifier(Modifier::new().padding(room(12.0, 0.0, 0.0, 0.0)))
-                    .children(move || {
-                        tooltip_body(refused.clone(), Vec::new());
-                    });
-            }
-        });
-    });
+    let size = [rect.x + rect.width - left, px(2.0)];
+    scope.draw_round_rect([left, y - px(1.0)], size, px(1.0), line);
 }

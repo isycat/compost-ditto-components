@@ -10,7 +10,7 @@ use crate::{
     field::with_reason,
     kit::*,
     sums::Refusal,
-    typed::{Chosen, OnKey, Typing, typed_text},
+    typed::{Chosen, Typing, typed_text},
 };
 
 /// # inline_edit
@@ -50,7 +50,7 @@ pub fn inline_edit(
     let had = remember(|| false);
     let next = remember(|| false);
     launch((), async move {
-        typing.focus().request_focus();
+        typing.requester.request_focus();
         typing.select(if file.unwrap_or(false) {
             Chosen::NameWithoutEnding
         } else {
@@ -110,20 +110,20 @@ pub fn inline_edit(
                             typing.leave();
                             true
                         })
-                        .on_key(OnKey::new(move |stroke| {
-                            if stroke.is(NamedKey::Tab) && !stroke.shift() {
+                        .on_key(move |event: KeyEvent| {
+                            if event.is(NamedKey::Tab) && !event.is_shift_pressed() {
                                 next.set(true);
                                 if typing.commit() {
                                     typing.leave();
                                 }
-                            } else if stroke.is(NamedKey::Escape) {
+                            } else if event.is(NamedKey::Escape) {
                                 typing.revert();
                                 typing.leave();
                             } else {
                                 return false;
                             }
                             true
-                        }));
+                        });
                     });
             })
             .reason_optional(wrong.clone());

@@ -1,56 +1,41 @@
 //! Docked places beside each other.
 
-use std::time::Duration;
+use std::{cell::Cell, time::Duration};
 
 use compost_components::boxed::box_with_constraints;
 use compost_ui::{
-    AxisConstraint, ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px,
-    PxPosition,
-    layout::{MeasureScope, layout},
+    Constraint, DownRequirement, PointerEventPass, PressKeyEventType,
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
+    time::frame_time,
     winit::window::CursorIcon,
 };
 
-use crate::{
-    drags::{Dragging, Presses, Step, on_drag},
-    kit::*,
-};
+use crate::{kit::*, press::DOUBLE_TAP};
 
 /// How long the pointer rests on an edge before it lights, so that crossing it lights nothing.
 const RESTS: Duration = Duration::from_millis(150);
-
-/// What a [`splitter`] tells of.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pull {
-    /// It was taken hold of.
-    Begins,
-    /// It went this far from where it was.
-    By(Dp),
-}
 
 /// # splitter
 ///
 /// The edge between two docked places: 2 of ground, 8 that take the pointer, lit once the pointer rests on it and while
 /// it is dragged. The arrows move it 8. A [`split`] keeps the sizes too, and is what most places want.
 ///
-/// Lay it out after both sides, so that its 8 take the pointer over either.
-///
 /// ## Parameters
 ///
 /// - `vertical` — whether the line runs down, between things beside each other.
-/// - `on_pull` — hears how far it went, from where it was taken hold of.
+/// - `on_drag` — hears whether it was just taken hold of, and how far it went from there.
 /// - `on_reset` — a double press.
 /// - `modifier` — layout around it.
 #[compost]
 pub fn splitter(
     vertical: bool,
-    on_pull: CallbackWith<Pull>,
+    on_drag: CallbackWith<(bool, Dp)>,
     on_reset: Callback,
     modifier: Option<Modifier>,
 ) {
     let source = remember(InteractionState::new);
     let focus = remember(FocusRequester::new).get();
-    let held = remember(|| None::<f32>);
+    let held = remember(|| false);
     let rested = remember(|| false);
     let hovered = source.with(InteractionState::is_hovered);
     launch(hovered, async move {
@@ -59,64 +44,89 @@ pub fn splitter(
         }
         rested.set_if_changed(hovered);
     });
-    let presses = Presses::remember();
-    let hears = CallbackWith::new(move |now: Dragging| {
-        let went = if vertical { now.by[0] } else { now.by[1] };
-        match now.step {
-            Step::Down if presses.twice() => on_reset.call(),
-            Step::Down => {
-                held.set(Some(0.0));
-                on_pull.call(Pull::Begins);
-            }
-            Step::Move => {
-                if let Some(by) = held.get() {
-                    presses.forget();
-                    held.set(Some(by + went));
-                    on_pull.call(Pull::By(Dp::from_pixels_f32(by + went)));
-                }
-            }
-            Step::Up | Step::Lost => held.set(None),
-        }
-        true
-    });
     let colors = Ditto::colors();
-    let lit = held.get().is_some() || rested.get() || focus.is_focused();
-    let under = modifier.unwrap_or_default();
-    let (thin, thick) = (Dp(2.0), Dp(8.0));
-    let (line, takes, cursor) = if vertical {
-        (
-            under.width(thin).fill_max_height(),
-            Modifier::new().required_width(thick).fill_max_height(),
-            CursorIcon::EwResize,
-        )
+    let lit = held.get() || rested.get() || focus.is_focused();
+    // Above both sides, so that its 8 take the pointer over either.
+    let above = modifier.unwrap_or_default().z_index(1.0);
+    let stands = if vertical {
+        above.width(Dp(2.0)).fill_max_height()
     } else {
-        (
-            under.height(thin).fill_max_width(),
-            Modifier::new().required_height(thick).fill_max_width(),
-            CursorIcon::NsResize,
-        )
+        above.height(Dp(2.0)).fill_max_width()
     };
     boxed()
-        .modifier(line.background(if lit { colors.primary } else { colors.surface }))
+        .modifier(stands.background(if lit { colors.primary } else { colors.surface }))
         .alignment(Alignment::Center)
         .children(move || {
-            let hovers = takes
-                .clone()
-                .hover_cursor_icon(cursor)
-                .hoverable(source, true);
-            let keyed = on_keys(hovers.focus_requester(focus), move |stroke| {
-                let by = match (stroke.named(), vertical) {
-                    (Some(NamedKey::ArrowLeft), true) | (Some(NamedKey::ArrowUp), false) => -8.0,
-                    (Some(NamedKey::ArrowRight), true) | (Some(NamedKey::ArrowDown), false) => 8.0,
-                    _ => return false,
-                };
-                if stroke.down() {
-                    on_pull.call(Pull::Begins);
-                    on_pull.call(Pull::By(Dp(by)));
-                }
-                true
-            });
-            spacer().modifier(on_drag(reachable(keyed), hears, None));
+            let takes = if vertical {
+                Modifier::new()
+                    .required_width(Dp(8.0))
+                    .fill_max_height()
+                    .hover_cursor_icon(CursorIcon::EwResize)
+            } else {
+                Modifier::new()
+                    .required_height(Dp(8.0))
+                    .fill_max_width()
+                    .hover_cursor_icon(CursorIcon::NsResize)
+            };
+            let hears = takes
+                .hoverable(source, true)
+                .focus_requester(focus)
+                .on_key_event(move |event| {
+                    let by =
+                        match (event.named(), vertical) {
+                            (Some(NamedKey::ArrowLeft), true)
+                            | (Some(NamedKey::ArrowUp), false) => Dp(-8.0),
+                            (Some(NamedKey::ArrowRight), true)
+                            | (Some(NamedKey::ArrowDown), false) => Dp(8.0),
+                            _ => return false,
+                        };
+                    if event.is_key_down() {
+                        on_drag.call((true, Dp::ZERO));
+                        on_drag.call((false, by));
+                    }
+                    true
+                })
+                .focusable()
+                .pointer_input(vertical, move |mut scope| async move {
+                    let last = Cell::new(None);
+                    scope
+                        .await_each_gesture(|mut scope| {
+                            let last = &last;
+                            async move {
+                                let (pass, left) =
+                                    (PointerEventPass::Main, PressKeyEventType::Left);
+                                let wanted = DownRequirement::Unconsumed;
+                                let Some(mut down) =
+                                    scope.await_first_down(pass, Some(left), wanted).await
+                                else {
+                                    return;
+                                };
+                                down.consume();
+                                let time = frame_time();
+                                if last.get().is_some_and(|last| time - last < DOUBLE_TAP) {
+                                    last.set(None);
+                                    on_reset.call();
+                                    return;
+                                }
+                                last.set(Some(time));
+                                held.set(true);
+                                on_drag.call((true, Dp::ZERO));
+                                let mut by = 0.0;
+                                scope
+                                    .drag(&down, |change| {
+                                        let went = change.position_change;
+                                        by += if vertical { went.x } else { went.y };
+                                        change.consume();
+                                        last.set(None);
+                                        on_drag.call((false, Dp::from_pixels_f32(by)));
+                                    })
+                                    .await;
+                                held.set(false);
+                            }
+                        })
+                        .await;
+                });
+            boxed().modifier(hears);
         });
 }
 
@@ -205,105 +215,74 @@ pub fn split(
     let folds = folds.unwrap_or(true);
     let least = least.unwrap_or(Dp(220.0)).0;
     let least_other = least_other.unwrap_or(Dp(220.0)).0;
-    let from = remember(|| 0.0_f64);
     box_with_constraints(move |given: Constraint| {
         let along = if vertical { given.width } else { given.height };
-        let room = along.max.map_or(0.0, |most| Dp::from(most).0) - 2.0;
+        let room = along.max.map_or(f64::INFINITY, |most| Dp::from(most).0) - 2.0;
         let most = (room - least_other).max(0.0);
         let low = least.min(most);
-        let wished = if place.share {
+        let size = if place.share {
             room * place.size.get()
         } else {
             place.size.get()
         };
-        let size = wished.clamp(low, most);
-        let shows = !place.folded();
-        layout(Sides {
-            vertical,
-            second: sizes_second,
-            size: Dp(size),
-            folded: !shows,
-        })
-        .modifier(Modifier::new().fill_max_size())
-        .child(move || {
-            if sizes_second || shows {
-                boxed().children_shared(first);
-            } else {
-                spacer();
-            }
-            if !sizes_second || shows {
-                boxed().children_shared(second);
-            } else {
-                spacer();
-            }
+        let size = size.clamp(low, most);
+        let from = remember(|| 0.0_f64);
+        let edge = move || {
             splitter(
                 vertical,
-                move |pull| match pull {
-                    Pull::Begins => from.set(if place.folded() { 0.0 } else { size }),
-                    Pull::By(by) => {
-                        let wanted = from.get() + if sizes_second { -by.0 } else { by.0 };
-                        place.fold(folds && wanted < least / 2.0);
-                        let kept = wanted.clamp(low, most);
-                        if !place.folded() {
-                            place
-                                .size
-                                .set_if_changed(if place.share { kept / room } else { kept });
-                        }
+                move |(begins, by): (bool, Dp)| {
+                    if begins {
+                        from.set(if place.folded() { 0.0 } else { size });
+                        return;
+                    }
+                    let wanted = from.get() + if sizes_second { -by.0 } else { by.0 };
+                    place.fold(folds && wanted < least / 2.0);
+                    let kept = wanted.clamp(low, most);
+                    if !place.folded() {
+                        let size = if place.share { kept / room } else { kept };
+                        place.size.set_if_changed(size);
                     }
                 },
                 move || place.reset(),
             );
-        });
+        };
+        let sized = move || {
+            if vertical {
+                Modifier::new().width(Dp(size)).fill_max_height()
+            } else {
+                Modifier::new().height(Dp(size)).fill_max_width()
+            }
+        };
+        let rest = move || {
+            if vertical {
+                Modifier::new().weight(1.0).fill_max_height()
+            } else {
+                Modifier::new().weight(1.0).fill_max_width()
+            }
+        };
+        let shows = !place.folded();
+        let sides = move || {
+            if sizes_second || shows {
+                boxed()
+                    .modifier(if sizes_second { rest() } else { sized() })
+                    .children_shared(first);
+            }
+            edge();
+            if !sizes_second || shows {
+                boxed()
+                    .modifier(if sizes_second { sized() } else { rest() })
+                    .children_shared(second);
+            }
+        };
+        if vertical {
+            row()
+                .modifier(Modifier::new().fill_max_size())
+                .children(sides);
+        } else {
+            column()
+                .modifier(Modifier::new().fill_max_size())
+                .children(sides);
+        }
     })
     .modifier(modifier.unwrap_or_default().fill_max_size());
-}
-
-/// The first side, the second and the edge between them, which lies over both.
-#[derive(Clone, Copy, PartialEq)]
-struct Sides {
-    vertical: bool,
-    second: bool,
-    size: Dp,
-    folded: bool,
-}
-
-impl LayoutPolicy for Sides {
-    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
-        let given = *scope.parent_constraint().as_ref();
-        let most = |along: AxisConstraint| along.max.unwrap_or(along.min);
-        let (width, height) = (most(given.width), most(given.height));
-        let whole = if self.vertical { width } else { height };
-        let children = scope.children();
-        let edge = Dp(2.0).to_px();
-        let sized = if self.folded {
-            Px::ZERO
-        } else {
-            self.size.to_px()
-        };
-        let rest = (whole - edge - sized).max(Px::ZERO);
-        let [first, second] = if self.second {
-            [rest, sized]
-        } else {
-            [sized, rest]
-        };
-        let mut result = LayoutResult::new(ComputedData { width, height });
-        let places = [(Px::ZERO, first), (first + edge, second), (first, edge)];
-        for (child, (at, long)) in children.iter().zip(places) {
-            let (long, exact) = (AxisConstraint::exact(long), AxisConstraint::exact);
-            let (within, at) = if self.vertical {
-                (
-                    Constraint::new(long, exact(height)),
-                    PxPosition::new(at, Px::ZERO),
-                )
-            } else {
-                (
-                    Constraint::new(exact(width), long),
-                    PxPosition::new(Px::ZERO, at),
-                )
-            };
-            child.measure(scope, &within)?;
-            result.place_child(*child, at);
-        }
-        Ok(result)
-    }
 }

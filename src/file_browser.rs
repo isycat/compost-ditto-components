@@ -152,6 +152,13 @@ pub(crate) fn ends_with(text: &str, ending: &str) -> bool {
     text.to_lowercase().ends_with(&ending.to_lowercase())
 }
 
+/// The same disk, not one that is alike.
+impl PartialEq for dyn Disk {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self, other)
+    }
+}
+
 /// What the rows of a [`file_picker`](crate::file_picker()) are sorted by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[allow(missing_docs)]

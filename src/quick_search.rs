@@ -3,20 +3,23 @@
 use std::rc::Rc;
 
 use compost_components::md3::{
-    lazy_list::{LazyListController, lazy_column},
+    lazy_list::{lazy_column, remember_lazy_list_state},
     scrollable::ScrollBarBehavior,
+    text_input::{TextInputValue, basic_text_field},
 };
-use compost_ui::{CursorEventContent, winit::keyboard::KeyCode, winit::keyboard::PhysicalKey};
+use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
+use compost_ui::{
+    PointerEventPass, PxPosition,
+    modifier::FocusModifierExt as _,
+    winit::keyboard::{KeyCode, PhysicalKey},
+};
 
 use crate::{
-    Handler, Scroll,
-    dialog::shade_round,
-    drawing::{blurs, over_backdrop},
+    Handler,
     field::{found, match_score},
     floating_content, keycap,
     kit::*,
     scroll_hints,
-    typed::{OnKey, Typing, typed_text},
 };
 
 /// One thing [`quick_search`] finds and runs: a command, whose name starts with its verb, or a thing, file or setting.
@@ -183,52 +186,39 @@ pub fn quick_search(
     shades: Option<bool>,
 ) {
     let scrim = Ditto::colors().scrim;
-    let shade = (shades.unwrap_or(false)).then(|| scrim.with_alpha(scrim.a / 2.0));
-    let blurs = blurs();
-    let mut stands = modifier.unwrap_or_default().fill_max_size();
-    if let Some(shade) = shade.filter(|_| !blurs) {
-        stands = stands.background(shade);
-    }
-    let closes = on_pointer(stands, move |mut input| {
-        let pressed = input.pointer_changes.iter().any(|change| {
-            !change.is_consumed() && matches!(change.content, CursorEventContent::Released(_))
-        });
-        if pressed && inside(&input).is_some() {
-            on_close.call();
-        }
-        input.consume_pointer_changes();
-    })
-    .block_touch_propagation();
-    let above = if Ditto::touch() { 16.0 } else { 80.0 };
+    let shade = if shades.unwrap_or(false) {
+        scrim.with_alpha(scrim.a / 2.0)
+    } else {
+        Color::TRANSPARENT
+    };
+    let above = Dp(if Ditto::touch() { 16.0 } else { 80.0 });
     let placeholder = placeholder.unwrap_or_else(|| Ditto::words().search_everything());
     let quick = quick.unwrap_or_default();
-    let size = remember(|| [0.0_f32; 2]);
-    let search = RenderSlot::new(move || {
-        let taken = on_pointer(Modifier::new(), |mut input| {
-            if inside(&input).is_some() {
-                input.consume_pointer_changes();
-            }
+    let closes = CallbackWith::new(move |_: PxPosition| on_close.call());
+    let stands = modifier
+        .unwrap_or_default()
+        .fill_max_size()
+        .background(shade)
+        .pointer_input_once(move |mut scope| async move {
+            let handlers = TapHandlers {
+                on_tap: Some(closes),
+                on_double_tap: None,
+            };
+            detect_double_tap_gestures(&mut scope, handlers).await;
+        })
+        .padding(Padding::new(Dp(16.0), above, Dp(16.0), Dp(16.0)));
+    boxed()
+        .modifier(stands)
+        .alignment(Alignment::TopCenter)
+        .children(move || {
+            let taken = Modifier::new().pointer_input_once(|mut scope| async move {
+                detect_double_tap_gestures(&mut scope, TapHandlers::default()).await;
+            });
+            quick_search_box(items.clone(), on_close, placeholder.clone())
+                .modifier(taken)
+                .quick(quick.clone())
+                .used_optional(used);
         });
-        let taken = on_size(taken, move |across, tall| {
-            size.set_if_changed([across, tall]);
-        });
-        quick_search_box(items.clone(), move || on_close.call(), placeholder.clone())
-            .modifier(taken)
-            .quick(quick.clone())
-            .used_optional(used)
-            .shaded(shade.is_some());
-    });
-    boxed().modifier(closes).children(move || {
-        let edges = Modifier::new().padding(room(16.0, above, 16.0, 16.0));
-        boxed()
-            .modifier(Modifier::new().fill_max_size().then(edges.clone()))
-            .alignment(Alignment::TopCenter)
-            .children_shared(search);
-        if let Some(shade) = shade.filter(|_| blurs) {
-            let shape = Floating::Dialog.shape();
-            shade_round(size.get(), shape, shade, Alignment::TopCenter, edges);
-        }
-    });
 }
 
 const ROW: Dp = Dp(36.0);
@@ -242,46 +232,38 @@ pub(crate) fn quick_search_box(
     modifier: Option<Modifier>,
     quick: Option<Vec<SearchItem>>,
     used: Option<SearchUse>,
-    shaded: Option<bool>,
 ) {
-    let query = remember(String::new);
+    let typed = remember(TextInputValue::default);
+    let query = typed.with(|typed| typed.text.to_string());
     let chosen = remember(|| 0_usize);
     let quick = quick.unwrap_or_default();
     let quickly = quick.len();
     let mut all = quick.clone();
     all.extend(items.into_iter().filter(|item| !quick.contains(item)));
-    let blank = query.with(|query| query.trim().is_empty());
+    let blank = query.trim().is_empty();
     let shown: Rc<[SearchItem]> = if blank {
         all.into()
     } else {
         let used = used.map_or_else(Vec::new, |used| used.0.get());
-        query.with(|query| ranked(&all, query, &used)).into()
+        ranked(&all, &query, &used).into()
     };
-    let typing = Typing::remember();
-    launch((), async move { typing.focus().request_focus() });
-    let scroll = Scroll::remember();
-    let list = remember(LazyListController::new);
+    let list = remember_lazy_list_state();
+    let keys = remember(FocusRequester::new).get();
+    launch((), async move { keys.request_focus() });
     let count = shown.len();
-    // Where a row starts, the rule under the quick ones counted in.
-    let ruled = blank && quickly > 0 && count > quickly;
-    let top = move |at: usize| {
-        let rule = if ruled && at >= quickly { px(7.0) } else { 0.0 };
-        at as f32 * ROW.to_pixels_f32() + rule
-    };
     let at = chosen.get();
-    launch((at, count, blank), async move {
-        let (from, room) = (scroll.offset(), scroll.viewport());
-        if count == 0 || room <= 0.0 || top(at) >= from && top(at + 1) <= from + room {
-            return;
+    launch((at, count, query.clone()), async move {
+        let seen = list.visible_items();
+        let whole = seen.iter().any(|it| {
+            it.index == at && it.offset >= 0.0 && it.offset + it.size <= list.viewport_end_offset()
+        });
+        if let Some(first) = seen.first().filter(|_| !whole) {
+            list.scroll_to_item(if at < first.index {
+                at
+            } else {
+                (at + 2).saturating_sub(seen.len())
+            });
         }
-        let first = (0..count).find(|&row| top(row + 1) > from).unwrap_or(0);
-        let last = (0..count).rfind(|&row| top(row) < from + room).unwrap_or(0);
-        let to = if at < first {
-            at
-        } else {
-            (at + 1 + first).saturating_sub(last)
-        };
-        scroll.to(top(to));
     });
 
     let run = Handler::new(move |item: SearchItem| {
@@ -292,13 +274,13 @@ pub(crate) fn quick_search_box(
         item.run.call(());
     });
     let (runs, rows, numbered) = (run.clone(), shown.clone(), quick);
-    let hears = move |stroke: &Stroke<'_>| {
-        if !stroke.down() {
+    let hears = move |event: &KeyEvent| {
+        if !event.is_key_down() {
             return false;
         }
         let at = chosen.get();
         let last = rows.len().saturating_sub(1);
-        match stroke.named() {
+        match event.named() {
             Some(NamedKey::ArrowDown) => {
                 chosen.set_if_changed(if at >= last { 0 } else { at + 1 });
             }
@@ -317,16 +299,16 @@ pub(crate) fn quick_search_box(
                 }
             }
             Some(NamedKey::Escape) => {
-                if query.with(String::is_empty) {
+                if typed.with(|typed| typed.text.is_empty()) {
                     on_close.call();
                 } else {
-                    query.set(String::new());
+                    typed.set(TextInputValue::default());
                     chosen.set_if_changed(0);
                 }
             }
             _ => {
-                let item = digit(stroke)
-                    .filter(|_| query.with(String::is_empty))
+                let item = digit(event)
+                    .filter(|_| typed.with(|typed| typed.text.is_empty()))
                     .and_then(|at| numbered.get(at));
                 let Some(item) = item else { return false };
                 runs.call(item.clone());
@@ -338,74 +320,98 @@ pub(crate) fn quick_search_box(
         .unwrap_or_default()
         .size_in(None, Some(Dp(600.0)), None, None)
         .fill_max_width();
-    let shape = Floating::Dialog.shape();
-    let grounded = if blurs() {
-        over_backdrop(sized, shape, shaded.unwrap_or(false))
-    } else {
-        sized.floating(Floating::Dialog)
-    };
     boxed()
-        .modifier(on_keys_first(grounded, hears))
+        .modifier(sized.floating(Floating::Dialog).on_preview_key_event(hears))
         .children(move || {
+            let query = query.clone();
             let (shown, run, placeholder) = (shown.clone(), run.clone(), placeholder.clone());
             floating_content(move || {
+                let query = query.clone();
                 let (shown, run, placeholder) = (shown.clone(), run.clone(), placeholder.clone());
                 column().children(move || {
                     let placeholder = placeholder.clone();
                     row()
-                        .modifier(
-                            Modifier::new()
-                                .fill_max_width()
-                                .padding(room(20.0, 12.0, 16.0, 10.0)),
-                        )
+                        .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                            Dp(20.0),
+                            Dp(12.0),
+                            Dp(16.0),
+                            Dp(10.0),
+                        )))
                         .item_spacing(Dp(12.0))
                         .cross_axis_alignment(CrossAxisAlignment::Center)
                         .children(move || {
                             icon(DittoIcons::SEARCH).size(Dp(20.0));
-                            let mut style = Ditto::types().body;
-                            style.font_size = Dp(16.0);
-                            style.line_height = Some(Dp(24.0));
                             let placeholder = placeholder.clone();
-                            typed_text(typing, query.get(), placeholder.clone(), |_| {})
+                            boxed()
                                 .modifier(Modifier::new().weight(1.0))
-                                .placeholder(placeholder)
-                                .style(style)
-                                .on_draft(move |draft: Option<String>| {
-                                    if let Some(draft) = draft {
-                                        query.set(draft);
-                                        chosen.set_if_changed(0);
+                                .children(move || {
+                                    let style = TextStyle {
+                                        font_size: Dp(16.0),
+                                        line_height: Some(Dp(24.0)),
+                                        ..Ditto::types().body
+                                    };
+                                    let colors = Ditto::colors();
+                                    let value = typed.get();
+                                    if value.text.is_empty() {
+                                        text(placeholder.clone())
+                                            .style(style)
+                                            .color(colors.on_surface_variant);
                                     }
-                                })
-                                .on_key(OnKey::new(|_| false));
+                                    let labelled = SemanticsArgs::labelled(placeholder.clone());
+                                    basic_text_field(value, move |to: TextInputValue| {
+                                        let changed = typed.with(|typed| typed.text != to.text);
+                                        typed.set(to);
+                                        if changed {
+                                            chosen.set_if_changed(0);
+                                        }
+                                    })
+                                    .modifier(
+                                        Modifier::new()
+                                            .fill_max_width()
+                                            .focus_requester(keys)
+                                            .semantics(labelled),
+                                    )
+                                    .style(style)
+                                    .color(colors.on_surface)
+                                    .single_line(true)
+                                    .cursor_color(colors.primary);
+                                });
                         });
                     if shown.is_empty() {
                         text(format!("{}.", Ditto::words().nothing_by_that_name()))
-                            .modifier(Modifier::new().padding(room(20.0, 4.0, 20.0, 12.0)))
+                            .modifier(Modifier::new().padding(Padding::new(
+                                Dp(20.0),
+                                Dp(4.0),
+                                Dp(20.0),
+                                Dp(12.0),
+                            )))
                             .color(Ditto::colors().on_surface_variant);
                     } else {
                         let (shown, run) = (shown.clone(), run.clone());
-                        scroll_hints(scroll, move || {
+                        let query = query.clone();
+                        scroll_hints(list, move || {
                             let (shown, run) = (shown.clone(), run.clone());
+                            let query = query.clone();
                             lazy_column()
                                 .modifier(
                                     Modifier::new()
                                         .fill_max_width()
                                         .padding_symmetric(Dp(8.0), Dp::ZERO),
                                 )
-                                .controller(list)
-                                .viewport_controller(scroll.0)
+                                .state(list)
                                 .scrollbar_behavior(ScrollBarBehavior::Hidden)
                                 .max_viewport_main(Dp(ROW.0 * ROWS as f64).to_px())
                                 .items(shown.len(), move |at| {
                                     let item = shown[at].clone();
                                     let number =
                                         (blank && at < quickly && at <= 9).then_some((at + 1) % 10);
-                                    let run = run.clone();
+                                    let numbered = blank && at < quickly;
+                                    let (run, query) = (run.clone(), query.clone());
                                     column().children(move || {
                                         let (does, run) = (item.clone(), run.clone());
                                         search_row(
                                             item.clone(),
-                                            query.get(),
+                                            query.clone(),
                                             at == chosen.get(),
                                             move || {
                                                 chosen.set_if_changed(at);
@@ -413,7 +419,7 @@ pub(crate) fn quick_search_box(
                                             move || run.call(does.clone()),
                                         )
                                         .number_optional(number);
-                                        if ruled && at + 1 == quickly {
+                                        if numbered && at + 1 == quickly && at + 1 < count {
                                             spacer().modifier(
                                                 Modifier::new()
                                                     .padding_symmetric(Dp(12.0), Dp(3.0))
@@ -428,36 +434,31 @@ pub(crate) fn quick_search_box(
                         .modifier(Modifier::new().weight_with_fill(1.0, false));
                     }
                     if !Ditto::touch() {
-                        key_legend();
+                        row()
+                            .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                                Dp(20.0),
+                                Dp(10.0),
+                                Dp(20.0),
+                                Dp(14.0),
+                            )))
+                            .item_spacing(Dp(8.0))
+                            .cross_axis_alignment(CrossAxisAlignment::Center)
+                            .children(|| {
+                                let words = Ditto::words();
+                                let quiet = Ditto::colors().on_surface_variant;
+                                let caption = Ditto::types().caption;
+                                keycap("↑");
+                                keycap("↓");
+                                text(words.chooses()).style(caption).color(quiet);
+                                keycap("Enter");
+                                text(words.runs()).style(caption).color(quiet);
+                                spacer().modifier(Modifier::new().weight(1.0));
+                                keycap("Esc");
+                                text(words.closes()).style(caption).color(quiet);
+                            });
                     }
                 });
             });
-        });
-}
-
-/// What its keys do, at its foot.
-#[compost]
-fn key_legend() {
-    row()
-        .modifier(
-            Modifier::new()
-                .fill_max_width()
-                .padding(room(20.0, 10.0, 20.0, 14.0)),
-        )
-        .item_spacing(Dp(8.0))
-        .cross_axis_alignment(CrossAxisAlignment::Center)
-        .children(|| {
-            let words = Ditto::words();
-            let quiet = Ditto::colors().on_surface_variant;
-            let caption = Ditto::types().caption;
-            keycap("↑");
-            keycap("↓");
-            text(words.chooses()).style(caption).color(quiet);
-            keycap("Enter");
-            text(words.runs()).style(caption).color(quiet);
-            spacer().modifier(Modifier::new().weight(1.0));
-            keycap("Esc");
-            text(words.closes()).style(caption).color(quiet);
         });
 }
 
@@ -481,13 +482,20 @@ fn search_row(
             Color::TRANSPARENT,
         )
     };
-    let pointed = on_pointer(Modifier::new().fill_max_width().height(ROW), move |input| {
-        let moved = (input.pointer_changes.iter())
-            .any(|change| matches!(change.content, CursorEventContent::Moved(_)));
-        if moved && inside(&input).is_some() {
-            on_point.call();
-        }
-    });
+    let pointed = Modifier::new()
+        .fill_max_width()
+        .height(ROW)
+        .pointer_input_once(move |mut scope| async move {
+            loop {
+                let event = scope.await_pointer_event(PointerEventPass::Main).await;
+                if event.is_cancelled() {
+                    return;
+                }
+                if event.is_move() && event.is_pointer_inside() {
+                    on_point.call();
+                }
+            }
+        });
     let look = Pressable::new(rounded(Dp(12.0))).ground(ground);
     row()
         .modifier(
@@ -517,8 +525,8 @@ fn search_row(
 }
 
 /// Which quick item a key runs: 1 the first, and 0 the tenth.
-fn digit(stroke: &Stroke<'_>) -> Option<usize> {
-    let PhysicalKey::Code(code) = stroke.event().physical_key else {
+fn digit(event: &KeyEvent) -> Option<usize> {
+    let PhysicalKey::Code(code) = event.event().physical_key else {
         return None;
     };
     let digits = [

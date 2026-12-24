@@ -2,14 +2,15 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use compost_components::canvas::TextMeasurer;
+use compost_components::{canvas::TextMeasurer, md3::text::TextLayoutResult};
+use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
 use compost_ui::{
-    modifier::CursorModifierExt as _, provide_context, use_context, winit::window::CursorIcon,
+    DownRequirement, PointerEventPass, PressKeyEventType, modifier::CursorModifierExt as _,
+    provide_context, use_context, winit::window::CursorIcon,
 };
 
 use crate::{
     MenuEntry,
-    drags::{Dragging, Presses, Step, on_drag},
     frame::{changed_dot, field_button},
     kit::*,
     press::switchable,
@@ -109,7 +110,7 @@ fn standing(under: Modifier) -> Modifier {
 #[compost]
 fn about_line(about: String) {
     text(about)
-        .modifier(Modifier::new().padding(room(0.0, 2.0, 0.0, 2.0)))
+        .modifier(Modifier::new().padding(Padding::new(Dp::ZERO, Dp(2.0), Dp::ZERO, Dp(2.0))))
         .style(Ditto::types().caption)
         .color(Ditto::colors().on_surface_variant)
         .lines(6);
@@ -170,7 +171,7 @@ pub fn property_row(
                 }
             };
             if Ditto::touch() {
-                label(Modifier::new().padding(room(0.0, 0.0, 0.0, 4.0)));
+                label(Modifier::new().padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(4.0))));
                 row()
                     .modifier(standing(Modifier::new()))
                     .item_spacing(Dp(6.0))
@@ -281,8 +282,8 @@ pub fn switch_row(
 /// A row's name: cut where its column ends, with all of it in a tooltip then.
 #[compost]
 pub(crate) fn row_name(name: String, changed: bool) {
-    let cut = Cut::remember();
-    let tip = if cut.of(&name, Ditto::types().body) {
+    let cut = remember(|| false);
+    let tip = if cut.get() {
         name.clone()
     } else {
         String::new()
@@ -297,8 +298,10 @@ pub(crate) fn row_name(name: String, changed: bool) {
                     changed_dot();
                 }
                 text(name.clone())
-                    .modifier(cut.watch(Modifier::new()))
-                    .color(Ditto::colors().on_surface_variant);
+                    .color(Ditto::colors().on_surface_variant)
+                    .on_layout(move |laid: TextLayoutResult| {
+                        cut.set_if_changed(laid.has_visual_overflow);
+                    });
             });
     });
 }
@@ -312,59 +315,91 @@ pub(crate) fn name_cell(name: String, content: RenderSlot) {
             .modifier(
                 Modifier::new()
                     .width(Ditto::sizes().label)
-                    .padding(room(0.0, 0.0, 4.0, 0.0)),
+                    .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO)),
             )
             .children_shared(content);
         return;
     };
+    let style = Ditto::types().body;
     remember_with_key(name.clone(), || Listed::new(&names, &name));
     boxed()
         .modifier(Modifier::new().width(names.width()))
         .alignment(Alignment::CenterStart)
         .children(move || {
             boxed()
-                .modifier(Modifier::new().padding(room(0.0, 0.0, 6.0, 0.0)))
+                .modifier(Modifier::new().padding(Padding::new(
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp(6.0),
+                    Dp::ZERO,
+                )))
                 .children_shared(content);
             let names = names.clone();
             boxed()
                 .modifier(Modifier::new().match_parent_size())
                 .alignment(Alignment::CenterEnd)
-                .children(move || name_edge(names.clone()));
+                .children(move || {
+                    let (fitted, dragged) = (names.clone(), names.clone());
+                    let on_double_tap = CallbackWith::new(move |_| {
+                        let measurer = TextMeasurer::default();
+                        let widest = (fitted.names.borrow().values())
+                            .map(|name| measurer.measure_style(name, style).metrics().size[0])
+                            .max()
+                            .unwrap_or(0);
+                        fitted.set_width(Dp::from_pixels_f32(widest as f32) + Dp(12.0));
+                    });
+                    spacer().modifier(
+                        Modifier::new()
+                            .width(Dp(6.0))
+                            .fill_max_height()
+                            .hover_cursor_icon(CursorIcon::EwResize)
+                            .pointer_input_once(move |mut scope| async move {
+                                let taps = TapHandlers {
+                                    on_double_tap: Some(on_double_tap),
+                                    ..TapHandlers::default()
+                                };
+                                detect_double_tap_gestures(&mut scope, taps).await;
+                            })
+                            .pointer_input_once(move |scope| {
+                                let dragged = dragged.clone();
+                                async move {
+                                    let mut scope = scope;
+                                    scope
+                                        .await_each_gesture(move |mut scope| {
+                                            let names = dragged.clone();
+                                            async move {
+                                                let (pass, left) = (
+                                                    PointerEventPass::Main,
+                                                    Some(PressKeyEventType::Left),
+                                                );
+                                                let Some(down) = scope
+                                                    .await_first_down(
+                                                        pass,
+                                                        left,
+                                                        DownRequirement::Any,
+                                                    )
+                                                    .await
+                                                else {
+                                                    return;
+                                                };
+                                                scope
+                                                    .drag(&down, |change| {
+                                                        let by = Dp::from_pixels_f32(
+                                                            change.position_change.x,
+                                                        );
+                                                        let width = names.width() + by;
+                                                        names.set_width(Dp(width
+                                                            .0
+                                                            .clamp(48.0, 280.0)));
+                                                        change.consume();
+                                                    })
+                                                    .await;
+                                            }
+                                        })
+                                        .await
+                                }
+                            }),
+                    );
+                });
         });
-}
-
-#[compost]
-fn name_edge(names: LabelColumn) {
-    let presses = Presses::remember();
-    let style = Ditto::types().body;
-    let hears = CallbackWith::new(move |now: Dragging| {
-        match now.step {
-            Step::Down if presses.twice() => {
-                let measurer = TextMeasurer::default();
-                let widest = names
-                    .names
-                    .borrow()
-                    .values()
-                    .map(|name| measurer.measure_style(name, style).metrics().size[0])
-                    .max()
-                    .unwrap_or(0);
-                let widest = Dp::from_pixels_f32(widest as f32);
-                names.set_width(Dp(widest.0 + 12.0));
-            }
-            Step::Move => {
-                let by = Dp::from_pixels_f32(now.by[0]);
-                names.set_width(Dp((names.width().0 + by.0).clamp(48.0, 280.0)));
-            }
-            _ => {}
-        }
-        true
-    });
-    spacer().modifier(
-        on_drag(
-            Modifier::new().width(Dp(6.0)).fill_max_height(),
-            hears,
-            None,
-        )
-        .hover_cursor_icon(CursorIcon::EwResize),
-    );
 }

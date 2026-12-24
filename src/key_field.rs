@@ -72,8 +72,10 @@ pub fn key_field(
         delay(BETWEEN).await;
         keep.call(vec![chord]);
     });
-    let mut heard = named(Modifier::new().width(width), name).on_focus_changed(
-        move |now: compost_ui::FocusState| {
+    let mut heard = Modifier::new()
+        .width(width)
+        .semantics(SemanticsArgs::labelled(name))
+        .on_focus_changed(move |now: compost_ui::FocusState| {
             if now.has_focus() || !listening.get() {
                 return;
             }
@@ -81,23 +83,22 @@ pub fn key_field(
                 Some(chord) => keep.call(vec![chord]),
                 None => listening.set(false),
             }
-        },
-    );
-    heard = on_keys_first(heard, move |stroke| {
+        });
+    heard = heard.on_preview_key_event(move |event| {
         if !listening.get() {
             return false;
         }
-        if !stroke.down() {
+        if !event.is_key_down() {
             return true;
         }
         let before = first.get();
-        let plain = stroke.held().is_empty();
-        if plain && stroke.is(NamedKey::Escape) {
+        let plain = event.modifiers().is_empty();
+        if plain && event.is(NamedKey::Escape) {
             listening.set(false);
             first.set(None);
-        } else if plain && stroke.is(NamedKey::Backspace) && before.is_none() {
+        } else if plain && event.is(NamedKey::Backspace) && before.is_none() {
             keep.call(Vec::new());
-        } else if let Some(chord) = chord_of(stroke) {
+        } else if let Some(chord) = chord_of(event) {
             match before {
                 Some(before) => keep.call(vec![before, chord]),
                 None if sequences => first.set(Some(chord)),
@@ -171,9 +172,9 @@ pub fn key_field(
 }
 
 /// The chord `stroke` presses, as this computer writes it, or none while only Ctrl, Alt, Shift and the like are down.
-pub fn chord_of(stroke: &Stroke<'_>) -> Option<Vec<String>> {
-    let key = key_name(stroke)?;
-    let held = stroke.held();
+pub fn chord_of(event: &KeyEvent) -> Option<Vec<String>> {
+    let key = key_name(event)?;
+    let held = event.modifiers();
     let down = [
         held.control_key(),
         held.alt_key(),
@@ -196,8 +197,8 @@ pub fn chord_of(stroke: &Stroke<'_>) -> Option<Vec<String>> {
 }
 
 /// What stands on the key `stroke` presses, or none for one that is only held with others, or has no name here.
-pub fn key_name(stroke: &Stroke<'_>) -> Option<String> {
-    let event = stroke.event();
+pub fn key_name(event: &KeyEvent) -> Option<String> {
+    let event = event.event();
     // Letters stand where the keyboard's layout has them.
     if let Key::Character(letter) = &event.logical_key
         && let [letter] = letter.as_bytes()

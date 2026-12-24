@@ -87,7 +87,7 @@ pub fn status_line(
     let on_view = on_view.unwrap_or(false);
     let modifier = modifier.unwrap_or_default();
     let stands = if on_view {
-        modifier.padding(room(16.0, 0.0, 0.0, 16.0))
+        modifier.padding(Padding::new(Dp(16.0), Dp::ZERO, Dp::ZERO, Dp(16.0)))
     } else {
         modifier
             .fill_max_width()

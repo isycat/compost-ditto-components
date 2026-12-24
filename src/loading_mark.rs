@@ -4,6 +4,7 @@ use std::{f64::consts::PI, time::Duration};
 
 use compost_components::{
     alignment::CrossAxisAlignment,
+    animation::{AnimationSpec, Easing, remember_infinite_transition},
     boxed::boxed,
     canvas::{CanvasPath, DrawScope, canvas},
     modifier::ModifierExt as _,
@@ -13,7 +14,7 @@ use compost_components::{
 use compost_foundation::modifier::{ModifierExt as _, SemanticsArgs};
 use compost_ui::{Color, Dp, Modifier, compost, launch, launch_once, remember, time::delay};
 
-use crate::{Ditto, motion::turning, text};
+use crate::{Ditto, text};
 
 /// # loading_mark
 ///
@@ -61,10 +62,7 @@ pub fn loading_mark(
     let name = Ditto::words().loading();
     let named = modifier
         .unwrap_or_default()
-        .semantics(SemanticsArgs {
-            label: Some(name.clone()),
-            ..SemanticsArgs::default()
-        })
+        .semantics(SemanticsArgs::labelled(name.clone()))
         .alpha(if shown.get() { 1.0 } else { 0.0 });
     if Ditto::motion().reduced {
         row()
@@ -83,9 +81,13 @@ pub fn loading_mark(
             });
         return;
     }
-    let turn = turning(TURN);
+    let round = AnimationSpec::tween(TURN).easing(Easing::Linear);
+    let turn = remember_infinite_transition().animate_float(0.0, 1.0, round);
     canvas(move |scope: DrawScope| {
-        scope.draw_path(&blob(turn.get(), scope.width.min(scope.height)), color);
+        scope.draw_path(
+            &blob(f64::from(turn.get()), scope.width.min(scope.height)),
+            color,
+        );
     })
     .modifier(named.size(size, size));
 }
@@ -109,7 +111,7 @@ pub fn remember_loading(running: bool) -> bool {
 
 const WAIT: Duration = Duration::from_millis(300);
 const LEAST: Duration = Duration::from_millis(400);
-const TURN: Duration = Duration::from_millis(2400);
+const TURN: u64 = 2400;
 const POINTS: usize = 96;
 
 /// Its outline `turn` of the way round, `across` wide: from ball to blob to rounded square and back, turning once.

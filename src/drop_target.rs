@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use compost_components::canvas::{CanvasPaint, CanvasPath, DrawScope, draw_behind};
-use compost_ui::{FileDrag, FileDragStep, FileDropModifierExt as _};
+use compost_ui::{DraggedFile, FileDrag, FileDragStep, FileDropModifierExt as _};
 
 use crate::{button, floating_content, kit::*, theme::SEMI_BOLD};
 
@@ -12,16 +12,20 @@ use crate::{button, floating_content, kit::*, theme::SEMI_BOLD};
 pub struct DroppedFile {
     /// Its name.
     pub name: String,
-    /// Where it lies on this computer.
-    pub path: PathBuf,
+    /// Where it lies on this computer. A browser does not tell.
+    pub path: Option<PathBuf>,
+    /// In a browser, the browser's own `File`.
+    #[cfg(target_family = "wasm")]
+    pub handle: Option<web_sys::File>,
 }
 
-impl From<&PathBuf> for DroppedFile {
-    fn from(path: &PathBuf) -> Self {
-        let name = path.file_name().unwrap_or(path.as_os_str());
+impl From<&DraggedFile> for DroppedFile {
+    fn from(file: &DraggedFile) -> Self {
         Self {
-            name: name.to_string_lossy().into_owned(),
-            path: path.clone(),
+            name: file.name.clone(),
+            path: file.path.clone(),
+            #[cfg(target_family = "wasm")]
+            handle: file.handle.clone(),
         }
     }
 }
@@ -168,14 +172,14 @@ pub fn drop_zone(
         .size_in(None, Some(Dp(420.0)), None, None)
         .fill_max_width();
     let dashed = draw_behind(stands, move |draw: DrawScope| {
-        let wide = px(1.5);
+        let wide = Dp(1.5).to_pixels_f32();
         // Two in from the edge, and as round as that leaves its 20.
-        let inset = px(2.0) - wide / 2.0;
+        let inset = Dp(2.0).to_pixels_f32() - wide / 2.0;
         let mut edge = CanvasPath::new();
         edge.add_round_rect(
             [inset, inset],
             [draw.width - inset * 2.0, draw.height - inset * 2.0],
-            [px(20.0) - inset; 4],
+            [Dp(20.0).to_pixels_f32() - inset; 4],
         );
         draw.draw_path(
             &edge,

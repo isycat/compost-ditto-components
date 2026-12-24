@@ -1,6 +1,6 @@
 //! Nine places to hold something by.
 
-use compost_ui::modifier::FocusModifierExt as _;
+use compost_ui::{FocusProperties, keyboard_modifiers, modifier::FocusModifierExt as _};
 
 use crate::{Shared, kit::*, press::focus_ring};
 
@@ -77,17 +77,16 @@ pub fn anchor_picker(
             |at| places[at as usize].to_string(),
         )
     });
-    let shifted = remember(|| false);
     let focus = remember(FocusRequester::new).get();
     let shape = rounded(Dp(8.0));
     let grid = focus_ring(Modifier::new(), shape, focus).semantics(SemanticsArgs {
         label: Some(name),
         state_description: Some(said.clone()),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     });
-    let grid = on_keys(grid.focus_requester(focus), move |stroke| {
+    let grid = grid.focus_requester(focus).on_key_event(move |event| {
         let from = at.unwrap_or(Anchor::Centre) as usize;
-        let to = match stroke.named() {
+        let to = match event.named() {
             Some(NamedKey::ArrowLeft) if from % 3 > 0 => from - 1,
             Some(NamedKey::ArrowRight) if from % 3 < 2 => from + 1,
             Some(NamedKey::ArrowUp) if from > 2 => from - 3,
@@ -100,16 +99,15 @@ pub fn anchor_picker(
             ) => from,
             _ => return false,
         };
-        if stroke.down() && to != from {
+        if event.is_key_down() && to != from {
             on_change.call(Anchor::ALL[to]);
         }
         true
     });
-    let grid = on_pointer_first(reachable(grid), move |input| {
-        shifted.set_if_changed(input.key_modifiers.shift_key());
-    })
-    .background_with_shape(Ditto::colors().surface_lowest, shape)
-    .padding_all(Dp(4.0));
+    let grid = grid
+        .focusable()
+        .background_with_shape(Ditto::colors().surface_lowest, shape)
+        .padding_all(Dp(4.0));
     row()
         .modifier(modifier.unwrap_or_default())
         .item_spacing(Dp(12.0))
@@ -126,7 +124,7 @@ pub fn anchor_picker(
                             for &anchor in line {
                                 let chosen = at == Some(anchor) || stretched.contains(&anchor);
                                 place(places[anchor as usize].to_string(), chosen, move || {
-                                    match on_stretch.filter(|_| shifted.get()) {
+                                    match on_stretch.filter(|_| keyboard_modifiers().shift_key()) {
                                         Some(on_stretch) => on_stretch.call(anchor),
                                         None => on_change.call(anchor),
                                     }
@@ -142,12 +140,12 @@ pub fn anchor_picker(
 #[compost]
 fn place(name: String, chosen: bool, on_press: Callback) {
     let cell = Dp(if Ditto::touch() { 40.0 } else { 20.0 });
-    let look = Pressable::new(rounded(Dp(6.0)))
-        .role(Role::RadioButton)
-        .label(name)
-        .unfocusable();
+    let look = Pressable::new(rounded(Dp(6.0))).role(Role::RadioButton);
+    let square = Modifier::new()
+        .size(cell, cell)
+        .focus_properties(FocusProperties::new().can_focus(false));
     boxed()
-        .modifier(pressable(Modifier::new().size(cell, cell), look, on_press))
+        .modifier(pressable(square, look, on_press).semantics(SemanticsArgs::labelled(name)))
         .alignment(Alignment::Center)
         .children(move || {
             let colors = Ditto::colors();

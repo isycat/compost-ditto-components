@@ -1,8 +1,13 @@
 //! Fields for places on disk and for other things.
 
-use compost_components::md3::{self, text::TextOverflow};
+use compost_components::md3::{
+    self,
+    text::{TextLayoutResult, TextOverflow},
+};
 use compost_foundation::modifier::ClickableArgs;
-use compost_ui::{modifier::CursorModifierExt as _, popup::popup, winit::window::CursorIcon};
+use compost_ui::{
+    PointerEventPass, modifier::CursorModifierExt as _, popup::popup, winit::window::CursorIcon,
+};
 
 use crate::{
     Along, MenuEntry, Side, Suggestion, context_menu,
@@ -12,7 +17,7 @@ use crate::{
     kit::*,
     place::Beside,
     scroll_column, suggestion_popup, tooltip,
-    typed::{Chosen, Typing, keys_to, remember_suggestions, typed_text},
+    typed::{Chosen, Typing, remember_suggestions, typed_text},
 };
 
 fn small_icon() -> Dp {
@@ -62,9 +67,9 @@ pub fn path_field(
     let symbol = icon.unwrap_or(DittoIcons::FOLDER);
     let placeholder = placeholder.unwrap_or_default();
     let enabled = enabled.unwrap_or(true);
-    let cut = Cut::remember();
+    let cut = remember(|| false);
     let resting = !typing.focused() && !path.is_empty();
-    let tip = if resting && cut.of(&path, Ditto::types().body) {
+    let tip = if resting && cut.get() {
         path.clone()
     } else {
         String::new()
@@ -79,7 +84,7 @@ pub fn path_field(
         field_frame(ring, move || {
             let (path, name, placeholder) = (path.clone(), name.clone(), placeholder.clone());
             boxed()
-                .modifier(cut.watch(Modifier::new().weight(1.0)))
+                .modifier(Modifier::new().weight(1.0))
                 .children(move || {
                     typed_text(typing, path.clone(), name.clone(), move |typed: String| {
                         on_set.call(typed.trim().trim_matches('"').to_owned());
@@ -92,14 +97,17 @@ pub fn path_field(
                     .placeholder(placeholder.clone())
                     .enabled(enabled)
                     .source(source)
-                    .on_key(keys_to(offered))
+                    .on_key(move |event: KeyEvent| offered.keyed(&event))
                     .chosen(Chosen::NameWithoutEnding);
                     if resting {
                         md3::text::text(path.clone())
                             .style(Ditto::types().body)
                             .color(Ditto::ink())
                             .single_line(true)
-                            .overflow(TextOverflow::MiddleEllipsis);
+                            .overflow(TextOverflow::MiddleEllipsis)
+                            .on_text_layout(move |laid: TextLayoutResult| {
+                                cut.set_if_changed(laid.has_visual_overflow);
+                            });
                     }
                 });
         })
@@ -198,17 +206,10 @@ pub fn reference_field(
     on_go_to: Option<CallbackWith<usize>>,
     on_point: Option<CallbackWith<bool>>,
 ) {
+    // Nothing says its name yet.
+    drop(name);
     let source = remember(InteractionState::new);
     let pointed = source.with(InteractionState::is_hovered);
-    let told = remember(|| false);
-    launch(pointed, async move {
-        if told.get() != pointed {
-            told.set(pointed);
-            if let Some(on_point) = on_point {
-                on_point.call(pointed);
-            }
-        }
-    });
     let gone = things.iter().find_map(|thing| thing.gone.clone());
     let listed = remember(|| false);
     let enabled = enabled.unwrap_or(true);
@@ -230,16 +231,27 @@ pub fn reference_field(
     };
     let ring = Ring::of(gone.is_some(), picking, pointed);
     with_reason(move || {
-        let mut heard = on_keys(
-            named(Modifier::new().fill_max_width(), &name),
-            move |stroke| {
-                let ends = picking && stroke.down() && stroke.is(NamedKey::Escape);
+        let mut heard = Modifier::new()
+            .fill_max_width()
+            .pointer_input_once(move |mut scope| async move {
+                loop {
+                    let event = scope.await_pointer_event(PointerEventPass::Main).await;
+                    if event.is_cancelled() {
+                        return;
+                    }
+                    if let Some(on_point) = on_point.filter(|_| event.is_enter() || event.is_exit())
+                    {
+                        on_point.call(event.is_enter());
+                    }
+                }
+            })
+            .on_key_event(move |event| {
+                let ends = picking && event.is_key_down() && event.is(NamedKey::Escape);
                 if ends {
                     on_picking.call(false);
                 }
                 ends
-            },
-        );
+            });
         if enabled {
             heard = heard.hover_cursor_icon(CursorIcon::Pointer);
         }
@@ -299,57 +311,57 @@ fn things_popup(
     on_remove: CallbackWith<usize>,
     on_go_to: Option<CallbackWith<usize>>,
 ) {
-    popup(Beside {
-        side: Side::Below,
-        along: Along::End,
-        gap: Dp(8.0),
-        margin: Dp::ZERO,
-    })
-    .isolate_keyboard_input(true)
-    .on_dismiss_request(move || on_close.call())
-    .child(move || {
-        let things = things.clone();
-        floating_content(move || {
+    popup(Beside::new(Side::Below, Along::End, Dp(8.0).into()))
+        .isolate_keyboard_input(true)
+        .on_dismiss_request(move || on_close.call())
+        .child(move || {
             let things = things.clone();
-            let row_height = Ditto::sizes().menu_row;
-            let list = Modifier::new()
-                .floating(Floating::Menu)
-                .width(Dp(200.0))
-                .padding_all(Dp(4.0))
-                .size_in(None, None, None, Some(Dp(row_height.0 * 12.0)));
-            scroll_column(move || {
-                for (at, thing) in things.iter().enumerate() {
-                    let thing = thing.clone();
-                    let pressed = pressable(
-                        Modifier::new().fill_max_width().height(row_height),
-                        Pressable::new(rounded(Dp(12.0))),
-                        move || {
-                            if let Some(on_go_to) = on_go_to {
-                                on_go_to.call(at);
-                            }
-                        },
-                    );
-                    row()
-                        .modifier(pressed.padding(room(12.0, 0.0, 6.0, 0.0)))
-                        .item_spacing(Dp(12.0))
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .children(move || {
-                            if let Some(symbol) = thing.icon {
-                                icon(symbol).size(Ditto::sizes().small_icon);
-                            }
-                            text(thing.name.clone())
-                                .modifier(Modifier::new().weight(1.0))
-                                .color(if thing.gone.is_some() {
-                                    Ditto::colors().error
-                                } else {
-                                    Ditto::ink()
-                                });
-                            let says = Ditto::words().remove_named(&thing.name);
-                            field_button(DittoIcons::CLOSE, says, move || on_remove.call(at));
-                        });
-                }
-            })
-            .modifier(list);
+            floating_content(move || {
+                let things = things.clone();
+                let row_height = Ditto::sizes().menu_row;
+                let list = Modifier::new()
+                    .floating(Floating::Menu)
+                    .width(Dp(200.0))
+                    .padding_all(Dp(4.0))
+                    .size_in(None, None, None, Some(Dp(row_height.0 * 12.0)));
+                scroll_column(move || {
+                    for (at, thing) in things.iter().enumerate() {
+                        let thing = thing.clone();
+                        let pressed = pressable(
+                            Modifier::new().fill_max_width().height(row_height),
+                            Pressable::new(rounded(Dp(12.0))),
+                            move || {
+                                if let Some(on_go_to) = on_go_to {
+                                    on_go_to.call(at);
+                                }
+                            },
+                        );
+                        row()
+                            .modifier(pressed.padding(Padding::new(
+                                Dp(12.0),
+                                Dp::ZERO,
+                                Dp(6.0),
+                                Dp::ZERO,
+                            )))
+                            .item_spacing(Dp(12.0))
+                            .cross_axis_alignment(CrossAxisAlignment::Center)
+                            .children(move || {
+                                if let Some(symbol) = thing.icon {
+                                    icon(symbol).size(Ditto::sizes().small_icon);
+                                }
+                                text(thing.name.clone())
+                                    .modifier(Modifier::new().weight(1.0))
+                                    .color(if thing.gone.is_some() {
+                                        Ditto::colors().error
+                                    } else {
+                                        Ditto::ink()
+                                    });
+                                let says = Ditto::words().remove_named(&thing.name);
+                                field_button(DittoIcons::CLOSE, says, move || on_remove.call(at));
+                            });
+                    }
+                })
+                .modifier(list);
+            });
         });
-    });
 }

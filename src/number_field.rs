@@ -1,20 +1,25 @@
 //! Fields of numbers.
 
-use compost_components::canvas::TextMeasurer;
+use std::{cell::Cell, rc::Rc};
+
+use compost_components::{
+    canvas::TextMeasurer,
+    md3::text_input::{DisplayTransformText, TextTransformation as _},
+};
 use compost_ui::{
-    CursorEventContent, PointerEventPass, PressKeyEventType, modifier::CursorModifierExt as _,
-    pointer_input::PointerInputScope, winit::window::CursorIcon,
+    CursorEventContent, DownRequirement, PointerEventPass, PressKeyEventType, PxPosition,
+    modifier::CursorModifierExt as _, pointer_input::PointerInputScope, winit::window::CursorIcon,
 };
 
 use crate::{
-    AnyMaths, Escapes, Measure, Shared,
+    AnyMaths, Escapes, Handler, Measure, Shared,
     field::with_reason,
     frame::{Ring, field_button, field_frame},
     kit::*,
     sums::{Maths as _, Refusal, Worked, settled, written_number},
     theme::SEMI_BOLD,
     tooltip,
-    typed::{Chosen, OnKey, Typing, UnitDrawn, after_rest, typed_text, united},
+    typed::{Chosen, Typing, UnitDrawn, after_rest, typed_text},
 };
 
 /// Where a number stands between a least and a most: the field then fills from the left like a slider.
@@ -305,6 +310,7 @@ pub(crate) fn number_box(
 
     let style = Ditto::types().body;
     let quiet = Ditto::colors().on_surface_variant;
+    let small = style.font_size * 0.9;
     let result = summed
         .as_ref()
         .and(shown)
@@ -321,8 +327,6 @@ pub(crate) fn number_box(
             wide(&text) + wide(&format!("= {result}")) > room_for.get()
         });
 
-    let escaped = remember(|| false);
-    let escape = Callback::new(move || escaped.set(true));
     let escapes = Escapes::current();
     let reason = typing.wrong().or(error);
     let wrong = reason.is_some();
@@ -336,42 +340,49 @@ pub(crate) fn number_box(
     let whole_sum = text.clone();
 
     let draws = move || {
-        let mut sized = on_size(Modifier::new().fill_max_width(), move |across, _| {
-            width.set_if_changed(across.max(1.0));
-        });
+        let mut sized =
+            Modifier::new()
+                .fill_max_width()
+                .on_layout_size_changed(move |size: PxSize| {
+                    let across = size.width.to_f32();
+                    width.set_if_changed(across.max(1.0));
+                });
         if drags {
             let escapes = escapes.clone();
-            sized = sized.pointer_input((), move |scope| {
-                drag(scope, typing, moves, escaped, escape, escapes.clone())
+            sized = sized.pointer_input_once(move |mut scope| {
+                let escapes = escapes.clone();
+                async move {
+                    scope
+                        .await_each_gesture(|scope| drag(scope, typing, moves, escapes.clone()))
+                        .await;
+                }
             });
         }
         // The wheel steps the field that has the keyboard, and scrolls the panel over any other.
-        sized = on_pointer_first(sized, move |input| {
-            if !typing.focused() || inside(&input).is_none() {
-                return;
-            }
-            let (more, fine) = (
-                input.key_modifiers.shift_key(),
-                input.key_modifiers.alt_key(),
-            );
-            for change in input.pointer_changes.iter_mut() {
-                let CursorEventContent::Scroll(scroll) = &change.content else {
+        sized = sized.pointer_input_once(move |mut scope| async move {
+            loop {
+                let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                if event.is_cancelled() {
+                    return;
+                }
+                let turned = event
+                    .changes
+                    .iter()
+                    .find_map(|change| match &change.content {
+                        CursorEventContent::Scroll(scroll) => Some(scroll.delta_y),
+                        _ => None,
+                    });
+                let Some(up) = turned.filter(|_| typing.focused() && event.is_pointer_inside())
+                else {
                     continue;
                 };
-                let up = scroll.delta_y;
-                change.consume();
+                event.consume();
                 if up != 0.0 {
-                    let by = f64::from(up.signum());
-                    moves.nudge(
-                        typing,
-                        by * if more {
-                            10.0
-                        } else if fine {
-                            0.1
-                        } else {
-                            1.0
-                        },
+                    let (more, fine) = (
+                        event.key_modifiers.shift_key(),
+                        event.key_modifiers.alt_key(),
                     );
+                    wheel_step(up, more, fine, |by| moves.nudge(typing, by));
                 }
             }
         });
@@ -382,7 +393,7 @@ pub(crate) fn number_box(
             sized = sized.semantics(SemanticsArgs {
                 numeric_value: Some(shown),
                 numeric_range: Some((limits.min, limits.max)),
-                ..with_what_is_within()
+                ..SemanticsArgs::default()
             });
         }
         let ring = Ring::of(wrong, typing.focused(), pointed || dragged.get().is_some());
@@ -409,9 +420,12 @@ pub(crate) fn number_box(
             );
             let (unit, maths, symbol) = (unit.clone(), maths.clone(), symbol.clone());
             row()
-                .modifier(on_size(Modifier::new().weight(1.0), move |across, _| {
-                    room_for.set_if_changed(across);
-                }))
+                .modifier(Modifier::new().weight(1.0).on_layout_size_changed(
+                    move |size: PxSize| {
+                        let across = size.width.to_f32();
+                        room_for.set_if_changed(across);
+                    },
+                ))
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .children(move || {
                     let (text, name, placeholder) =
@@ -459,7 +473,12 @@ pub(crate) fn number_box(
                             .placeholder(placeholder.clone())
                             .enabled(enabled)
                             .style(style)
-                            .draw(UnitDrawn::behind(behind, written || had_sum))
+                            .draw(UnitDrawn {
+                                suffix: behind.to_owned(),
+                                quiet,
+                                size: small,
+                                written: written || had_sum,
+                            })
                             .chosen(Chosen::All)
                             .on_enter(move || {
                                 // Kept already, a sum gives way to what it comes to.
@@ -469,15 +488,15 @@ pub(crate) fn number_box(
                                 }
                                 on_enter.is_some_and(|on_enter| on_enter.call(())) || had
                             })
-                            .on_key(OnKey::new(move |stroke| {
-                                let by = if stroke.shift() {
+                            .on_key(move |event: KeyEvent| {
+                                let by = if event.is_shift_pressed() {
                                     10.0
-                                } else if stroke.alt() {
+                                } else if event.is_alt_pressed() {
                                     0.1
                                 } else {
                                     1.0
                                 };
-                                match stroke.named() {
+                                match event.named() {
                                     Some(NamedKey::ArrowUp) => moves.nudge(typing, by),
                                     Some(NamedKey::ArrowDown) => moves.nudge(typing, -by),
                                     Some(NamedKey::Escape) => {
@@ -491,15 +510,25 @@ pub(crate) fn number_box(
                                     _ => return false,
                                 }
                                 true
-                            }))
+                            })
                             .source(source);
                             if let Some(result) = rested.clone() {
-                                united(result, UnitDrawn::written()).style(style);
+                                let drawn = drawn_value(&result);
+                                crate::text(drawn.text().to_owned())
+                                    .spans(drawn.spans().to_vec())
+                                    .style(style);
                             }
                         });
                     if let Some(result) = result.clone().filter(|_| !short) {
-                        united(format!("= {result}"), UnitDrawn::written())
-                            .modifier(Modifier::new().padding(room(6.0, 0.0, 0.0, 0.0)))
+                        let drawn = drawn_value(&format!("= {result}"));
+                        crate::text(drawn.text().to_owned())
+                            .spans(drawn.spans().to_vec())
+                            .modifier(Modifier::new().padding(Padding::new(
+                                Dp(6.0),
+                                Dp::ZERO,
+                                Dp::ZERO,
+                                Dp::ZERO,
+                            )))
                             .style(Ditto::types().caption)
                             .color(quiet);
                     }
@@ -535,7 +564,8 @@ pub(crate) fn number_box(
                 return;
             }
             row()
-                .modifier(on_size(Modifier::new(), move |across, _| {
+                .modifier(Modifier::new().on_layout_size_changed(move |size: PxSize| {
+                    let across = size.width.to_f32();
                     trailing.set_if_changed(across + side.to_pixels_f32().round());
                 }))
                 .item_spacing(Dp(6.0))
@@ -566,16 +596,31 @@ pub(crate) fn number_box(
     .modifier(modifier.unwrap_or_default());
 }
 
-async fn drag(
-    mut scope: PointerInputScope,
-    typing: Typing,
-    moves: Moves,
-    escaped: State<bool>,
-    escape: Callback,
-    escapes: Escapes,
-) {
+/// `words`, the units in them dimmed.
+pub(crate) fn drawn_value(words: &str) -> DisplayTransformText {
+    let drawn = UnitDrawn {
+        suffix: String::new(),
+        quiet: Ditto::colors().on_surface_variant,
+        size: Ditto::types().body.font_size * 0.9,
+        written: true,
+    };
+    drawn.filter(words)
+}
+
+fn wheel_step(up: f32, more: bool, fine: bool, nudge: impl Fn(f64)) {
+    let by = if more {
+        10.0
+    } else if fine {
+        0.1
+    } else {
+        1.0
+    };
+    nudge(if up > 0.0 { by } else { -by });
+}
+
+async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escapes: Escapes) {
     /// Lets go of the drag however it ends.
-    struct Held(Escapes, Callback, State<Option<f64>>);
+    struct Held(Escapes, Handler, State<Option<f64>>);
     impl Drop for Held {
         fn drop(&mut self) {
             self.0.remove(&self.1);
@@ -584,106 +629,97 @@ async fn drag(
             }
         }
     }
-    let primary = |content: &CursorEventContent| {
-        matches!(
-            content,
-            CursorEventContent::Pressed(PressKeyEventType::Left)
-                | CursorEventContent::Released(PressKeyEventType::Left)
-        )
+    let (pass, left) = (PointerEventPass::Initial, Some(PressKeyEventType::Left));
+    let Some(mut down) = scope
+        .await_first_down(pass, left, DownRequirement::Any)
+        .await
+    else {
+        return;
     };
+    let start = down.local_position.unwrap_or(PxPosition::ZERO);
+    // Typed in, a press is the text's, to put the caret down; one on a control at the end is that control's.
+    let ended = moves.now.with(|now| now.trailing);
+    if typing.focused() || start.x > down.size.width.to_f32() - ended {
+        return;
+    }
+    down.consume();
+    let Some(from) = moves.now.with(|now| now.value) else {
+        return;
+    };
+    let pointer = down.change.pointer_id;
+    let escaped = Rc::new(Cell::new(false));
+    let escape = Handler::new({
+        let escaped = escaped.clone();
+        move |()| escaped.set(true)
+    });
+    let _held = Held(escapes.clone(), escape.clone(), moves.dragged);
+    let slop = Dp(3.0).to_pixels_f32();
+    let mut at = start.x;
+    let mut gone = 0.0;
+    let mut now = from;
+    let mut on = false;
     loop {
         let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
         if event.is_cancelled() {
             return;
         }
-        let Some(start) = event.cursor_position.filter(|_| event.is_pointer_inside()) else {
-            continue;
-        };
-        let Some(down) = event.changes.iter_mut().find(|change| {
-            matches!(change.content, CursorEventContent::Pressed(_)) && primary(&change.content)
-        }) else {
-            continue;
-        };
-        // Typed in, a press is the text's, to put the caret down; one on a control at the end is that control's.
-        let ended = moves.now.with(|now| now.trailing);
-        if typing.focused() || start.x > event.size.width.to_f32() - ended {
-            continue;
-        }
-        let Some(from) = moves.now.with(|now| now.value) else {
-            continue;
-        };
-        down.consume();
-        let pointer = down.pointer_id;
-        escaped.set_if_changed(false);
-        let _held = Held(escapes.clone(), escape, moves.dragged);
-        let slop = Dp(3.0).to_pixels_f32();
-        let mut at = start.x;
-        let mut gone = 0.0;
-        let mut now = from;
-        let mut on = false;
-        loop {
-            let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
-            if event.is_cancelled() {
-                return;
-            }
-            let mut released = false;
-            let mut cancelled = false;
-            for change in &mut event.changes {
-                if change.pointer_id != pointer {
-                    continue;
-                }
-                change.consume();
-                released |= matches!(change.content, CursorEventContent::Released(_));
-                cancelled |= matches!(change.content, CursorEventContent::Cancelled(_));
-            }
-            let ends = released || cancelled;
-            if escaped.get() || cancelled {
-                if on {
-                    on = false;
-                    moves.dragged.set(None);
-                    moves.back.call();
-                }
-                if ends {
-                    break;
-                }
+        let mut released = false;
+        let mut cancelled = false;
+        for change in &mut event.changes {
+            if change.pointer_id != pointer {
                 continue;
             }
-            let fine = event.key_modifiers.shift_key();
-            if released {
-                if on {
-                    moves.dragged.set(None);
-                    let sum = moves.now.with(|now| now.sum.clone());
-                    moves
-                        .set
-                        .call((now, sum.map(|sum| last_number_changed(&sum, now - from))));
-                } else {
-                    typing.focus().request_focus();
-                    typing.select(Chosen::All);
-                }
+            change.consume();
+            released |= matches!(change.content, CursorEventContent::Released(_));
+            cancelled |= matches!(change.content, CursorEventContent::Cancelled(_));
+        }
+        let ends = released || cancelled;
+        if escaped.get() || cancelled {
+            if on {
+                on = false;
+                moves.dragged.set(None);
+                moves.back.call();
+            }
+            if ends {
                 break;
             }
-            let Some(here) = event.cursor_position else {
-                continue;
-            };
-            let moved = here.x - at;
-            at = here.x;
-            gone += f64::from(if fine { moved / 10.0 } else { moved });
-            if !on && (here.x - start.x).abs() > slop {
-                on = true;
-                gone = 0.0;
-                escapes.add(escape);
-            }
+            continue;
+        }
+        let fine = event.key_modifiers.shift_key();
+        if released {
             if on {
-                let (step, per_pixel) = moves.now.with(|now| (now.step, now.per_pixel));
-                // Rounded to the step, so a drag comes to round numbers; what is typed is never rounded.
-                let step = if fine { step / 10.0 } else { step };
-                let next = ((from + gone * per_pixel) / step).round_ties_even() * step;
-                let next = settled(moves.held.call(next));
-                if next != now {
-                    now = next;
-                    moves.dragged.set(Some(next));
-                    moves.live.call(next);
-                }
+                moves.dragged.set(None);
+                let sum = moves.now.with(|now| now.sum.clone());
+                moves
+                    .set
+                    .call((now, sum.map(|sum| last_number_changed(&sum, now - from))));
+            } else {
+                typing.requester.request_focus();
+                typing.select(Chosen::All);
+            }
+            break;
+        }
+        let Some(here) = event.cursor_position else {
+            continue;
+        };
+        let moved = here.x - at;
+        at = here.x;
+        gone += f64::from(if fine { moved / 10.0 } else { moved });
+        if !on && (here.x - start.x).abs() > slop {
+            on = true;
+            gone = 0.0;
+            escapes.add(escape.clone());
+        }
+        if on {
+            let (step, per_pixel) = moves.now.with(|now| (now.step, now.per_pixel));
+            // Rounded to the step, so a drag comes to round numbers; what is typed is never rounded.
+            let step = if fine { step / 10.0 } else { step };
+            let next = ((from + gone * per_pixel) / step).round_ties_even() * step;
+            let next = settled(moves.held.call(next));
+            if next != now {
+                now = next;
+                moves.dragged.set(Some(next));
+                moves.live.call(next);
             }
         }
     }

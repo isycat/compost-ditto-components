@@ -2,20 +2,18 @@
 
 use compost_components::{
     canvas::{CanvasPaint, DrawScope, draw_behind},
-    md3::text::TextAlign,
+    md3::{text::TextAlign, theme::TextStyle},
 };
 use compost_ui::{
-    AxisConstraint, ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px,
-    PxPosition,
+    AxisConstraint, ComputedData, Constraint, DownRequirement, LayoutPolicy, LayoutResult,
+    MeasurementError, PointerEventPass, PressKeyEventType, Px, PxPosition,
     layout::{MeasureScope, layout},
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
     winit::window::CursorIcon,
 };
 
 use crate::{
-    Along, ButtonKind, Handler, IconSize, MenuEntry, Side, button,
-    drags::{Dragging, Step, on_drag},
-    floating_content, icon_button,
+    Along, ButtonKind, Handler, IconSize, MenuEntry, Side, button, floating_content, icon_button,
     kit::*,
     menu,
     panel::{heading_height, panel_title},
@@ -36,7 +34,10 @@ use crate::{
 pub fn heads_up(#[prop(into)] change: String, modifier: Option<Modifier>) {
     text(change)
         .modifier(modifier.unwrap_or_default())
-        .style(Ditto::types().heads_up)
+        .style(TextStyle {
+            font_features: Some("tnum"),
+            ..Ditto::types().heads_up
+        })
         .color(Ditto::colors().on_surface);
 }
 
@@ -95,11 +96,11 @@ pub fn prompt(
     let about = about.unwrap_or_default();
     let floats = modifier.unwrap_or_default().floating(Floating::OneOff);
     let (first, last) = (answers.first().cloned(), answers.last().cloned());
-    let heard = on_keys(floats, move |stroke| {
-        if !stroke.down() {
+    let heard = floats.on_key_event(move |event| {
+        if !event.is_key_down() {
             return false;
         }
-        let gives = match stroke.named() {
+        let gives = match event.named() {
             Some(NamedKey::Enter) => &last,
             Some(NamedKey::Escape) => &first,
             _ => return false,
@@ -130,7 +131,12 @@ pub fn prompt(
                         }
                         let answers = answers.clone();
                         row()
-                            .modifier(Modifier::new().padding(room(0.0, 12.0, 0.0, 0.0)))
+                            .modifier(Modifier::new().padding(Padding::new(
+                                Dp::ZERO,
+                                Dp(12.0),
+                                Dp::ZERO,
+                                Dp::ZERO,
+                            )))
                             .item_spacing(Dp(12.0))
                             .children(move || {
                                 for (at, answer) in answers.iter().enumerate() {
@@ -253,7 +259,7 @@ pub fn second_view(
                                 Modifier::new()
                                     .weight(1.0)
                                     .fill_max_width()
-                                    .padding(room(8.0, 0.0, 8.0, 8.0))
+                                    .padding(Padding::new(Dp(8.0), Dp::ZERO, Dp(8.0), Dp(8.0)))
                                     .clip_shape(rounded(Dp(8.0)))
                                     .background(Ditto::colors().surface_lowest),
                             )
@@ -275,18 +281,24 @@ fn second_heading(
 ) {
     let stands = Modifier::new().fill_max_width().height(heading_height());
     row()
-        .modifier(told(stands, on_drag).padding(room(Ditto::sizes().padding.0, 0.0, 8.0, 0.0)))
+        .modifier(carried(stands, on_drag).padding(Padding::new(
+            Dp(Ditto::sizes().padding.0),
+            Dp::ZERO,
+            Dp(8.0),
+            Dp::ZERO,
+        )))
         .item_spacing(Dp(4.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             let words = Ditto::words();
             panel_title(name.clone(), Modifier::new());
             text(remark.clone())
-                .modifier(
-                    Modifier::new()
-                        .weight(1.0)
-                        .padding(room(4.0, 0.0, 0.0, 0.0)),
-                )
+                .modifier(Modifier::new().weight(1.0).padding(Padding::new(
+                    Dp(4.0),
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp::ZERO,
+                )))
                 .style(Ditto::types().caption)
                 .color(Ditto::colors().on_surface_variant);
             let small = |symbol, says: String, does: Callback| {
@@ -311,26 +323,43 @@ fn size_corner(on_size: Option<CallbackWith<[Dp; 2]>>) {
         .size(Dp(14.0), Dp(14.0))
         .hover_cursor_icon(CursorIcon::Pointer);
     spacer().modifier(draw_behind(
-        told(stands, on_size),
+        carried(stands, on_size),
         move |draw: DrawScope| {
-            let (right, foot) = (draw.width - px(3.0), draw.height - px(3.0));
-            for long in [px(9.0), px(5.0)] {
-                let paint = CanvasPaint::stroke(line, px(1.0));
+            let (right, foot) = (
+                draw.width - Dp(3.0).to_pixels_f32(),
+                draw.height - Dp(3.0).to_pixels_f32(),
+            );
+            for long in [Dp(9.0).to_pixels_f32(), Dp(5.0).to_pixels_f32()] {
+                let paint = CanvasPaint::stroke(line, Dp(1.0).to_pixels_f32());
                 draw.draw_line([right - long, foot], [right, foot - long], paint);
             }
         },
     ));
 }
 
-/// Tells of each step of a drag how far it went.
-fn told(under: Modifier, on_drag_by: Option<CallbackWith<[Dp; 2]>>) -> Modifier {
-    let hears = CallbackWith::new(move |now: Dragging| {
-        if let (Step::Move, Some(tells)) = (now.step, on_drag_by) {
-            tells.call(now.by.map(Dp::from_pixels_f32));
-        }
-        true
-    });
-    on_drag(under, hears, None)
+fn carried(under: Modifier, on_drag: Option<CallbackWith<[Dp; 2]>>) -> Modifier {
+    let told = remember(|| on_drag);
+    told.set_if_changed(on_drag);
+    under.pointer_input_once(move |mut scope| async move {
+        scope
+            .await_each_gesture(move |mut scope| async move {
+                let (pass, left) = (PointerEventPass::Main, Some(PressKeyEventType::Left));
+                let unconsumed = DownRequirement::Unconsumed;
+                let Some(down) = scope.await_first_down(pass, left, unconsumed).await else {
+                    return;
+                };
+                scope
+                    .drag(&down, |change| {
+                        let by = change.position_change;
+                        change.consume();
+                        if let Some(told) = told.get() {
+                            told.call([by.x, by.y].map(Dp::from_pixels_f32));
+                        }
+                    })
+                    .await;
+            })
+            .await;
+    })
 }
 
 /// # view_eye

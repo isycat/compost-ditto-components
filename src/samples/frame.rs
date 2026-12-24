@@ -1,5 +1,7 @@
 //! The window round the work.
 
+use std::rc::Rc;
+
 use super::{Sample, heard, nothing, rows};
 use crate::{
     BarPlace, Choice, Crumb, Diagrams, DocumentTab, Fact, History, NavPlace, Preset, PresetGroup,
@@ -57,8 +59,21 @@ fn tabs_on(width: f64, look: TabLook) {
         });
 }
 
+/// A window that nothing happens to.
+struct StillWindow;
+
+impl TitleWindow for StillWindow {
+    fn maximised(&self) -> bool {
+        false
+    }
+    fn minimise(&self) {}
+    fn toggle_maximised(&self) {}
+    fn close(&self) {}
+}
+
 #[compost]
 fn bar(width: f64) {
+    let window = remember(|| Rc::new(StillWindow) as Rc<dyn TitleWindow>).get();
     title_bar("dittoCAD")
         .modifier(Modifier::new().width(Dp(width)))
         .mark(|| {
@@ -66,7 +81,7 @@ fn bar(width: f64) {
                 .size(Dp(20.0))
                 .tint(Color::BLACK);
         })
-        .window(TitleWindow::new(false, nothing, nothing, nothing))
+        .window(window)
         .menu(Vec::new)
         .on_home(nothing)
         .tabs(open_tabs(TabLook::Filled))
@@ -196,7 +211,7 @@ pub(super) fn samples() -> Vec<Sample> {
                 boxed()
                     .modifier(
                         Modifier::new()
-                            .padding(room(0.0, 12.0, 0.0, 0.0))
+                            .padding(Padding::new(Dp::ZERO, Dp(12.0), Dp::ZERO, Dp::ZERO))
                             .weight(1.0),
                     )
                     .children(starting);

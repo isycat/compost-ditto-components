@@ -94,7 +94,10 @@ pub fn segmented_choice<T: Clone + PartialEq + 'static>(
 ) {
     let fill = fill.unwrap_or(false);
     let moved = arrows_move(
-        choice_group(modifier.unwrap_or_default(), Role::RadioGroup),
+        modifier.unwrap_or_default().semantics(SemanticsArgs {
+            role: Some(Role::RadioGroup),
+            ..SemanticsArgs::default()
+        }),
         choices.clone(),
         chosen.clone(),
         on_choose,
@@ -272,7 +275,10 @@ pub fn button_group<T: Clone + PartialEq + 'static>(
     let fill = fill.unwrap_or(false);
     let round = Dp(16.0_f64.min(Ditto::sizes().control.0 / 2.0));
     let moved = arrows_move(
-        choice_group(modifier.unwrap_or_default(), Role::RadioGroup),
+        modifier.unwrap_or_default().semantics(SemanticsArgs {
+            role: Some(Role::RadioGroup),
+            ..SemanticsArgs::default()
+        }),
         choices.clone(),
         chosen.clone(),
         on_choose,
@@ -314,13 +320,13 @@ fn arrows_move<T: Clone + PartialEq + 'static>(
     chosen: T,
     on_choose: CallbackWith<T>,
 ) -> Modifier {
-    on_keys(under, move |stroke| {
-        let by = match stroke.named() {
+    under.on_key_event(move |event| {
+        let by = match event.named() {
             Some(NamedKey::ArrowLeft) => -1,
             Some(NamedKey::ArrowRight) => 1,
             _ => return false,
         };
-        if stroke.down() {
+        if event.is_key_down() {
             let from = choices.iter().position(|choice| choice.value == chosen);
             let mut at = from.map_or(-1, |at| at as isize) + by;
             while let Some(choice) = usize::try_from(at).ok().and_then(|at| choices.get(at)) {
@@ -420,14 +426,15 @@ pub fn view_switch<T: Clone + PartialEq + 'static>(
     modifier: Option<Modifier>,
 ) {
     let height = Dp(if Ditto::touch() { 48.0 } else { 34.0 });
-    let bar = choice_group(
-        modifier
-            .unwrap_or_default()
-            .floating(Floating::Bar)
-            .height(height)
-            .padding_symmetric(Dp(6.0), Dp::ZERO),
-        Role::TabList,
-    );
+    let bar = modifier
+        .unwrap_or_default()
+        .floating(Floating::Bar)
+        .height(height)
+        .padding_symmetric(Dp(6.0), Dp::ZERO)
+        .semantics(SemanticsArgs {
+            role: Some(Role::TabList),
+            ..SemanticsArgs::default()
+        });
     row()
         .modifier(arrows_move(bar, views.clone(), shown.clone(), on_show))
         .item_spacing(Dp(2.0))

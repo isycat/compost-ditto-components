@@ -49,7 +49,7 @@ fn picker(title: String, work: FileWork, presses: Option<usize>) {
         vec![FileKind::new("STEP files", [".step"])]
     };
     let choice = FileChoice::new().kinds(kinds);
-    let browser = FileBrowser::remember(disk, Some("/home/parts/bearing block"), choice);
+    let browser = FileBrowser::remember(disk.clone(), Some("/home/parts/bearing block"), choice);
     let there = !browser.shown().is_empty();
     launch(there, async move {
         if let Some(row) = presses.filter(|_| there) {
@@ -59,12 +59,21 @@ fn picker(title: String, work: FileWork, presses: Option<usize>) {
     boxed()
         .modifier(Modifier::new().size(Dp(940.0), Dp(560.0)))
         .children(move || {
+            let disk = disk.clone();
             let name = if work == FileWork::Save {
                 "bearing-block.step"
             } else {
                 ""
             };
-            file_picker(title.clone(), work, browser, |_: Vec<String>| (), nothing).name(name);
+            file_picker(
+                title.clone(),
+                work,
+                disk,
+                browser,
+                |_: Vec<String>| (),
+                nothing,
+            )
+            .name(name);
         });
 }
 

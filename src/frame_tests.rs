@@ -82,6 +82,25 @@ fn a_double_press_keeps_a_passing_tab() {
     }
 }
 
+/// A window that says what it is told.
+struct SaidWindow(Rc<dyn Fn(String)>);
+
+impl TitleWindow for SaidWindow {
+    fn maximised(&self) -> bool {
+        false
+    }
+    fn minimise(&self) {}
+    fn toggle_maximised(&self) {
+        (self.0)("large".into());
+    }
+    fn close(&self) {
+        (self.0)("close".into());
+    }
+    fn start_move(&self) {
+        (self.0)("move".into());
+    }
+}
+
 #[test]
 fn the_title_bar_moves_the_window_and_gives_up_its_name_then_its_search() {
     let width = Rc::new(RefCell::new(None));
@@ -93,19 +112,13 @@ fn the_title_bar_moves_the_window_and_gives_up_its_name_then_its_search() {
         boxed()
             .modifier(Modifier::new().width(Dp(wide.get())))
             .children(move || {
-                let [larges, closes, moves, searches] = [0; 4].map(|_| says.clone());
-                let window = TitleWindow::new(
-                    false,
-                    || {},
-                    move || larges("large".into()),
-                    move || closes("close".into()),
-                )
-                .on_move(move || moves("move".into()));
+                let searches = says.clone();
+                let window = remember(|| Rc::new(SaidWindow(says.clone())) as Rc<dyn TitleWindow>);
                 title_bar("ditto")
                     .mark(|| {
                         icon(DittoIcons::HOME);
                     })
-                    .window(window)
+                    .window(window.get())
                     .tabs(three(&says, false))
                     .on_search(move || searches("search".into()));
             });

@@ -87,7 +87,7 @@ pub(crate) fn chip_face(
         .modifier(
             pressed
                 .inside_line(Dp(1.0), line, CHIP)
-                .padding(room(side.0, 0.0, end, 0.0)),
+                .padding(Padding::new(Dp(side.0), Dp::ZERO, Dp(end), Dp::ZERO)),
         )
         .item_spacing(Dp(6.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)

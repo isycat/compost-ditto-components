@@ -3,16 +3,16 @@
 use compost_components::{
     md3::{
         self,
-        text::{TextAlign, TextContent, TextOverflow, TextSpan},
+        text::{TextAlign, TextContent, TextLayoutResult, TextOverflow, TextSpan},
         theme::TextStyle,
     },
-    modifier::{DropShadow, ModifierExt as _, Outline, backdrop_blur, drop_shadow, outline},
+    modifier::{DropShadow, ModifierExt as _, Outline},
 };
 use compost_foundation::{
     modifier::ModifierExt as _,
     shape_def::{RoundedCorner, Shape},
 };
-use compost_ui::{Color, Dp, Modifier, RenderSlot, compost};
+use compost_ui::{CallbackWith, Color, Dp, Modifier, RenderSlot, compost};
 
 use crate::{
     Ditto, Ground, Scheme, Symbol,
@@ -74,6 +74,7 @@ pub fn text(
     color: Option<Color>,
     lines: Option<usize>,
     align: Option<TextAlign>,
+    on_layout: Option<CallbackWith<TextLayoutResult>>,
 ) {
     let lines = lines.unwrap_or(1);
     let mut drawn = md3::text::text(content)
@@ -86,6 +87,9 @@ pub fn text(
     }
     if let Some(align) = align {
         drawn = drawn.text_align(align);
+    }
+    if let Some(on_layout) = on_layout {
+        drawn = drawn.on_text_layout_shared(on_layout);
     }
     if lines == 1 {
         drawn.single_line(true);
@@ -109,7 +113,6 @@ pub fn text(
 /// - `modifier` — layout and drawing around it.
 /// - `size` — the theme's icon size unless said otherwise.
 /// - `tint` — [`Ditto::quiet_ink`] unless said otherwise.
-/// - `rotation` — degrees it is turned, clockwise.
 ///
 /// ## Examples
 ///
@@ -131,14 +134,12 @@ pub fn icon(
     modifier: Option<Modifier>,
     size: Option<Dp>,
     tint: Option<Color>,
-    rotation: Option<f32>,
 ) {
     let drawn = md3::icon::icon()
         .painter(symbol)
         .modifier(modifier.unwrap_or_default())
         .size(size.unwrap_or_else(|| Ditto::sizes().icon))
-        .tint(tint.unwrap_or_else(Ditto::quiet_ink))
-        .rotation(rotation.unwrap_or(0.0));
+        .tint(tint.unwrap_or_else(Ditto::quiet_ink));
     if let Some(label) = label {
         drawn.content_description(label);
     }
@@ -243,8 +244,7 @@ impl DittoModifier for Modifier {
             .shadows()
             .into_iter()
             .fold(self, |under, (down, blur, alpha)| {
-                drop_shadow(
-                    under,
+                under.drop_shadow(
                     shadow_of(blur, Color::BLACK.with_alpha(alpha * share), down),
                     shape,
                 )
@@ -257,16 +257,21 @@ impl DittoModifier for Modifier {
 
     fn floating_in(self, kind: Floating, shape: Shape) -> Modifier {
         let colors = Ditto::colors();
-        if kind == Floating::Dialog && blurs() {
-            return over_backdrop(self, shape, false);
-        }
+        let blurred = kind == Floating::Dialog && blurs();
         let shadowed = self.outer_shadow(kind.elevation(), shape);
         let lined = if kind == Floating::OneOff {
             glow(shadowed, colors.primary, shape).outside_line(shape, Dp(2.0), colors.line_tool)
         } else {
             shadowed.outside_line(shape, Dp(1.0), colors.line)
         };
-        lined.clip_shape(shape).background(colors.glass)
+        let clipped = lined.clip_shape(shape);
+        if blurred {
+            clipped
+                .kept_backdrop_blur(Dp(24.0), shape)
+                .background(colors.dialog)
+        } else {
+            clipped.background(colors.glass)
+        }
     }
 
     fn card(self) -> Modifier {
@@ -289,24 +294,9 @@ pub(crate) fn blurs() -> bool {
         && Ditto::colors().dialog.a < 1.0
 }
 
-/// A dialog's ground over the blurred window. Where the room round it is `shaded`, that draws its edge.
-pub(crate) fn over_backdrop(under: Modifier, shape: Shape, shaded: bool) -> Modifier {
-    let colors = Ditto::colors();
-    let edge = if shaded {
-        Color::TRANSPARENT
-    } else {
-        colors.line
-    };
-    backdrop_blur(under, Dp(24.0), shape)
-        .outer_shadow(Floating::Dialog.elevation(), shape)
-        .outside_line(shape, Dp(1.0), edge)
-        .clip_shape(shape)
-        .background(colors.dialog)
-}
-
 /// The soft glow round what ends in an answer.
 pub(crate) fn glow(under: Modifier, color: Color, shape: Shape) -> Modifier {
-    drop_shadow(under, shadow_of(18.0, color.with_alpha(0.22), 0.0), shape)
+    under.drop_shadow(shadow_of(18.0, color.with_alpha(0.22), 0.0), shape)
 }
 
 pub(crate) trait Lines {
@@ -320,13 +310,13 @@ pub(crate) trait Lines {
 
 impl Lines for Modifier {
     fn outside_line(self, shape: Shape, width: Dp, color: Color) -> Modifier {
-        outline(
-            self,
+        self.outline(
             Outline {
                 color,
                 width,
                 gap: Dp::ZERO,
                 behind: true,
+                keep_corners: false,
             },
             shape,
         )

@@ -112,7 +112,12 @@ fn nested_row<K: Clone + Eq + Hash + 'static>(
     menu: Option<CallbackWith<K, Vec<MenuEntry>>>,
 ) {
     let of = item.key.clone();
-    let deep = Modifier::new().padding(room(32.0 * item.level as f64, 0.0, 0.0, 0.0));
+    let deep = Modifier::new().padding(Padding::new(
+        Dp(32.0 * item.level as f64),
+        Dp::ZERO,
+        Dp::ZERO,
+        Dp::ZERO,
+    ));
     let entries = move || menu.map_or_else(Vec::new, |menu| menu.call(of.clone()));
     context_menu(entries, move || {
         let colors = Ditto::colors();
@@ -128,7 +133,7 @@ fn nested_row<K: Clone + Eq + Hash + 'static>(
                     on_pick.call(own.clone());
                 })
                 .height(Ditto::sizes().row)
-                .padding(room(8.0, 0.0, 4.0, 0.0)),
+                .padding(Padding::new(Dp(8.0), Dp::ZERO, Dp(4.0), Dp::ZERO)),
             )
             .item_spacing(Dp(6.0))
             .cross_axis_alignment(CrossAxisAlignment::Center)

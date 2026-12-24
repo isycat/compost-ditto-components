@@ -1,5 +1,7 @@
 //! The tools of a place, over its view.
 
+use std::{cell::Cell, rc::Rc, time::Duration};
+
 use compost_components::boxed::box_with_constraints;
 use compost_foundation::modifier::Padding;
 use compost_ui::{
@@ -12,8 +14,8 @@ use compost_ui::{
 };
 
 use crate::{
-    Along, Handler, IconSize, MenuEntry, MenuItem, Side,
-    drags::{Carried, HOLD, Lifts, on_carry},
+    Along, DittoMotion, Escapes, Handler, IconSize, MenuEntry, MenuItem, Side,
+    carry::carries,
     floating_content, icon_button,
     kit::*,
     menu::{menu, menu_body},
@@ -199,7 +201,6 @@ struct Standing {
     /// How far it has been carried, while it is.
     by: State<Option<[f32; 2]>>,
     stood: State<[f32; 2]>,
-    size: State<[f32; 2]>,
     view: State<[f32; 2]>,
 }
 
@@ -232,11 +233,10 @@ pub fn action_bar(
     if shown.is_empty() {
         return;
     }
-    let margins = margins.unwrap_or_else(|| room(16.0, 16.0, 16.0, 16.0));
+    let margins = margins.unwrap_or_else(|| Padding::new(Dp(16.0), Dp(16.0), Dp(16.0), Dp(16.0)));
     let standing = Standing {
         by: remember(|| None),
         stood: remember(|| [0.0; 2]),
-        size: remember(|| [0.0; 2]),
         view: remember(|| [0.0; 2]),
     };
     let ending = remember(|| [0.0_f32; 2]);
@@ -292,18 +292,15 @@ pub fn action_bar(
             margins,
         })
         .child(move || {
-            bar(shown.clone(), more.clone(), place, standing)
-                .end_shared(match end {
-                    Some(end) => RenderSlot::new(move || {
-                        boxed()
-                            .modifier(on_size(Modifier::new(), move |across, tall| {
-                                ending.set_if_changed([across, tall]);
-                            }))
-                            .children_shared(end);
-                    }),
-                    None => RenderSlot::empty(),
-                })
-                .ends(end.is_some());
+            let bar = bar(shown.clone(), more.clone(), place, standing);
+            let Some(end) = end else { return };
+            bar.end(move || {
+                boxed()
+                    .modifier(Modifier::new().on_layout_size_changed(move |size: PxSize| {
+                        ending.set_if_changed([size.width.to_f32(), size.height.to_f32()]);
+                    }))
+                    .children_shared(end);
+            });
         });
     })
     .modifier(modifier.unwrap_or_default());
@@ -325,7 +322,7 @@ impl LayoutPolicy for Placing {
         let bar = scope.children()[0];
         let free = Constraint::new(AxisConstraint::NONE, AxisConstraint::NONE);
         let size = bar.measure(scope, &free)?.size();
-        let whole = |size: Dp| pixels(size);
+        let whole = |size: Dp| size.to_px().0;
         let left = whole(self.margins.left);
         let top = whole(self.margins.top);
         let right = width.0 - whole(self.margins.right);
@@ -348,9 +345,6 @@ impl LayoutPolicy for Placing {
         };
         self.standing.stood.set_if_changed([x as f32, y as f32]);
         self.standing
-            .size
-            .set_if_changed([size.width.to_f32(), size.height.to_f32()]);
-        self.standing
             .view
             .set_if_changed([width.to_f32(), height.to_f32()]);
         let by = self.standing.by.get().unwrap_or_default();
@@ -370,7 +364,6 @@ fn bar(
     place: BarPlace,
     standing: Standing,
     end: Option<RenderSlot>,
-    ends: Option<bool>,
 ) {
     let upright = place.upright();
     // A bar's menus open into the view, away from the edge it stands at.
@@ -398,7 +391,7 @@ fn bar(
             rule(upright);
             more_tools(more.clone(), side);
         }
-        if let Some(end) = end.filter(|_| ends.unwrap_or(false)) {
+        if let Some(end) = end {
             rule(upright);
             end.render();
         }
@@ -459,51 +452,62 @@ fn rule(upright: bool) {
 #[compost]
 fn grip(place: BarPlace, standing: Standing) {
     let upright = place.upright();
-    let hears = CallbackWith::new(move |now: Carried| match now {
-        Carried::Gone { by, .. } => standing.by.set(Some(by)),
-        Carried::Ends { kept } => {
-            if let Some(by) = standing.by.get().filter(|_| kept) {
-                let stood = standing.stood.get();
-                let at = [stood[0] + by[0], stood[1] + by[1]];
-                let (size, view) = (standing.size.get(), standing.view.get());
-                let edges = [
-                    (BarEdge::Left, at[0]),
-                    (BarEdge::Top, at[1]),
-                    (BarEdge::Right, view[0] - at[0] - size[0]),
-                    (BarEdge::Bottom, view[1] - at[1] - size[1]),
-                ];
-                let mut nearest = edges[0];
-                for edge in edges {
-                    if edge.1 < nearest.1 {
-                        nearest = edge;
-                    }
-                }
-                place.at.set(if nearest.1 <= px(NEAR) {
-                    nearest.0
-                } else {
-                    BarEdge::Free
-                });
-                place.free.set(at.map(|at| Dp::from_pixels_f32(at).0));
-            }
-            standing.by.set(None);
-        }
-    });
+    let escapes = Escapes::current();
+    let bar = remember(|| None::<LayoutCoordinates>);
     tooltip(Ditto::words().move_it(), move || {
         let size = if upright {
             Modifier::new().size(Dp(36.0), Dp(GRIP))
         } else {
             Modifier::new().size(Dp(GRIP), Dp(36.0))
         };
+        let escapes = escapes.clone();
+        let carried = size
+            .on_layout_coordinates(move |here: LayoutCoordinates| {
+                bar.set_if_changed(here.parent_layout_coordinates());
+            })
+            .hover_cursor_icon(CursorIcon::Pointer)
+            .pointer_input(place, move |scope| {
+                let gone = Rc::new(Cell::new(PxPosition::ZERO));
+                let goes = gone.clone();
+                let on_move = move |by: PxPosition, _| {
+                    goes.set(by);
+                    standing.by.set(Some([by.x, by.y]));
+                };
+                let on_end = move |kept: bool| {
+                    if kept {
+                        let size = bar.get().map(|bar| bar.local_size).unwrap_or_default();
+                        let (stood, by) = (standing.stood.get(), gone.get());
+                        let [x, y] = [stood[0] + by.x, stood[1] + by.y];
+                        let [width, height] = standing.view.get();
+                        let edges = [
+                            (BarEdge::Left, x),
+                            (BarEdge::Top, y),
+                            (BarEdge::Right, width - x - size.width.to_f32()),
+                            (BarEdge::Bottom, height - y - size.height.to_f32()),
+                        ];
+                        let nearest = edges.into_iter().min_by(|a, b| a.1.total_cmp(&b.1));
+                        let (edge, away) = nearest.unwrap_or(edges[0]);
+                        place.at.set(if away <= Dp(NEAR).to_pixels_f32() {
+                            edge
+                        } else {
+                            BarEdge::Free
+                        });
+                        place.free.set([x, y].map(|at| Dp::from_pixels_f32(at).0));
+                    }
+                    standing.by.set(None);
+                };
+                carries(scope, escapes.clone(), false, false, on_move, on_end)
+            });
         boxed()
-            .modifier(on_carry(
-                size.hover_cursor_icon(CursorIcon::Pointer),
-                Lifts::default(),
-                hears,
-            ))
+            .modifier(carried)
             .alignment(Alignment::Center)
             .children(move || {
                 icon(DittoIcons::DRAG_INDICATOR)
-                    .rotation(if upright { 90.0 } else { 0.0 })
+                    .modifier(if upright {
+                        Modifier::new().rotate(90.0)
+                    } else {
+                        Modifier::new()
+                    })
                     .size(Dp(18.0))
                     .tint(Ditto::colors().outline);
             });
@@ -533,8 +537,9 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
     if holds {
         let now = remember(|| tool.clone());
         now.set_if_changed(tool.clone());
-        stands = on_keys_first(on_hold(stands, now, open, under, list), move |stroke| {
-            let opens = stroke.down() && stroke.is(NamedKey::ArrowDown) && stroke.alt();
+        stands = on_hold(stands, now, open, under, list).on_preview_key_event(move |event| {
+            let opens =
+                event.is_key_down() && event.is(NamedKey::ArrowDown) && event.is_alt_pressed();
             if opens {
                 open.set(true);
             }
@@ -558,22 +563,18 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
             .tip_side(side);
         if open.get() {
             let tool = tool.clone();
-            popup(Beside {
-                side,
-                along: Along::Start,
-                gap: Dp(10.0),
-                margin: Dp::ZERO,
-            })
-            .isolate_keyboard_input(true)
-            .on_dismiss_request(move || open.set(false))
-            .child(move || {
-                let seen = Modifier::new().on_layout_coordinates(move |here: LayoutCoordinates| {
-                    list.set(Some(here));
+            popup(Beside::new(side, Along::Start, Dp(10.0).into()))
+                .isolate_keyboard_input(true)
+                .on_dismiss_request(move || open.set(false))
+                .child(move || {
+                    let seen =
+                        Modifier::new().on_layout_coordinates(move |here: LayoutCoordinates| {
+                            list.set(Some(here));
+                        });
+                    hold_menu(tool.clone(), move || open.set(false))
+                        .modifier(seen)
+                        .under_optional(under.get());
                 });
-                hold_menu(tool.clone(), move || open.set(false))
-                    .modifier(seen)
-                    .under_optional(under.get());
-            });
         }
     });
 }
@@ -591,7 +592,7 @@ fn on_hold(
     let row_at = move |at: PxPosition| {
         let bounds = list.with(|list| list.map(LayoutCoordinates::window_bounds))?;
         let across = at.x - bounds.x;
-        let down = at.y - bounds.y - px(4.0);
+        let down = at.y - bounds.y - Dp(4.0).to_pixels_f32();
         let rows = tool.with(|tool| tool.family.len());
         (across >= 0.0 && across <= bounds.width && down >= 0.0)
             .then(|| (down / row.to_pixels_f32()) as usize)
@@ -606,19 +607,18 @@ fn on_hold(
                 continue;
             };
             let size = event.size;
-            let Some(down) = event.changes.iter_mut().find(|change| {
-                matches!(
-                    change.content,
-                    CursorEventContent::Pressed(PressKeyEventType::Left | PressKeyEventType::Right)
-                )
-            }) else {
+            let Some(down) = event
+                .changes
+                .iter_mut()
+                .find(|change| matches!(change.content, CursorEventContent::Pressed(_)))
+            else {
                 continue;
             };
             if !tool.with(|tool| tool.enabled) {
                 continue;
             }
-            let corner =
-                at.x > size.width.to_f32() - px(CORNER) && at.y > size.height.to_f32() - px(CORNER);
+            let corner = at.x > size.width.to_f32() - Dp(CORNER).to_pixels_f32()
+                && at.y > size.height.to_f32() - Dp(CORNER).to_pixels_f32();
             let second = down.content == CursorEventContent::Pressed(PressKeyEventType::Right);
             let pointer = down.pointer_id;
             let ends = |content: &CursorEventContent| {
@@ -630,7 +630,7 @@ fn on_hold(
             if second || corner {
                 down.consume();
             } else {
-                let deadline = down.timestamp + HOLD;
+                let deadline = down.timestamp + Duration::from_millis(DittoMotion::HOLD);
                 let mut rested = false;
                 loop {
                     let Some(event) = scope.await_pointer_event_until(pass, deadline).await else {
@@ -694,8 +694,4 @@ pub(crate) fn hold_menu(
         .modifier(modifier.unwrap_or_default())
         .least(Dp(230.0))
         .lit_optional(lit);
-}
-
-fn pixels(size: Dp) -> i32 {
-    crate::place::pixels(size)
 }

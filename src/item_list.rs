@@ -199,7 +199,12 @@ fn piece<K: Clone + Eq + Hash + 'static>(
                             picks,
                         )
                         .size_in(None, None, Some(Ditto::sizes().item), None)
-                        .padding(room(12.0, 0.0, 4.0, 0.0)),
+                        .padding(Padding::new(
+                            Dp(12.0),
+                            Dp::ZERO,
+                            Dp(4.0),
+                            Dp::ZERO,
+                        )),
                     )
                     .item_spacing(Dp(8.0))
                     .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -213,9 +218,12 @@ fn piece<K: Clone + Eq + Hash + 'static>(
                     unfolding(lit, move || {
                         let settings = settings.clone();
                         property_rows(move || settings.call(())).modifier(
-                            Modifier::new()
-                                .fill_max_width()
-                                .padding(room(12.0, 2.0, 12.0, 12.0)),
+                            Modifier::new().fill_max_width().padding(Padding::new(
+                                Dp(12.0),
+                                Dp(2.0),
+                                Dp(12.0),
+                                Dp(12.0),
+                            )),
                         );
                     });
                 }
@@ -260,7 +268,12 @@ fn piece_row<K: Clone + Eq + Hash + 'static>(
             text(name.clone()).color(ink);
             if !about.is_empty() {
                 text(about.clone())
-                    .modifier(Modifier::new().padding(room(0.0, 0.0, 0.0, 6.0)))
+                    .modifier(Modifier::new().padding(Padding::new(
+                        Dp::ZERO,
+                        Dp::ZERO,
+                        Dp::ZERO,
+                        Dp(6.0),
+                    )))
                     .style(Ditto::types().caption)
                     .color(quiet)
                     .lines(2);

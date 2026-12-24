@@ -36,7 +36,7 @@ fn toggled(under: Modifier, name: Option<String>, on: Marked) -> Modifier {
             Marked::Off => Toggled::False,
             Marked::Mixed => Toggled::Mixed,
         }),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     })
 }
 
@@ -63,32 +63,35 @@ pub fn switch(
 ) {
     let touch = Ditto::touch();
     let colors = Ditto::colors();
-    let fast = tween(Ditto::motion().fast());
+    let fast = AnimationSpec::tween(Ditto::motion().fast());
     let lit = on == Marked::On;
-    let track = animate_color(
+    let track = animate_color_as_state(
         if lit {
             colors.primary
         } else {
             colors.secondary_container
         },
         fast,
-    );
-    let knob = animate_color(
+    )
+    .value();
+    let knob = animate_color_as_state(
         match on {
             Marked::Mixed => colors.outline,
             Marked::On => colors.surface_high,
             Marked::Off => colors.on_surface,
         },
         fast,
-    );
-    let at = animate_number(
+    )
+    .value();
+    let at = animate_dp_as_state(
         match on {
-            Marked::On => 22.0,
-            Marked::Mixed => 12.0,
-            Marked::Off => 2.0,
+            Marked::On => Dp(22.0),
+            Marked::Mixed => Dp(12.0),
+            Marked::Off => Dp(2.0),
         },
         settle(),
-    );
+    )
+    .value();
     let (width, height, across) = if touch {
         (52.0, 32.0, 28.0)
     } else {
@@ -107,13 +110,13 @@ pub fn switch(
         lit,
         on_change,
     );
-    let keyed = on_keys(pressed, move |stroke| {
-        let to = match stroke.named() {
+    let keyed = pressed.on_key_event(move |event| {
+        let to = match event.named() {
             Some(NamedKey::ArrowLeft) => false,
             Some(NamedKey::ArrowRight) => true,
             _ => return false,
         };
-        if stroke.down() && on != to.into() {
+        if event.is_key_down() && on != to.into() {
             on_change.call(to);
         }
         true
@@ -123,7 +126,7 @@ pub fn switch(
         boxed()
             .modifier(
                 Modifier::new()
-                    .offset(Dp(at), Dp(2.0))
+                    .offset(at, Dp(2.0))
                     .size(Dp(across), Dp(across))
                     .background_with_shape(knob, Shape::CAPSULE),
             )
@@ -208,7 +211,7 @@ pub fn check_row(
         on_change,
     );
     row()
-        .modifier(pressed.padding(room(0.0, 0.0, 4.0, 0.0)))
+        .modifier(pressed.padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO)))
         .item_spacing(Dp(6.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {

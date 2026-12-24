@@ -1,10 +1,18 @@
 //! Every setting of a program.
 
-use compost_ui::{FocusState, LayoutCoordinates, modifier::FocusModifierExt as _, provide_context};
+use std::collections::HashMap;
+
+use compost_components::md3::{
+    modifier::ModifierExt as _,
+    scrollable::{ScrollState, remember_scroll_state},
+};
+use compost_ui::{
+    FocusState, LayoutCoordinates, PxPosition, modifier::FocusModifierExt as _, provide_context,
+};
 
 use crate::{
-    ButtonKind, Handler, LabelColumn, Scroll, button, field::match_score, kit::*, press::choosable,
-    property_row, scrollbar, scrolled, search_field,
+    ButtonKind, Handler, LabelColumn, button, field::match_score, kit::*, press::choosable,
+    property_row, scrollbar, search_field,
 };
 
 /// One setting: its name, a line of help, and the control that applies it at once.
@@ -168,12 +176,10 @@ pub fn preferences(
             let (pages, page, foot) = (pages.clone(), page.clone(), foot.clone());
             let searches = query.with(|query| !query.is_empty());
             let view = PageView {
-                scroll: Scroll(
-                    remember_with_key((page.key.clone(), searches), Default::default),
-                    remember(Default::default),
-                ),
-                tops: remember_with_key(page.key.clone(), || vec![f32::MAX; page.sections.len()]),
+                scroll: key((page.key.clone(), searches), remember_scroll_state),
+                tops: remember_with_key(page.key.clone(), HashMap::new),
                 focused: remember_with_key(page.key.clone(), || None),
+                last: page.sections.len().saturating_sub(1),
             };
             page_names(pages.clone(), at, query, foot, view, on_open);
             boxed()
@@ -182,8 +188,9 @@ pub fn preferences(
                     let (pages, page) = (pages.clone(), page.clone());
                     column()
                         .modifier(
-                            view.scroll
-                                .scrolls(Modifier::new().fill_max_size())
+                            Modifier::new()
+                                .fill_max_size()
+                                .vertical_scroll(view.scroll.controller())
                                 .padding_symmetric(Dp(28.0), Dp(20.0)),
                         )
                         .children(move || {
@@ -197,11 +204,7 @@ pub fn preferences(
                                 }
                             });
                         });
-                    boxed()
-                        .modifier(Modifier::new().align(Alignment::CenterEnd))
-                        .children(move || {
-                            scrollbar(scrolled(view.scroll));
-                        });
+                    scrollbar(view.scroll).modifier(Modifier::new().align(Alignment::CenterEnd));
                 });
         });
 }
@@ -209,25 +212,27 @@ pub fn preferences(
 /// What is seen of a page.
 #[derive(Clone, Copy, PartialEq)]
 struct PageView {
-    scroll: Scroll,
+    scroll: ScrollState,
     /// How far down each section begins.
-    tops: State<Vec<f32>>,
+    tops: State<HashMap<usize, f32>>,
     /// The section the keys are in.
     focused: State<Option<usize>>,
+    last: usize,
 }
 
 impl PageView {
     fn in_view(self) -> usize {
-        let (offset, most) = (self.scroll.offset(), self.scroll.most());
+        let at = self.scroll.value();
         self.focused.get().unwrap_or_else(|| {
-            self.tops.with(|tops| {
-                // At the very end the last one is in view, however short it is.
-                if offset > 0.0 && offset >= most - 0.5 {
-                    return tops.len().saturating_sub(1);
-                }
-                let begun = |top: &f32| *top <= offset + 24.0;
-                tops.iter().rposition(begun).unwrap_or(0)
-            })
+            // At the very end the last one is in view, however short it is.
+            if at > 0.0 && at == self.scroll.max_value() {
+                return self.last;
+            }
+            let begun = |section: &usize| {
+                self.tops
+                    .with(|tops| tops.get(section).is_some_and(|top| *top <= at + 24.0))
+            };
+            (0..=self.last).rev().find(begun).unwrap_or(0)
         })
     }
 }
@@ -241,7 +246,7 @@ fn page_names(
     view: PageView,
     on_open: CallbackWith<String>,
 ) {
-    let names = Scroll::remember();
+    let names = remember_scroll_state();
     column()
         .modifier(
             Modifier::new()
@@ -256,14 +261,19 @@ fn page_names(
                 move |typed| query.set(typed),
                 Ditto::words().search_settings(),
             )
-            .modifier(
-                Modifier::new()
-                    .fill_max_width()
-                    .padding(room(0.0, 0.0, 0.0, 10.0)),
-            );
+            .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                Dp::ZERO,
+                Dp::ZERO,
+                Dp::ZERO,
+                Dp(10.0),
+            )));
             let pages = pages.clone();
             column()
-                .modifier(names.scrolls(Modifier::new().weight(1.0)))
+                .modifier(
+                    Modifier::new()
+                        .weight(1.0)
+                        .vertical_scroll(names.controller()),
+                )
                 .item_spacing(Dp(2.0))
                 .children(move || {
                     for (index, page) in pages.iter().enumerate() {
@@ -283,8 +293,9 @@ fn page_names(
                                             at == in_view,
                                             move || {
                                                 view.focused.set(None);
-                                                let top = view.tops.with(|tops| tops[at]);
-                                                view.scroll.glide(top - view.scroll.offset());
+                                                let top =
+                                                    view.tops.with(|tops| tops.get(&at).copied());
+                                                view.scroll.animate_scroll_to(top.unwrap_or(0.0));
                                             },
                                         );
                                     });
@@ -295,7 +306,12 @@ fn page_names(
                 });
             if !foot.is_empty() {
                 text(foot.clone())
-                    .modifier(Modifier::new().padding(room(10.0, 8.0, 10.0, 0.0)))
+                    .modifier(Modifier::new().padding(Padding::new(
+                        Dp(10.0),
+                        Dp(8.0),
+                        Dp(10.0),
+                        Dp::ZERO,
+                    )))
                     .style(Ditto::types().caption)
                     .color(Ditto::colors().on_surface_variant)
                     .lines(3);
@@ -305,8 +321,6 @@ fn page_names(
 
 #[compost]
 fn whole_page(page: SettingsPage, view: PageView) {
-    // Where the first section stands, which the others are counted from.
-    let base = remember(|| 0.0_f32);
     let alone = page.sections.len() == 1;
     for (at, section) in page.sections.iter().enumerate() {
         let resets = page.on_reset.clone().filter(|_| at == 0);
@@ -323,15 +337,12 @@ fn whole_page(page: SettingsPage, view: PageView) {
         let placed = Modifier::new()
             .size_in(None, Some(COLUMN), None, None)
             .fill_max_width()
-            .padding(room(0.0, top, 0.0, 0.0))
+            .padding(Padding::new(Dp::ZERO, Dp(top), Dp::ZERO, Dp::ZERO))
             .on_layout_coordinates(move |here: LayoutCoordinates| {
-                let y = here.window_bounds().y;
-                if at == 0 {
-                    base.set_if_changed(y);
-                }
-                let from = y - base.get();
-                if view.tops.with(|tops| tops[at] != from) {
-                    view.tops.with_mut(|tops| tops[at] = from);
+                let parent = here.parent_layout_coordinates().unwrap_or(here);
+                let top = parent.local_position_of(here, PxPosition::ZERO).y.trunc();
+                if view.tops.with(|tops| tops.get(&at) != Some(&top)) {
+                    view.tops.with_mut(|tops| tops.insert(at, top));
                 }
             })
             .on_focus_changed(move |now: FocusState| {
@@ -396,7 +407,7 @@ fn found(pages: Vec<SettingsPage>, query: String) {
                     Modifier::new()
                         .size_in(None, Some(COLUMN), None, None)
                         .fill_max_width()
-                        .padding(room(0.0, top, 0.0, 0.0)),
+                        .padding(Padding::new(Dp::ZERO, Dp(top), Dp::ZERO, Dp::ZERO)),
                 )
                 .children(move || {
                     heading(name.clone());
@@ -434,13 +445,16 @@ fn heading(name: String, end: Option<RenderSlot>) {
         .modifier(
             Modifier::new()
                 .fill_max_width()
-                .padding(room(0.0, 0.0, 0.0, 6.0))
+                .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(6.0)))
                 .height(Dp(32.0)),
         )
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             text(name.clone())
-                .modifier(choice_group(Modifier::new().weight(1.0), Role::Heading))
+                .modifier(Modifier::new().weight(1.0).semantics(SemanticsArgs {
+                    role: Some(Role::Heading),
+                    ..SemanticsArgs::default()
+                }))
                 .style(Ditto::types().headline)
                 .color(Ditto::colors().on_surface);
             if let Some(end) = end {
@@ -476,7 +490,14 @@ fn section_name(name: String, in_view: bool, on_go: Callback) {
     let look = Pressable::new(rounded(Dp(8.0)));
     let stands = Modifier::new().fill_max_width().height(height);
     row()
-        .modifier(choosable(stands, look, in_view, on_go).padding(room(23.0, 0.0, 10.0, 0.0)))
+        .modifier(
+            choosable(stands, look, in_view, on_go).padding(Padding::new(
+                Dp(23.0),
+                Dp::ZERO,
+                Dp(10.0),
+                Dp::ZERO,
+            )),
+        )
         .item_spacing(Dp(10.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {

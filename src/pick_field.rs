@@ -1,17 +1,12 @@
 //! Choices by what they look like.
 
 use compost_components::md3::{
-    lazy_list::{LazyListController, lazy_column},
+    lazy_grid::{GridCells, lazy_vertical_grid, remember_lazy_grid_state},
     scrollable::ScrollBarBehavior,
-};
-use compost_ui::{
-    AxisConstraint, ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px,
-    PxPosition,
-    layout::{MeasureScope, layout},
 };
 
 use crate::{
-    Handler, Scroll, Shared,
+    Handler, Shared,
     field::search_field,
     floating_content,
     kit::*,
@@ -19,7 +14,6 @@ use crate::{
     scroll_hints,
     select_field::{Opened, pressed_field, ranked},
     theme::SEMI_BOLD,
-    typed::OnKey,
 };
 
 /// One thing picked by how it looks.
@@ -198,26 +192,20 @@ pub fn picker_grid<T: Clone + PartialEq + 'static>(
         .position(|pick| chosen.as_ref() == Some(&pick.value));
     // The one the arrows have come to; none until they are used, or letters have narrowed the grid.
     let lit = remember_with_key(asked, || (!blank).then_some(0_usize));
-    let grid = remember(LazyListController::new);
-    let scroll = Scroll::remember();
-    let line = remember(|| 0.0_f32);
+    let grid = remember_lazy_grid_state();
     launch((), async move {
         if let Some(at) = stands.filter(|&at| at >= columns * 3) {
-            grid.with_mut(|grid| grid.scroll_to_item(at / columns, Dp::ZERO));
+            grid.scroll_to_item(at);
         }
     });
     let now = lit.get();
     launch(now, async move {
-        let Some(row) = now.map(|now| now / columns) else {
-            return;
-        };
-        let (pitch, gap) = (line.get(), px(2.0));
-        let top = (pitch + gap) * row as f32;
-        let whole = pitch > 0.0
-            && top >= scroll.offset()
-            && top + pitch <= scroll.offset() + scroll.viewport();
+        let Some(now) = now else { return };
+        let whole = grid.visible_items().iter().any(|it| {
+            it.index == now && it.offset >= 0.0 && it.offset + it.size <= grid.viewport_end_offset()
+        });
         if !whole {
-            grid.with_mut(|grid| grid.animate_scroll_to_item(row, Dp::ZERO));
+            grid.animate_scroll_to_item(now);
         }
     });
     let take = CallbackWith::new(move |value: T| {
@@ -227,10 +215,10 @@ pub fn picker_grid<T: Clone + PartialEq + 'static>(
         }
     });
     let there = shown.clone();
-    let keyed = OnKey::new(move |stroke| {
+    let keyed = move |event: KeyEvent| {
         let at = now.or(stands);
         let within = query.with(String::is_empty) || now.is_some_and(|now| now > 0);
-        let to = match stroke.named() {
+        let to = match event.named() {
             Some(NamedKey::ArrowDown) => Some(at.map_or(0, |at| at + columns)),
             Some(NamedKey::ArrowUp) => at.and_then(|at| at.checked_sub(columns)),
             // In the words typed the arrows across move the caret, until the arrows down have gone into the grid.
@@ -239,15 +227,15 @@ pub fn picker_grid<T: Clone + PartialEq + 'static>(
             Some(NamedKey::Enter) => at,
             _ => return false,
         };
-        if let Some(to) = to.filter(|&to| stroke.down() && to < there.len()) {
-            if stroke.is(NamedKey::Enter) {
+        if let Some(to) = to.filter(|&to| event.is_key_down() && to < there.len()) {
+            if event.is(NamedKey::Enter) {
                 take.call(there[to].value.clone());
             } else {
                 lit.set(Some(to));
             }
         }
         true
-    });
+    };
     column()
         .modifier(modifier.unwrap_or_default())
         .children(move || {
@@ -261,72 +249,35 @@ pub fn picker_grid<T: Clone + PartialEq + 'static>(
                     .color(Ditto::colors().on_surface_variant);
             }
             let (shown, chosen) = (shown.clone(), chosen.clone());
-            scroll_hints(scroll, move || {
+            scroll_hints(grid, move || {
                 let (shown, chosen) = (shown.clone(), chosen.clone());
-                lazy_column()
+                lazy_vertical_grid()
+                    .columns(GridCells::fixed(columns))
                     .modifier(Modifier::new().fill_max_width())
-                    .controller(grid)
-                    .viewport_controller(scroll.0)
+                    .state(grid)
                     .scrollbar_behavior(ScrollBarBehavior::Hidden)
-                    .item_spacing(Dp(2.0))
+                    .cross_axis_spacing(Dp(3.0))
+                    .main_axis_spacing(Dp(2.0))
                     .max_viewport_main(height.to_px())
-                    .items(shown.len().div_ceil(columns), move |at| {
-                        let from = at * columns;
-                        let picks = shown[from..shown.len().min(from + columns)].to_vec();
-                        let chosen = chosen.clone();
-                        let measured = on_size(Modifier::new().fill_max_width(), move |_, tall| {
-                            line.set_if_changed(tall);
-                        });
-                        layout(Slots {
-                            columns,
-                            gap: Dp(3.0),
-                        })
-                        .modifier(measured)
-                        .child(move || {
-                            for (index, pick) in picks.iter().enumerate() {
-                                let value = pick.value.clone();
-                                pick_card(
-                                    pick.name.clone(),
-                                    pick.picture.clone(),
-                                    chosen.as_ref() == Some(&pick.value),
-                                    now == Some(from + index),
-                                    move || take.call(value.clone()),
-                                );
-                            }
-                        });
+                    .items(shown.len(), move |at| {
+                        let pick = &shown[at];
+                        let value = pick.value.clone();
+                        pick_card(
+                            pick.name.clone(),
+                            pick.picture.clone(),
+                            chosen.as_ref() == Some(&pick.value),
+                            now == Some(at),
+                            move || take.call(value.clone()),
+                        );
                     });
             })
-            .modifier(Modifier::new().padding(room(0.0, 6.0, 0.0, 0.0)));
+            .modifier(Modifier::new().padding(Padding::new(
+                Dp::ZERO,
+                Dp(6.0),
+                Dp::ZERO,
+                Dp::ZERO,
+            )));
         });
-}
-
-/// One line of a grid: `columns` alike, the first a pixel wider where they don't come out even.
-#[derive(Clone, Copy, PartialEq)]
-struct Slots {
-    columns: usize,
-    gap: Dp,
-}
-
-impl LayoutPolicy for Slots {
-    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
-        let width = scope.parent_constraint().width().max.unwrap_or(Px::ZERO).0;
-        let (count, gap) = (self.columns as i32, self.gap.to_px().0);
-        let shared = (width - gap * (count - 1)).max(0);
-        let mut result = LayoutResult::new(ComputedData::ZERO);
-        let (mut x, mut height) = (0, Px::ZERO);
-        for (at, child) in (0..).zip(scope.children()) {
-            let slot = shared / count + i32::from(at < shared % count);
-            let within = Constraint::new(AxisConstraint::exact(Px(slot)), AxisConstraint::NONE);
-            height = height.max(child.measure(scope, &within)?.size().height);
-            result.place_child(child, PxPosition::new(Px(x), Px::ZERO));
-            x += slot + gap;
-        }
-        result.size = ComputedData {
-            width: Px(width),
-            height,
-        };
-        Ok(result)
-    }
 }
 
 /// What the pictures lie on, in every scheme: alphas and stamps are light on black.

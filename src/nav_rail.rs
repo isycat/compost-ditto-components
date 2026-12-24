@@ -1,6 +1,6 @@
 //! The places of a program of pages.
 
-use compost_components::boxed::box_with_constraints;
+use compost_components::{boxed::box_with_constraints, kept_content::kept_content};
 use compost_foundation::modifier::SelectableArgs;
 use compost_ui::{
     Constraint, LayoutPolicy, LayoutResult, MeasurementError, PxPosition, RenderSlotWith,
@@ -72,7 +72,10 @@ pub fn nav_rail<T: Clone + PartialEq + 'static>(
         .fill_max_height()
         .padding_symmetric(Dp::ZERO, Dp(12.0));
     column()
-        .modifier(choice_group(stands, Role::TabList))
+        .modifier(stands.semantics(SemanticsArgs {
+            role: Some(Role::TabList),
+            ..SemanticsArgs::default()
+        }))
         .item_spacing(Dp(12.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
@@ -114,7 +117,10 @@ pub fn nav_bar<T: Clone + PartialEq + 'static>(
         .height(Dp(80.0))
         .background(Ditto::colors().surface_container);
     row()
-        .modifier(choice_group(stands, Role::TabList))
+        .modifier(stands.semantics(SemanticsArgs {
+            role: Some(Role::TabList),
+            ..SemanticsArgs::default()
+        }))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             for (index, place) in places.iter().take(4).enumerate() {
@@ -156,26 +162,29 @@ pub fn nav_pages<T: Clone + PartialEq + std::hash::Hash + 'static>(
     top: Option<RenderSlot>,
 ) {
     let goes: Vec<T> = places.iter().map(|place| place.key.clone()).collect();
-    let keyed = on_keys_first(
-        modifier.unwrap_or_default().fill_max_size(),
-        move |stroke| {
-            if !stroke.down() || !stroke.command() || stroke.shift() || stroke.alt() {
+    let keyed = modifier
+        .unwrap_or_default()
+        .fill_max_size()
+        .on_preview_key_event(move |event| {
+            if !event.is_key_down()
+                || !(event.is_ctrl_pressed() || event.is_meta_pressed())
+                || event.is_shift_pressed()
+                || event.is_alt_pressed()
+            {
                 return false;
             }
-            let place = place_key(stroke).and_then(|at| goes.get(at));
+            let place = place_key(event).and_then(|at| goes.get(at));
             if let Some(place) = place {
                 on_go.call(place.clone());
             }
             place.is_some()
-        },
-    );
-    let visited = remember(Vec::new);
+        });
     box_with_constraints(move |given: Constraint| {
         let narrow = given.width.max.is_some_and(|most| Dp::from(most).0 < 600.0);
         let (places, at, last) = (places.clone(), at.clone(), last.clone());
         if narrow {
             column().children(move || {
-                kept_page(at.clone(), page, visited)
+                kept_content(at.clone(), move |at| page.render(at))
                     .modifier(Modifier::new().weight(1.0).fill_max_width());
                 nav_bar(places.clone(), at.clone(), on_go);
             });
@@ -184,7 +193,7 @@ pub fn nav_pages<T: Clone + PartialEq + std::hash::Hash + 'static>(
                 nav_rail(places.clone(), at.clone(), on_go)
                     .last_optional(last.clone())
                     .top_shared(top.unwrap_or_else(RenderSlot::empty));
-                kept_page(at.clone(), page, visited)
+                kept_content(at.clone(), move |at| page.render(at))
                     .modifier(Modifier::new().weight(1.0).fill_max_height());
             });
         }
@@ -192,49 +201,9 @@ pub fn nav_pages<T: Clone + PartialEq + std::hash::Hash + 'static>(
     .modifier(keyed);
 }
 
-/// The page of the place it is `at`, those `visited` before standing by unseen.
-#[compost]
-fn kept_page<T: Clone + PartialEq + std::hash::Hash + 'static>(
-    at: T,
-    page: RenderSlotWith<T>,
-    visited: State<Vec<T>>,
-    modifier: Option<Modifier>,
-) {
-    if !visited.with(|visited| visited.contains(&at)) {
-        visited.with_mut(|visited| visited.push(at.clone()));
-    }
-    let pages = visited.get();
-    let shown = pages.iter().position(|one| *one == at).unwrap_or(0);
-    layout(Shown(shown))
-        .modifier(modifier.unwrap_or_default())
-        .child(move || {
-            for one in &pages {
-                key(one.clone(), || {
-                    let one = one.clone();
-                    boxed().children(move || page.render(one.clone()));
-                });
-            }
-        });
-}
-
-/// One of its children, in all the room there is.
-#[derive(Clone, Copy, PartialEq)]
-struct Shown(usize);
-
-impl LayoutPolicy for Shown {
-    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
-        let given = *scope.parent_constraint().as_ref();
-        let child = scope.children()[self.0];
-        let size = child.measure(scope, &given)?.size();
-        let mut result = LayoutResult::new(size);
-        result.place_child(child, PxPosition::ZERO);
-        Ok(result)
-    }
-}
-
 /// Which place a key goes to with Ctrl: 1 the first, and 9 the ninth.
-pub(crate) fn place_key(stroke: &Stroke<'_>) -> Option<usize> {
-    let PhysicalKey::Code(code) = stroke.event().physical_key else {
+pub(crate) fn place_key(event: &KeyEvent) -> Option<usize> {
+    let PhysicalKey::Code(code) = event.event().physical_key else {
         return None;
     };
     [

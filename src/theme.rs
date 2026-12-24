@@ -62,6 +62,8 @@ impl DittoType {
             font_weight: weight,
             letter_spacing: Dp::ZERO,
             font_family: family,
+            italic: false,
+            font_features: None,
         };
         Self {
             fonts,

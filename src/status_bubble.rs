@@ -1,14 +1,25 @@
 //! A word that says something worked.
 
-use compost_ui::{accesskit::Live, popup::popup};
+use std::{rc::Rc, time::Duration};
 
-use crate::{Along, Side, floating_content, kit::*, motion::play, place::Beside};
+use compost_ui::{accesskit::Live, popup::popup, spawn_local};
+
+use crate::{Along, Side, floating_content, kit::*, place::Beside};
 
 /// What a [`status_bubble`] says: [`say`](Self::say) it as the thing happens.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Status {
-    word: State<Option<String>>,
-    said: State<u64>,
+    word: State<Option<Word>>,
+}
+
+/// What was said, and no other time the same was said.
+#[derive(Clone)]
+struct Word(Rc<str>);
+
+impl PartialEq for Word {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl Status {
@@ -16,19 +27,17 @@ impl Status {
     pub fn remember() -> Self {
         Self {
             word: remember(|| None),
-            said: remember(|| 0),
         }
     }
 
     /// One to three words, in the place of any still showing: “Copied”.
     pub fn say(self, words: impl Into<String>) {
-        self.said.with_mut(|said| *said += 1);
-        self.word.set(Some(words.into()));
+        self.word.set(Some(Word(words.into().into())));
     }
 }
 
 const IN: u64 = 140;
-const HOLDS: u64 = 900;
+const HOLDS: Duration = Duration::from_millis(900);
 const OUT: u64 = 450;
 
 /// # status_bubble
@@ -53,15 +62,9 @@ pub fn status_bubble(status: Status, content: RenderSlot, modifier: Option<Modif
             let Some(word) = status.word.get() else {
                 return;
             };
-            popup(Beside {
-                side: Side::Above,
-                along: Along::Middle,
-                gap: Dp(8.0),
-                margin: Dp::ZERO,
-            })
-            .child(move || {
+            popup(Beside::new(Side::Above, Along::Middle, Dp(8.0).into())).child(move || {
                 let word = word.clone();
-                key(status.said.get(), || {
+                key(Rc::as_ptr(&word.0).addr(), || {
                     passing_word(status, word);
                 });
             });
@@ -69,55 +72,38 @@ pub fn status_bubble(status: Status, content: RenderSlot, modifier: Option<Modif
 }
 
 #[compost]
-fn passing_word(status: Status, word: String) {
+fn passing_word(status: Status, word: Word) {
+    let shown = remember_animatable(0.0_f32);
+    let scale = remember_animatable(0.85_f32);
     let still = Ditto::motion().reduced;
-    let shown = remember(|| 0.0_f64);
-    let scale = remember(|| 0.85_f64);
+    let said = word.clone();
     launch((), async move {
-        let said = status.said.get();
         if still {
-            shown.set(1.0);
-            scale.set(1.0);
+            shown.snap_to(1.0);
+            scale.snap_to(1.0);
         } else {
-            play(IN, |gone| {
-                shown.set(ease(gone));
-                let (rise, fall) = (2.0 / 3.0, 1.0 / 3.0);
-                scale.set(if gone < rise {
-                    0.85 + 0.21 * ease(gone / rise)
-                } else {
-                    1.06 - 0.06 * ease((gone - rise) / fall)
-                });
-            })
-            .await;
+            spawn_local(shown.animate_to(1.0, AnimationSpec::tween(IN))).detach();
+            scale
+                .animate_to(1.06, AnimationSpec::tween(IN * 2 / 3))
+                .await;
+            scale.animate_to(1.0, AnimationSpec::tween(IN / 3)).await;
         }
-        delay(std::time::Duration::from_millis(HOLDS)).await;
-        play(if still { 0 } else { OUT }, |gone| {
-            shown.set(1.0 - ease(gone));
-        })
-        .await;
-        if status.said.get() == said {
+        delay(HOLDS).await;
+        let goes = AnimationSpec::tween(if still { 0 } else { OUT });
+        shown.animate_to(0.0, goes).await;
+        if status.word.get().as_ref() == Some(&said) {
             status.word.set(None);
         }
     });
-    boxed()
-        .modifier(Modifier::new().alpha(shown.get() as f32))
-        .children(move || {
-            let word = word.clone();
-            compost_ui::scaled_box(scale.get() as f32).child(move || {
-                status_word(word.clone());
-            });
-        });
-}
-
-fn ease(at: f64) -> f64 {
-    crate::motion::cubic([0.4, 0.0, 0.2, 1.0], at.clamp(0.0, 1.0))
+    status_word(word.0.to_string())
+        .modifier(Modifier::new().alpha(shown.value()).scale(scale.value()));
 }
 
 #[compost]
 pub(crate) fn status_word(word: String, modifier: Option<Modifier>) {
     let spoken = modifier.unwrap_or_default().semantics(SemanticsArgs {
         live: Some(Live::Polite),
-        ..with_what_is_within()
+        ..SemanticsArgs::default()
     });
     boxed()
         .modifier(spoken.floating_in(Floating::Tooltip, Shape::CAPSULE))

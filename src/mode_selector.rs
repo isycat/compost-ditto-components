@@ -48,14 +48,17 @@ pub fn mode_selector<T: Clone + PartialEq + 'static>(
 ) {
     let height = Dp(if Ditto::touch() { 48.0 } else { 34.0 });
     row()
-        .modifier(choice_group(
+        .modifier(
             modifier
                 .unwrap_or_default()
                 .floating(Floating::Bar)
                 .height(height)
-                .padding_symmetric(Dp(6.0), Dp::ZERO),
-            Role::TabList,
-        ))
+                .padding_symmetric(Dp(6.0), Dp::ZERO)
+                .semantics(SemanticsArgs {
+                    role: Some(Role::TabList),
+                    ..SemanticsArgs::default()
+                }),
+        )
         .item_spacing(Dp(2.0))
         .children(move || {
             let (modes, on) = (modes.clone(), on.clone());

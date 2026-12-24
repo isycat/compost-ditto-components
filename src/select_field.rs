@@ -14,7 +14,6 @@ use crate::{
     kit::*,
     menu::menu_body,
     place::Beside,
-    typed::OnKey,
 };
 
 /// One of a [`select_field`]'s options.
@@ -145,10 +144,10 @@ pub fn select_field<T: Clone + PartialEq + 'static>(
         .chosen_optional(chosen.clone())
         .on_preview_optional(on_preview);
     });
-    let keyed = OnKey::new(move |stroke| {
+    let keyed = move |event: KeyEvent| {
         let count = options.len();
         let can = |&index: &usize| options[index].enabled;
-        let to = match (stroke.named(), stroke.letter()) {
+        let to = match (event.named(), event.character()) {
             (Some(NamedKey::ArrowDown), _) => (at.map_or(0, |at| at + 1)..count).find(can),
             (Some(NamedKey::ArrowUp), _) => (0..at.unwrap_or(0)).rev().find(can),
             (None, Some(letter)) => {
@@ -164,7 +163,7 @@ pub fn select_field<T: Clone + PartialEq + 'static>(
             on_choose.call(options[to].value.clone());
         }
         true
-    });
+    };
     let shown = now.as_ref().map(|now| now.name.clone()).unwrap_or_default();
     pressed_field(name, shown, opened)
         .modifier(modifier.unwrap_or_default())
@@ -248,13 +247,15 @@ fn select_menu<T: Clone + PartialEq + 'static>(
             close.call();
         });
     if searched {
-        body.head(move || {
+        body.head(move |taken: CallbackWith<KeyEvent, bool>| {
             search_field(query.get(), move |asked| query.set(asked), search.clone())
-                .modifier(
-                    Modifier::new()
-                        .fill_max_width()
-                        .padding(room(0.0, 0.0, 0.0, 4.0)),
-                )
+                .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp(4.0),
+                )))
+                .on_key_shared(taken)
                 .focused(true);
         });
     }
@@ -292,7 +293,7 @@ pub(crate) fn pressed_field(
     font: Option<&'static str>,
     placeholder: Option<String>,
     arrow: Option<bool>,
-    on_key: Option<OnKey>,
+    on_key: Option<CallbackWith<KeyEvent, bool>>,
     trail: Option<RenderSlot>,
     ground: Option<Color>,
     side: Option<Side>,
@@ -315,33 +316,35 @@ pub(crate) fn pressed_field(
     let close = Callback::new(move || {
         open.set_if_changed(false);
     });
-    let place = Beside {
-        side: side.unwrap_or(Side::Below),
-        along: Along::Start,
-        gap: gap.unwrap_or(Dp(4.0)),
-        margin: Dp::ZERO,
-    };
+    let place = Beside::new(
+        side.unwrap_or(Side::Below),
+        Along::Start,
+        gap.unwrap_or(Dp(4.0)).into(),
+    );
     let said = placeholder.unwrap_or_default();
     with_reason(move || {
         let (name, value, said) = (name.clone(), value.clone(), said.clone());
         let (on_key, opened, picture) = (on_key.clone(), opened.clone(), picture.clone());
         boxed().children(move || {
             let on_key = on_key.clone();
-            let mut heard = on_keys(
-                on_size(Modifier::new().fill_max_width(), move |across, _| {
+            let mut heard = Modifier::new()
+                .fill_max_width()
+                .on_layout_size_changed(move |size: PxSize| {
+                    let across = size.width.to_f32();
                     width.set_if_changed(across);
                 })
                 .semantics(SemanticsArgs {
                     label: Some(name.clone()),
                     state_description: Some(value.clone()),
-                    ..with_what_is_within()
-                }),
-                move |stroke| {
-                    stroke.down()
+                    ..SemanticsArgs::default()
+                })
+                .on_key_event(move |event| {
+                    event.is_key_down()
                         && !open.get()
-                        && on_key.as_ref().is_some_and(|on_key| on_key.call(stroke))
-                },
-            );
+                        && on_key
+                            .as_ref()
+                            .is_some_and(|on_key| on_key.call(event.clone()))
+                });
             if enabled {
                 heard = heard.hover_cursor_icon(CursorIcon::Pointer);
             }

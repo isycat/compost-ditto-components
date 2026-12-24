@@ -1,6 +1,6 @@
 //! Picking days.
 
-use compost_components::flow_row::flow_row;
+use compost_components::{canvas::DrawScope, flow_row::flow_row, modifier::ModifierExt as _};
 use compost_ui::popup::popup;
 
 use crate::{
@@ -98,27 +98,22 @@ pub fn date_field(
                 .enabled(enabled);
             });
             if open.get() {
-                popup(Beside {
-                    side: Side::Below,
-                    along: Along::Start,
-                    gap: Dp(4.0),
-                    margin: Dp::ZERO,
-                })
-                .isolate_keyboard_input(true)
-                .on_dismiss_request(move || open.set(false))
-                .child(move || {
-                    let from = typed.get().or(value);
-                    date_picker(
-                        from.map_or(Shared::Mixed, Shared::Same),
-                        today,
-                        move |day| {
-                            open.set(false);
-                            on_set.call(day);
-                        },
-                        move || open.set(false),
-                    )
-                    .optional(optional);
-                });
+                popup(Beside::new(Side::Below, Along::Start, Dp(4.0).into()))
+                    .isolate_keyboard_input(true)
+                    .on_dismiss_request(move || open.set(false))
+                    .child(move || {
+                        let from = typed.get().or(value);
+                        date_picker(
+                            from.map_or(Shared::Mixed, Shared::Same),
+                            today,
+                            move |day| {
+                                open.set(false);
+                                on_set.call(day);
+                            },
+                            move || open.set(false),
+                        )
+                        .optional(optional);
+                    });
             }
         });
 }
@@ -284,11 +279,11 @@ fn calendar(
         }
     });
     let stands = modifier.unwrap_or_default().floating(Floating::Menu);
-    let keyed = on_keys(stands, move |stroke| {
-        if !stroke.down() {
+    let keyed = stands.on_key_event(move |event| {
+        if !event.is_key_down() {
             return false;
         }
-        match stroke.named() {
+        match event.named() {
             Some(NamedKey::Escape) => on_cancel.call(),
             Some(NamedKey::PageUp) => month.set(month.get().plus_months(-1)),
             Some(NamedKey::PageDown) => month.set(month.get().plus_months(1)),
@@ -444,7 +439,12 @@ fn turner(
                         pressable(Modifier::new().height(Dp(32.0)), look, move || {
                             open.set(true);
                         })
-                        .padding(room(8.0, 0.0, 4.0, 0.0)),
+                        .padding(Padding::new(
+                            Dp(8.0),
+                            Dp::ZERO,
+                            Dp(4.0),
+                            Dp::ZERO,
+                        )),
                     )
                     .item_spacing(Dp(2.0))
                     .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -487,52 +487,49 @@ fn day_cell(
             on_point.call(day);
         }
     });
+    let band = move |draw: DrawScope| {
+        // One band from the middle of the first day to the middle of the last.
+        let Some(shown) = between else { return };
+        let middle = draw.width / 2.0;
+        let from = if day == shown.from { middle } else { 0.0 };
+        let to = if day == shown.to { middle } else { draw.width };
+        let high = Dp(40.0).to_pixels_f32();
+        let at = [from, (draw.height - high) / 2.0];
+        draw.draw_rect(at, [to - from, high], colors.secondary_container);
+    };
     boxed()
-        .modifier(Modifier::new().size(Dp(CELL), Dp(CELL)))
+        .modifier(Modifier::new().size(Dp(CELL), Dp(CELL)).draw_behind(band))
         .alignment(Alignment::Center)
         .children(move || {
-            // One band from the middle of the first day to the middle of the last.
-            if let Some(shown) = between {
-                let half = |ends: bool| if ends { CELL / 2.0 } else { 0.0 };
-                let (left, right) = (half(day == shown.from), half(day == shown.to));
-                spacer().modifier(
-                    Modifier::new()
-                        .fill_max_width()
-                        .padding(room(left, 0.0, right, 0.0))
-                        .height(Dp(40.0))
-                        .background(colors.secondary_container),
-                );
-            }
-            let round = Shape::CAPSULE;
             let ground = if end {
                 colors.primary
             } else {
                 Color::TRANSPARENT
             };
-            let marks = day == today && !end;
-            let line = if marks {
+            let line = if day == today && !end {
                 colors.primary
             } else {
                 Color::TRANSPARENT
             };
-            let look = Pressable::new(round)
-                .source(source)
-                .ground(ground)
-                .label(day.to_string());
-            let dim = if day.month() == month.month() {
-                1.0
-            } else {
-                0.38
-            };
+            let look = Pressable::new(Shape::CAPSULE).source(source).ground(ground);
+            let stands = Modifier::new()
+                .size(Dp(40.0), Dp(40.0))
+                .semantics(SemanticsArgs {
+                    selected: Some(end || between.is_some()),
+                    ..SemanticsArgs::labelled(day.to_string())
+                })
+                .alpha(if day.month() == month.month() {
+                    1.0
+                } else {
+                    0.38
+                });
             boxed()
                 .modifier(
-                    crate::press::choosable(
-                        Modifier::new().size(Dp(40.0), Dp(40.0)).alpha(dim),
-                        look,
-                        end || between.is_some(),
-                        move || on_day.call(day),
-                    )
-                    .inside_line(Dp(1.0), line, round),
+                    pressable(stands, look, move || on_day.call(day)).inside_line(
+                        Dp(1.0),
+                        line,
+                        Shape::CAPSULE,
+                    ),
                 )
                 .alignment(Alignment::Center)
                 .children(move || {

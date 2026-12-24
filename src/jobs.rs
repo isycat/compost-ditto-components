@@ -165,17 +165,12 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
                 });
             if open.get() {
                 let jobs = jobs.clone();
-                popup(Beside {
-                    side: Side::Above,
-                    along: Along::End,
-                    gap: Dp(4.0),
-                    margin: Dp::ZERO,
-                })
-                .isolate_keyboard_input(true)
-                .on_dismiss_request(move || open.set(false))
-                .child(move || {
-                    jobs_list(jobs.clone());
-                });
+                popup(Beside::new(Side::Above, Along::End, Dp(4.0).into()))
+                    .isolate_keyboard_input(true)
+                    .on_dismiss_request(move || open.set(false))
+                    .child(move || {
+                        jobs_list(jobs.clone());
+                    });
             }
         });
 }
@@ -243,7 +238,7 @@ fn heading(words: String) {
     let mut style = Ditto::types().caption;
     style.font_weight = SEMI_BOLD;
     text(words)
-        .modifier(Modifier::new().padding(room(8.0, 8.0, 8.0, 4.0)))
+        .modifier(Modifier::new().padding(Padding::new(Dp(8.0), Dp(8.0), Dp(8.0), Dp(4.0))))
         .style(style)
         .color(Ditto::colors().on_surface_variant);
 }
@@ -291,7 +286,7 @@ fn done_job(job: Job) {
 #[compost]
 fn busy_job(job: Job) {
     column()
-        .modifier(Modifier::new().padding(room(8.0, 4.0, 8.0, 8.0)))
+        .modifier(Modifier::new().padding(Padding::new(Dp(8.0), Dp(4.0), Dp(8.0), Dp(8.0))))
         .item_spacing(Dp(4.0))
         .children(move || {
             let failed = job.state == JobState::Failed;

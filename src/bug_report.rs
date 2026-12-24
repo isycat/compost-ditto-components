@@ -140,7 +140,7 @@ pub fn bug_report(
                 .modifier(
                     Modifier::new()
                         .weight_with_fill(1.0, false)
-                        .padding(room(24.0, 2.0, 24.0, 4.0)),
+                        .padding(Padding::new(Dp(24.0), Dp(2.0), Dp(24.0), Dp(4.0))),
                 )
                 .item_spacing(Dp(8.0))
                 .children(move || {
@@ -217,7 +217,7 @@ fn kinds_and_vibes(feedback: Feedback) {
     let line = |end: f64| {
         Modifier::new()
             .size_in(None, None, Some(Dp(32.0)), None)
-            .padding(room(0.0, 0.0, end, 0.0))
+            .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp(end), Dp::ZERO))
     };
     flow_row()
         .modifier(Modifier::new().fill_max_width())
@@ -320,7 +320,10 @@ fn file_line(file: Attached) {
 #[compost]
 fn vibes(feedback: Feedback) {
     row()
-        .modifier(choice_group(Modifier::new(), Role::RadioGroup))
+        .modifier(Modifier::new().semantics(SemanticsArgs {
+            role: Some(Role::RadioGroup),
+            ..SemanticsArgs::default()
+        }))
         .item_spacing(Dp(2.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
@@ -375,30 +378,25 @@ fn another_emoji(feedback: Feedback, own: String) {
         });
         if open.get() {
             let own = own.clone();
-            popup(Beside {
-                side: Side::Below,
-                along: Along::End,
-                gap: Dp(4.0),
-                margin: Dp::ZERO,
-            })
-            .isolate_keyboard_input(true)
-            .on_dismiss_request(move || open.set(false))
-            .child(move || {
-                let own = own.clone();
-                popover(move || {
-                    let says = Ditto::words().another_emoji();
-                    field(
-                        own.clone(),
-                        move |typed: String| {
-                            feedback.change(|said| said.vibe = typed.trim().to_owned());
-                            open.set(false);
-                        },
-                        says.clone(),
-                    )
-                    .modifier(Modifier::new().width(Dp(140.0)))
-                    .placeholder(says);
+            popup(Beside::new(Side::Below, Along::End, Dp(4.0).into()))
+                .isolate_keyboard_input(true)
+                .on_dismiss_request(move || open.set(false))
+                .child(move || {
+                    let own = own.clone();
+                    popover(move || {
+                        let says = Ditto::words().another_emoji();
+                        field(
+                            own.clone(),
+                            move |typed: String| {
+                                feedback.change(|said| said.vibe = typed.trim().to_owned());
+                                open.set(false);
+                            },
+                            says.clone(),
+                        )
+                        .modifier(Modifier::new().width(Dp(140.0)))
+                        .placeholder(says);
+                    });
                 });
-            });
         }
     });
 }
@@ -406,14 +404,16 @@ fn another_emoji(feedback: Feedback, own: String) {
 #[compost]
 fn face(#[prop(into)] emoji: String, name: String, on: bool, on_click: Callback) {
     let shape = if on { Shape::CAPSULE } else { rounded(Dp(8.0)) };
-    let look = Pressable::new(shape).label(name).ground(if on {
+    let look = Pressable::new(shape).ground(if on {
         Ditto::colors().secondary_container
     } else {
         Color::TRANSPARENT
     });
     boxed()
         .modifier(choosable(
-            Modifier::new().size(Dp(32.0), Dp(32.0)),
+            Modifier::new()
+                .size(Dp(32.0), Dp(32.0))
+                .semantics(SemanticsArgs::labelled(name)),
             look,
             on,
             on_click,
@@ -423,6 +423,8 @@ fn face(#[prop(into)] emoji: String, name: String, on: bool, on_click: Callback)
             let mut style = Ditto::types().body;
             style.font_size = Dp(17.0);
             style.line_height = Some(Dp(22.0));
-            text(emoji.clone()).style(style);
+            text(emoji.clone())
+                .modifier(Modifier::new().clear_and_set_semantics(SemanticsArgs::default()))
+                .style(style);
         });
 }
