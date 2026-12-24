@@ -377,25 +377,29 @@ impl LayoutPolicy for Shared {
         }
         let gaps = between * (children.len() as i32 - 1).max(0);
         let widths = self.widths(&asked, width.max.map(|most| most.0 - gaps));
-        let mut result = LayoutResult::new(ComputedData::ZERO);
-        let mut x = 0;
-        let mut tallest = Px::ZERO;
+        let mut sizes = Vec::with_capacity(children.len());
         for (child, wide) in children.iter().zip(&widths) {
             let wide = Px((*wide).max(0));
-            let size = child
-                .measure(
-                    scope,
-                    &Constraint::new(AxisConstraint::exact(wide), AxisConstraint::NONE),
-                )?
-                .size();
-            result.place_child(*child, PxPosition::new(Px(x), Px::ZERO));
-            tallest = tallest.max(size.height);
-            x += size.width.0 + between;
+            let across = Constraint::new(AxisConstraint::exact(wide), AxisConstraint::NONE);
+            sizes.push(child.measure(scope, &across)?.size());
         }
-        Ok(result.with_size(ComputedData {
+        let tallest = sizes
+            .iter()
+            .map(|size| size.height)
+            .max()
+            .unwrap_or(Px::ZERO);
+        let mut result = LayoutResult::new(ComputedData {
             width: Px(widths.iter().sum::<i32>() + gaps).max(width.min),
             height: height.clamp(tallest),
-        }))
+        });
+        // Where there is less height than the parts take they keep it, and stand about the middle of what there is.
+        let top = Px((result.size.height.0 - tallest.0) / 2);
+        let mut x = 0;
+        for (child, size) in children.iter().zip(&sizes) {
+            result.place_child(*child, PxPosition::new(Px(x), top));
+            x += size.width.0 + between;
+        }
+        Ok(result)
     }
 }
 

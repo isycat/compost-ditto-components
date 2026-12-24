@@ -16,6 +16,7 @@ fn picture(sample: &Sample, scheme: Scheme, touch: bool) -> Vec<u8> {
     let mut test = UiTest::new()
         .viewport(sample.width, sample.height)
         .scale_factor(1.0)
+        .samples(4)
         .auto_advance(false)
         .rendered(CompostComponents)
         .content(move || {
