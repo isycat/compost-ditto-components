@@ -33,6 +33,7 @@ mod file_types_bar;
 mod first_run;
 mod fonts;
 mod frame;
+mod graph;
 mod handle_drag;
 mod handles;
 mod icon_button;
@@ -51,6 +52,8 @@ mod middle_scroll;
 mod mode_selector;
 mod nav_rail;
 mod nested_list;
+mod node_card;
+mod node_graph;
 mod notice_bar;
 mod number_field;
 mod on_model_field;
@@ -127,6 +130,9 @@ pub use file_picker::{FileWork, file_picker};
 pub use file_types_bar::file_types_bar;
 pub use first_run::{BarFill, first_run};
 pub use fonts::DittoFonts;
+pub use graph::{
+    GraphLook, GraphNode, NodeRow, NodeWork, Socket, SocketKind, SocketLook, SocketShape, Wire,
+};
 pub use handle_drag::{HandleActions, HandleDrag, Steps, handles, step_for};
 pub use handles::{FaceArrow, Handle, HandlePart, MoveHandle, RotateRings, ScaleHandle};
 pub use icon_button::{IconSize, icon_button};
@@ -143,6 +149,7 @@ pub use middle_scroll::{MiddleScroll, middle_scroll, middle_scroll_by};
 pub use mode_selector::{Mode, mode_selector};
 pub use nav_rail::{NavPlace, nav_bar, nav_pages, nav_rail};
 pub use nested_list::{NestedItem, nested_list};
+pub use node_graph::{GraphActions, node_graph};
 pub use notice_bar::{NoticeAction, Progress, notice_bar, progress_bar};
 pub use number_field::{Limits, number_field};
 pub use on_model_field::{OnModelKeys, on_model_field};
@@ -197,6 +204,8 @@ mod files_tests;
 mod frame_tests;
 #[cfg(test)]
 mod gallery;
+#[cfg(test)]
+mod graph_tests;
 #[cfg(test)]
 mod lists_tests;
 #[cfg(test)]

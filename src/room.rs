@@ -123,6 +123,16 @@ impl Room {
         self.let_go(x, y);
     }
 
+    /// [`drag`](Self::drag) with another button than the left.
+    pub(crate) fn drag_with(&mut self, button: PressKeyEventType, from: [f32; 2], to: [f32; 2]) {
+        self.move_to(from[0], from[1]);
+        self.button_of(button, from[0], from[1], CursorEventContent::Pressed);
+        self.move_to((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+        self.move_to(to[0], to[1]);
+        self.button_of(button, to[0], to[1], CursorEventContent::Released);
+        self.ui.frames(2);
+    }
+
     /// Presses at `from`, and goes to `to`, holding it there.
     pub(crate) fn carry(&mut self, from: [f32; 2], to: [f32; 2]) {
         self.wait(400);

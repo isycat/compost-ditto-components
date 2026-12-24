@@ -7,12 +7,13 @@ use compost_ui::{FloatRect, PxPosition};
 
 use super::{Sample, heard, nothing};
 use crate::{
-    FaceArrow, Guide, Handle, HandleActions, HandleDrag, HandlePart, Key, Measure, Moment,
-    MoveHandle, ParallelSight, RotateRings, ScaleHandle, Sight, TimelineActions, Track, Turn, Vec3,
+    FaceArrow, GraphActions, GraphLook, GraphNode, Guide, Handle, HandleActions, HandleDrag,
+    HandlePart, Key, Measure, Moment, MoveHandle, NodeRow, NodeWork, ParallelSight, RotateRings,
+    ScaleHandle, Sight, Socket, SocketKind, SocketShape, TimelineActions, Track, Turn, Vec3, Wire,
     dimension_text,
     handles::{HandleInks, draw_part, drawn, point},
     kit::*,
-    on_model_field, rulers, timeline, view_cube,
+    node_graph, number_field, on_model_field, rulers, timeline, view_cube,
 };
 
 struct Still;
@@ -21,6 +22,13 @@ impl HandleActions for Still {
     fn on_drag(&self, _: &HandleDrag) {}
     fn on_drop(&self, _: &HandleDrag) {}
     fn on_back(&self, _: &Handle) {}
+}
+
+impl GraphActions for Still {
+    fn on_choose(&self, _: HashSet<Key>) {}
+    fn on_move(&self, _: HashSet<Key>, _: PxPosition) {}
+    fn on_wire(&self, _: Wire, _: Option<Wire>) {}
+    fn on_cut(&self, _: Vec<Wire>) {}
 }
 
 impl TimelineActions for Still {
@@ -227,6 +235,56 @@ pub(super) fn samples() -> Vec<Sample> {
                         view_cube(move || turned(yaw, pitch), heard, heard);
                     });
                 }
+            });
+        }),
+        Sample::new("NodeCard", 420, || {
+            let (sound, value) = (
+                SocketKind::new("Sound", Color::from_srgba8(0x6F, 0xCF, 0x97, 0xFF)),
+                SocketKind::new("Value", Color::from_srgba8(0xF2, 0xC1, 0x4E, 0xFF))
+                    .shaped(SocketShape::Diamond),
+            );
+            let noise = vec![
+                NodeRow::output("sound", "Sound", &sound),
+                NodeRow::output("loud", "Loudness", &value),
+            ];
+            let noise = GraphNode::new("noise", "Noise", [0.0, 0.0], NodeWork::Makes, noise)
+                .icon(DittoIcons::NOTIFICATIONS)
+                .width(Dp(160.0));
+            let filter = vec![
+                NodeRow::input("in", "In", &sound),
+                NodeRow::input_with("cutoff", "Cutoff", &value, || {
+                    number_field(800.0, heard, "Cutoff").unit(Measure::HERTZ);
+                }),
+                NodeRow::output("out", "Sound", &sound),
+            ];
+            let filter =
+                GraphNode::new("filter", "Filter", [290.0, 0.0], NodeWork::Changes, filter)
+                    .icon(DittoIcons::TUNE)
+                    .trouble("Nothing reads this sound");
+            let nodes = vec![noise, filter];
+            let wire = |from: &str, to: &str| {
+                Wire::new(Socket::new("noise", from), Socket::new("filter", to))
+            };
+            let one = vec![wire("sound", "in")];
+            let two = vec![wire("sound", "in"), wire("loud", "cutoff")];
+            let actions: Rc<dyn GraphActions> = Rc::new(Still);
+            let at = PxPosition::from_f32_xy(20.0, 20.0);
+            column().item_spacing(Dp(8.0)).children(move || {
+                let (above, wires, still) = (nodes.clone(), one.clone(), actions.clone());
+                boxed()
+                    .modifier(Modifier::new().size(Dp(680.0), Dp(200.0)))
+                    .children(move || {
+                        let chosen = HashSet::from([Key::from("filter")]);
+                        node_graph(above.clone(), wires.clone(), chosen, still.clone())
+                            .look(GraphLook::remember_at(at, 1.0));
+                    });
+                let (below, wires, still) = (nodes.clone(), two.clone(), actions.clone());
+                boxed()
+                    .modifier(Modifier::new().size(Dp(680.0), Dp(160.0)))
+                    .children(move || {
+                        node_graph(below.clone(), wires.clone(), HashSet::new(), still.clone())
+                            .look(GraphLook::remember_at(at, 0.55));
+                    });
             });
         }),
         Sample::new("Rulers", 340, || {
