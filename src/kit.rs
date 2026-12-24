@@ -1,6 +1,6 @@
 //! What the parts are built from.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 pub(crate) use compost_components::{
     alignment::{Alignment, CrossAxisAlignment, MainAxisAlignment},
@@ -57,4 +57,67 @@ impl<T, R> PartialEq for Handler<T, R> {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
+}
+
+/// What tells a thing from the others beside it: words or a number.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Key {
+    /// By words.
+    Words(Rc<str>),
+    /// By a number.
+    Number(i64),
+}
+
+impl From<&str> for Key {
+    fn from(words: &str) -> Self {
+        Self::Words(words.into())
+    }
+}
+
+impl From<String> for Key {
+    fn from(words: String) -> Self {
+        Self::Words(words.into())
+    }
+}
+
+impl From<i64> for Key {
+    fn from(number: i64) -> Self {
+        Self::Number(number)
+    }
+}
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, into: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Words(words) => words.fmt(into),
+            Self::Number(number) => number.fmt(into),
+        }
+    }
+}
+
+/// What a part was given as it was last built, for a gesture that began before.
+pub(crate) struct Latest<T: 'static>(State<Rc<RefCell<T>>>);
+
+impl<T> Clone for Latest<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Latest<T> {}
+
+impl<T: Clone> Latest<T> {
+    pub(crate) fn get(self) -> T {
+        let kept = self.0.get();
+        let now = kept.borrow().clone();
+        now
+    }
+}
+
+/// Keeps `now` where a gesture finds it.
+pub(crate) fn latest<T: Clone + 'static>(now: T) -> Latest<T> {
+    let given = now.clone();
+    let kept = remember(|| Rc::new(RefCell::new(given)));
+    *kept.get().borrow_mut() = now;
+    Latest(kept)
 }

@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::kit::*;
 
 mod actions;
+pub(crate) mod canvas;
 mod fields;
 mod files;
 mod frame;
@@ -52,6 +53,7 @@ pub fn samples() -> Vec<Sample> {
         lists::samples(),
         frame::samples(),
         files::samples(),
+        canvas::samples(),
     ]
     .concat()
 }

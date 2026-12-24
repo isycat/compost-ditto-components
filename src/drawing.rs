@@ -1,6 +1,7 @@
 //! Text, icons and the grounds everything stands on.
 
 use compost_components::{
+    canvas::{CanvasPaint, DrawScope},
     md3::{
         self,
         text::{TextAlign, TextContent, TextLayoutResult, TextOverflow, TextSpan},
@@ -231,6 +232,9 @@ pub trait DittoModifier {
 
     /// [`card`](Self::card) with corners of its own.
     fn card_in(self, shape: Shape) -> Modifier;
+
+    /// Rings a view in the colour of an error while changes are being recorded, so that nobody records unawares.
+    fn recording(self, on: bool) -> Modifier;
 }
 
 impl DittoModifier for Modifier {
@@ -280,6 +284,18 @@ impl DittoModifier for Modifier {
 
     fn card_in(self, shape: Shape) -> Modifier {
         self.clip_shape(shape).background(Ditto::colors().card)
+    }
+
+    fn recording(self, on: bool) -> Modifier {
+        if !on {
+            return self;
+        }
+        let color = Ditto::colors().error;
+        self.draw_over(move |scope: DrawScope| {
+            let (edge, [wide, tall]) = (Dp(1.0).to_pixels_f32(), [scope.width, scope.height]);
+            let paint = CanvasPaint::stroke(color, 2.0 * edge);
+            scope.draw_rect([edge, edge], [wide - 2.0 * edge, tall - 2.0 * edge], paint);
+        })
     }
 }
 

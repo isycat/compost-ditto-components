@@ -308,7 +308,10 @@ pub(crate) fn number_box(
     let drags =
         enabled && value.is_some() && sum.as_ref().is_none_or(|sum| last_number(sum).is_some());
 
-    let style = Ditto::types().body;
+    let style = TextStyle {
+        font_features: Some("tnum"),
+        ..Ditto::types().body
+    };
     let quiet = Ditto::colors().on_surface_variant;
     let small = style.font_size * 0.9;
     let result = summed
@@ -529,7 +532,10 @@ pub(crate) fn number_box(
                                 Dp::ZERO,
                                 Dp::ZERO,
                             )))
-                            .style(Ditto::types().caption)
+                            .style(TextStyle {
+                                font_features: Some("tnum"),
+                                ..Ditto::types().caption
+                            })
                             .color(quiet);
                     }
                 });

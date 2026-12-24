@@ -4,6 +4,7 @@ use compost_components::CompostComponents;
 use compost_ui::{
     CursorEventContent, KeyboardEvent, MOUSE_POINTER_ID, PressKeyEventType, PxPosition,
     accesskit::{self, Action, Node, NodeId, Role},
+    modifier::FocusModifierExt as _,
     testing::UiTest,
     winit::{
         event::ElementState,
@@ -24,6 +25,26 @@ impl Room {
     /// `content` in the corner of a room of 400 by 500, dark, for a pointer, without motion.
     pub(crate) fn of(content: impl Fn() + 'static) -> Self {
         Self::sized(400, 500, content)
+    }
+
+    /// `content` in a room that can have the keys, and has them.
+    pub(crate) fn keyed(width: u32, height: u32, content: impl Fn() + 'static) -> Self {
+        let content = std::rc::Rc::new(content);
+        let mut room = Self::sized(width, height, move || {
+            let content = content.clone();
+            let focus = remember(FocusRequester::new).get();
+            launch((), async move { focus.request_focus() });
+            boxed()
+                .modifier(
+                    Modifier::new()
+                        .fill_max_size()
+                        .focus_requester(focus)
+                        .focusable(),
+                )
+                .children(move || content());
+        });
+        room.ui.frames(2);
+        room
     }
 
     pub(crate) fn sized(width: u32, height: u32, content: impl Fn() + 'static) -> Self {

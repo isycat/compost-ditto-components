@@ -60,6 +60,7 @@ impl DittoType {
             font_family: family,
             italic: false,
             font_features: None,
+            stroke: None,
         };
         Self {
             fonts,
