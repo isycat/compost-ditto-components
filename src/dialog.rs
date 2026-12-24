@@ -187,7 +187,7 @@ pub fn dialog_frame(
     let blurs = blurs();
 
     let mut shaded = on_size(
-        Modifier::new().fill_max_size().clip_to_bounds(),
+        Modifier::new().fill_max_size(),
         move |across, tall| {
             place.set_if_changed([across, tall]);
         },

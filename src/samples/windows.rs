@@ -2,6 +2,7 @@
 
 use super::{Sample, heard, nothing};
 use crate::{
+    Answer, IconSize, heads_up, prompt, second_view, view_eye,
     BarPlace, Choice, Edge, Limits, Measure, MenuEntry, MenuItem, Tool, action_bar,
     action_bar::hold_menu, icon_button, kit::*, menu::menu_body, number_field, one_off_panel,
     panel, property_row, read_value, search_field, section, segmented_choice, switch_row,
@@ -181,6 +182,52 @@ pub(super) fn samples() -> Vec<Sample> {
                 tool_button(fillet());
                 hold_menu(fillet(), nothing);
             });
+        }),
+        Sample::new("SecondView", 280, || {
+            side_by_side(RenderSlot::new(|| {
+                let sized = || Modifier::new().size(Dp(264.0), Dp(240.0));
+                second_view("3D View", nothing, || {
+                    view_eye(Vec::new)
+                        .modifier(
+                            Modifier::new()
+                                .align(Alignment::BottomEnd)
+                                .padding_all(Dp(6.0)),
+                        )
+                        .small(true);
+                })
+                .modifier(sized())
+                .on_swap(nothing);
+                second_view("2D View", nothing, || {
+                    icon_button(DittoIcons::TUNE, "Channel", nothing)
+                        .modifier(Modifier::new().padding_all(Dp(8.0)))
+                        .size(IconSize::Small);
+                })
+                .modifier(sized())
+                .remark("Island 4")
+                .on_expand(nothing);
+            }));
+        }),
+        Sample::new("HeadsUp", 80, || {
+            boxed()
+                .modifier(Modifier::new().fill_max_width())
+                .alignment(Alignment::Center)
+                .children(|| {
+                    heads_up("+2 mm");
+                });
+        }),
+        Sample::new("Prompt", 160, || {
+            side_by_side(RenderSlot::new(|| {
+                let answer = |text| Answer::new(text, nothing);
+                prompt("Create link?", vec![answer("No"), answer("Yes")]);
+                prompt("wall is locked", vec![answer("Dismiss"), answer("Unlock")])
+                    .about("Unlock it to change it")
+                    .icon(DittoIcons::LOCK);
+                prompt(
+                    "Bore is used",
+                    vec![answer("Cancel"), answer("Delete all 3").deletes(true)],
+                )
+                .about("Fillet 2, Chamfer 1");
+            }));
         }),
     ]
 }

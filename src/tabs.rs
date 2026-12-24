@@ -28,6 +28,7 @@ use crate::{
     lit_word::line_under,
     nav_rail::place_key,
     press::choosable,
+    scroll_hints::into_view,
     tooltip,
 };
 
@@ -435,13 +436,11 @@ fn show_front(front: Option<usize>, widths: State<Vec<f32>>, scroll: State<Scrol
             let room = now.visible_size().width.to_f32();
             (-now.child_position().x, room)
         });
-        let to = if left < from {
-            left
-        } else if right > from + room {
-            right - room
-        } else {
+        let by = into_view(left - from, right - from, room);
+        if by == 0.0 {
             return;
-        };
+        }
+        let to = from + by;
         scroll.with_mut(|now| now.set_scroll_position(PxPosition::from_f32_xy(-to, 0.0)));
     });
 }

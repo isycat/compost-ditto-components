@@ -334,3 +334,50 @@ pub(crate) fn on_double_press(under: Modifier, does: impl Into<Callback>) -> Mod
     });
     on_drag(under, hears, None)
 }
+
+/// Hears a press let go where it began, that nothing within took and that has not gone off with anything.
+pub(crate) fn on_tap(under: Modifier, does: impl Into<Callback>) -> Modifier {
+    let does = does.into();
+    under.pointer_input_once(move |mut scope| async move {
+        let pass = PointerEventPass::Main;
+        loop {
+            let left = Some(PressKeyEventType::Left);
+            let wanted = DownRequirement::Unconsumed;
+            let Some(down) = scope.await_first_down(pass, left, wanted).await else {
+                continue;
+            };
+            let mut went = false;
+            loop {
+                let mut event = scope.await_pointer_event(pass).await;
+                if event.is_cancelled() {
+                    break;
+                }
+                let over = event.is_pointer_inside();
+                if let (Some(from), Some(at)) = (down.position, event.window_cursor_position) {
+                    went |= (at.x - from.x).hypot(at.y - from.y) > px(8.0);
+                }
+                let mut ends = None;
+                for change in &mut event.changes {
+                    if change.pointer_id != down.change.pointer_id {
+                        continue;
+                    }
+                    let taken = change.is_consumed();
+                    match change.content {
+                        CursorEventContent::Released(PressKeyEventType::Left) => {
+                            ends = Some(!taken);
+                            change.consume();
+                        }
+                        CursorEventContent::Cancelled(_) => ends = Some(false),
+                        _ => went |= taken,
+                    }
+                }
+                if let Some(kept) = ends {
+                    if kept && !went && over {
+                        does.call();
+                    }
+                    break;
+                }
+            }
+        }
+    })
+}

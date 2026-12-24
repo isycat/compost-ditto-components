@@ -6,6 +6,7 @@ use crate::kit::*;
 
 mod actions;
 mod fields;
+mod files;
 mod frame;
 mod lists;
 mod popups;
@@ -49,6 +50,7 @@ pub fn samples() -> Vec<Sample> {
         popups::samples(),
         lists::samples(),
         frame::samples(),
+        files::samples(),
     ]
     .concat()
 }

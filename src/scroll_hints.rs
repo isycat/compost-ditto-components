@@ -1,18 +1,30 @@
 //! What says there is more to scroll to.
 
-use compost_components::md3::{modifier::ModifierExt as _, scrollable::ScrollableController};
-use compost_ui::{PxPosition, provide_context, use_context};
+use compost_components::md3::{
+    lazy_list::LazyListController, modifier::ModifierExt as _, scrollable::ScrollableController,
+};
+use compost_ui::{
+    FloatRect, LayoutCoordinates, PxPosition, modifier::FocusModifierExt as _, provide_context,
+    use_context,
+};
 
 use crate::kit::*;
 
 /// What scrolls: how far it has gone, how much of it shows, and moving it.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Scroll(pub(crate) State<ScrollableController>);
+pub struct Scroll(
+    pub(crate) State<ScrollableController>,
+    /// Where it shows in the window, in pixels.
+    pub(crate) State<FloatRect>,
+);
 
 impl Scroll {
     /// Keeps where something is scrolled to for as long as what calls this stands.
     pub fn remember() -> Self {
-        Self(remember(ScrollableController::new))
+        Self(
+            remember(ScrollableController::new),
+            remember(FloatRect::default),
+        )
     }
 
     /// How far down it is, in pixels.
@@ -48,7 +60,16 @@ impl Scroll {
 
     /// Scrolls `under`'s content.
     pub fn scrolls(self, under: Modifier) -> Modifier {
-        under.vertical_scroll(self.0)
+        under
+            .on_layout_coordinates(move |here: LayoutCoordinates| {
+                self.1.set_if_changed(here.window_bounds());
+            })
+            .vertical_scroll(self.0)
+    }
+
+    /// Moves it at once by `by` pixels.
+    pub(crate) fn by(self, by: f32) {
+        self.to(self.offset() + by);
     }
 }
 
@@ -141,4 +162,86 @@ pub fn scroll_column(content: RenderSlot, modifier: Option<Modifier>, scroll: Op
         })
         .modifier(modifier.unwrap_or_default());
     });
+}
+
+/// How far to scroll for what lies from `start` to `end` of a view `room` long to show, in pixels.
+pub(crate) fn into_view(start: f32, end: f32, room: f32) -> f32 {
+    let over = end - room;
+    if (start >= 0.0 && over <= 0.0) || (start < 0.0 && over > 0.0) {
+        0.0
+    } else if start.abs() < over.abs() {
+        start
+    } else {
+        over
+    }
+}
+
+/// What a long list that makes only the rows that show scrolls by.
+#[derive(Clone, Copy, PartialEq)]
+pub struct LazyScroll {
+    pub(crate) list: State<LazyListController>,
+    pub(crate) scroll: Scroll,
+}
+
+impl LazyScroll {
+    /// Keeps where a list is scrolled to for as long as what calls this stands.
+    pub fn remember() -> Self {
+        Self {
+            list: remember(LazyListController::new),
+            scroll: Scroll::remember(),
+        }
+    }
+
+    /// Scrolls so that row `index` is the first that shows.
+    pub fn to_row(self, index: usize) {
+        self.list
+            .with_mut(|list| list.scroll_to_item(index, Dp::ZERO));
+    }
+
+    /// The rows that show now, whole or in part.
+    pub fn shown(self) -> std::ops::Range<usize> {
+        let (top, room) = (self.scroll.offset(), self.scroll.viewport());
+        self.list.with(|list| {
+            let bounds = |at| {
+                list.item_bounds(at)
+                    .map(|(start, size)| (start.to_f32(), (start + size).to_f32()))
+            };
+            let first = halved(list.item_count(), |at| {
+                bounds(at).is_some_and(|(_, end)| end <= top)
+            });
+            let end = halved(list.item_count(), |at| {
+                bounds(at).is_some_and(|(start, _)| start < top + room)
+            });
+            first..end.max(first)
+        })
+    }
+
+    /// Whether row `index` shows whole.
+    pub(crate) fn shows(self, index: usize) -> bool {
+        let (top, room) = (self.scroll.offset(), self.scroll.viewport());
+        let bounds = self.list.with(|list| list.item_bounds(index));
+        bounds.is_some_and(|(start, size)| {
+            start.to_f32() >= top - 0.5 && (start + size).to_f32() <= top + room + 0.5
+        })
+    }
+}
+
+impl From<LazyScroll> for Scroll {
+    fn from(lazy: LazyScroll) -> Self {
+        lazy.scroll
+    }
+}
+
+/// How many of `count` in order pass, where all that do come first.
+fn halved(count: usize, passes: impl Fn(usize) -> bool) -> usize {
+    let (mut low, mut high) = (0, count);
+    while low < high {
+        let middle = usize::midpoint(low, high);
+        if passes(middle) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    low
 }

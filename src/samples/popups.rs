@@ -1,14 +1,56 @@
 //! What comes up over the rest.
 
-use super::{Sample, line, nothing, rows};
+use super::{Sample, heard, line, nothing, rows};
 use crate::{
-    ButtonKind, Job, NoticeAction, Progress, SearchItem, Tone, button, dialog, dialog_layer,
+    Attached, ButtonKind, Day, Days, DaysShortcut, Feedback, Job, NoticeAction, Progress, Said,
+    SearchItem, Tone, bug_report, button, date_picker, date_range_picker, dialog, dialog_layer,
     empty_state, icon_button, jobs_list, jobs_sign, kit::*, notice_bar, panel,
     quick_search::quick_search_box, status_bubble::status_word,
 };
 
 pub(super) fn samples() -> Vec<Sample> {
     vec![
+        Sample::new("DatePicker", 440, || {
+            let day = |text| Day::read(text).expect("a day");
+            let today = day("2026-12-23");
+            row().item_spacing(Dp(8.0)).children(move || {
+                date_picker(day("2027-01-09"), today, heard, nothing).optional(true);
+                let once = Days {
+                    from: today,
+                    to: today,
+                };
+                let shortcuts =
+                    ["7d", "30d", "This month", "90d", "YTD"].map(|name| DaysShortcut {
+                        name: name.to_owned(),
+                        days: once,
+                    });
+                let picked = Days {
+                    from: day("2026-12-14"),
+                    to: day("2026-12-20"),
+                };
+                date_range_picker(picked, today, heard, nothing).shortcuts(shortcuts.to_vec());
+            });
+        }),
+        Sample::new("BugReport", 460, || {
+            boxed()
+                .modifier(Modifier::new().fill_max_size())
+                .children(|| {
+                    let feedback = Feedback::remember(Said {
+                        kind: Some(0),
+                        vibe: "🙂".to_owned(),
+                        ..Said::default()
+                    });
+                    bug_report(feedback, "dittoCAD", nothing, nothing, nothing)
+                        .files(vec![
+                            Attached::new("dittocad.log", "14 kB"),
+                            Attached::new("example.mov", "120 MB")
+                                .too_big(true)
+                                .on_remove(nothing),
+                        ])
+                        .on_attach(nothing)
+                        .offers_document(true);
+                });
+        }),
         Sample::new("NoticeBar", 330, || {
             rows(|| {
                 notice_bar("bearing-block.step is already here. Exporting replaces it.")

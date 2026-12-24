@@ -2,8 +2,10 @@
 
 use super::{Sample, heard, nothing, rows};
 use crate::{
-    Crumb, DocumentTab, Fact, History, NavPlace, SplitPlace, TabLook, TabSet, TitleWindow, Tone,
-    breadcrumbs, kit::*, nav_rail, split, status_line, tabs, title_bar,
+    BarPlace, Choice, Crumb, Diagrams, DocumentTab, Preset, PresetGroup, RecentDocument, StartAction, diagram, diagram_tile, start_page, Fact, History, NavPlace, Setting, SettingsPage,
+    SettingsSection, SplitPlace, TabLook, TabSet, TitleWindow, Tone, Tool, action_bar, breadcrumbs,
+    button_group, first_run, kit::*, nav_rail, preferences, split, status_line, switch, tabs,
+    title_bar,
 };
 
 #[compost]
@@ -76,6 +78,80 @@ fn bar(width: f64) {
         ));
 }
 
+fn bar_tools() -> Vec<Tool> {
+    vec![
+        Tool::new("Sketch", DittoIcons::EDIT, nothing),
+        Tool::new("Measure", DittoIcons::STRAIGHTEN, nothing),
+    ]
+}
+
+fn settings() -> Vec<SettingsPage> {
+    let interface = vec![
+        Setting::new("Interface size", || {
+            let sizes = [90, 100, 125].map(|size| Choice::new(size, format!("{size}%")));
+            button_group(sizes.to_vec(), 125, heard);
+        })
+        .about("Makes everything larger or smaller")
+        .changed("100%", nothing),
+        Setting::new("Blur dialog backgrounds", || {
+            switch(true, heard, "Blur dialog backgrounds");
+        }),
+    ];
+    let files = Setting::new("Keep unsaved work", || {
+        switch(true, heard, "Keep unsaved work");
+    })
+    .about("Brings it back the next time you open the app");
+    vec![
+        SettingsPage::new(
+            "general",
+            "General",
+            DittoIcons::TUNE,
+            vec![
+                SettingsSection::new("Interface", interface),
+                SettingsSection::new("Files", vec![files]),
+            ],
+        )
+        .on_reset(nothing),
+        SettingsPage::new("keyboard", "Keyboard", DittoIcons::KEYBOARD, Vec::new()),
+    ]
+}
+
+fn starting() {
+    let actions = vec![
+        StartAction::new("New document", "One empty part", DittoIcons::ADD, nothing)
+            .keys(&["Ctrl", "N"]),
+        StartAction::new(
+            "Open…",
+            "A document saved before",
+            DittoIcons::FOLDER_OPEN,
+            nothing,
+        )
+        .keys(&["Ctrl", "O"]),
+    ];
+    let recent = vec![
+        RecentDocument::new("Bearing block", "", nothing, || {
+            diagram(Diagrams::BRACKET);
+        }),
+        RecentDocument::new("Hinge pin", "", nothing, || {
+            diagram(Diagrams::CUBE);
+        })
+        .missing(nothing)
+        .on_remove(nothing),
+    ];
+    let presets = vec![PresetGroup {
+        name: "Samples".to_owned(),
+        presets: vec![Preset::new("Sample model", Diagrams::CUBE, nothing)],
+    }];
+    start_page(
+        "dittoCAD",
+        "Parts, assemblies and drawings, made by hand or in code.",
+        DittoIcons::JOIN_INNER,
+        actions,
+        recent,
+        presets,
+    );
+}
+
 pub(super) fn samples() -> Vec<Sample> {
     vec![
         Sample::new("Tabs", 200, || {
@@ -100,6 +176,45 @@ pub(super) fn samples() -> Vec<Sample> {
                 NavPlace::new(2, "Typing", DittoIcons::EDIT),
             ];
             nav_rail(places, 0, heard).last(NavPlace::new(3, "Preferences", DittoIcons::SETTINGS));
+        }),
+        Sample::new("Preferences", 400, || {
+            preferences(settings(), "general", heard);
+        }),
+        Sample::new("StartPage", 560, || {
+            column().children(|| {
+                row().item_spacing(Dp(16.0)).children(|| {
+                    for (name, drawing) in [
+                        ("Page", Diagrams::PAGE),
+                        ("Card sheet", Diagrams::CARDS),
+                        ("Mailer", Diagrams::MAILER),
+                        ("From spreadsheet", Diagrams::SHEET_TO_CARDS),
+                    ] {
+                        diagram_tile(name, drawing, nothing).chosen(name == "Mailer");
+                    }
+                });
+                boxed()
+                    .modifier(
+                        Modifier::new()
+                            .padding(room(0.0, 12.0, 0.0, 0.0))
+                            .weight(1.0),
+                    )
+                    .children(starting);
+            });
+        }),
+        Sample::new("FirstRun", 400, || {
+            first_run(
+                heard,
+                || {
+                    action_bar(vec![bar_tools()], BarPlace::remember(None));
+                },
+                || {
+                    let more = vec![
+                        Tool::new("Hide", DittoIcons::VISIBILITY_OFF, nothing),
+                        Tool::new("Delete", DittoIcons::DELETE, nothing),
+                    ];
+                    action_bar(vec![bar_tools(), more], BarPlace::remember(None));
+                },
+            );
         }),
         Sample::new("StatusLine", 110, || {
             column()

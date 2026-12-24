@@ -1,34 +1,265 @@
 //! Rows of things.
 
-use super::{Sample, nothing};
-use crate::{ButtonKind, CardKind, button, card, kit::*};
+use std::collections::HashSet;
+
+use super::{Sample, heard, nothing};
+use crate::{
+    ButtonKind, CardKind, IconSize, LazyScroll, Limits, ListItem, Measure, NestedItem, ScrollMark,
+    TableColumn, TableState, TreeItem, button, card, icon_button, item_list, kit::*, nested_list,
+    number_field, panel, popover, range_field, reorder_list, scrollbar, scrolled, table, tree,
+};
+
+fn model() -> Vec<TreeItem<&'static str>> {
+    let colors = Ditto::colors();
+    let row = |key, name: &str, symbol, detail: &str| {
+        TreeItem::new(key, name)
+            .icon(symbol)
+            .detail(detail)
+            .level(usize::from(key != "a"))
+            .hidden(key == "f")
+    };
+    vec![
+        row("a", "Bearing block", DittoIcons::JOIN_INNER, "part")
+            .open(true)
+            .troubled(true),
+        row("b", "Base plate", DittoIcons::ADD_CIRCLE, "extrude").color(colors.success),
+        row("c", "Bore", DittoIcons::DO_NOT_DISTURB_ON, "extrude").color(colors.error),
+        row("d", "Rim", DittoIcons::JOIN_INNER, "revolve")
+            .color(colors.error)
+            .marks(vec![DittoIcons::LINK, DittoIcons::LOCK]),
+        row("e", "Element fillet", DittoIcons::CROP_SQUARE, "fillet").suppressed(true),
+        row(
+            "f",
+            "Seat plane with a name that is far too long",
+            DittoIcons::CROP_SQUARE,
+            "plane",
+        )
+        .color(colors.warning),
+    ]
+}
+
+fn parts() -> Vec<NestedItem<usize>> {
+    let part = |at, name: &str, level, open: Option<bool>| {
+        let symbol = if open.is_none() {
+            DittoIcons::CLOSE
+        } else {
+            DittoIcons::VISIBILITY
+        };
+        let item = NestedItem::new(at, name, level)
+            .icon(DittoIcons::VIEW_IN_AR)
+            .actions(move || {
+                icon_button(symbol, "x", nothing).size(IconSize::Small);
+            });
+        match open {
+            Some(open) => item.open(open),
+            None => item,
+        }
+    };
+    let (inner, leaf) = ("Example part", "Example item");
+    vec![
+        part(0, inner, 0, Some(true)),
+        part(1, leaf, 1, None),
+        part(2, inner, 1, Some(true)),
+        part(3, leaf, 2, None),
+        part(4, inner, 2, None),
+        part(5, inner, 1, Some(true)),
+        part(6, leaf, 2, None),
+    ]
+}
+
+#[compost]
+fn add_button() {
+    icon_button(DittoIcons::ADD, "Add", nothing);
+}
+
+#[compost]
+fn item_lists() {
+    row().item_spacing(Dp(16.0)).children(|| {
+        panel("Modifiers", || {
+            let items = vec![
+                ListItem::new(0, "Mirror").on(true),
+                ListItem::new(1, "Bevel").on(true),
+                ListItem::new(2, "Subdivision surface").on(false),
+            ];
+            item_list(items, 1, heard).on_remove(heard).on_move(heard);
+        })
+        .modifier(Modifier::new().width(Dp(288.0)))
+        .actions(|| {
+            add_button();
+        });
+        panel("Parameters", || {
+            let items = vec![
+                ListItem::new("seat", "seat_diameter")
+                    .field(|| {
+                        number_field(100.0, heard, "seat_diameter")
+                            .modifier(Modifier::new().weight(1.0))
+                            .unit(Measure::MILLIMETRES)
+                            .limits(Limits::new(60.0, 140.0));
+                    })
+                    .settings(|| {
+                        range_field(60.0, 140.0, heard, heard);
+                    }),
+                ListItem::new("wall", "wall").value("20 mm").hidden(false),
+            ];
+            item_list(items, "seat", heard).on_remove(heard);
+        })
+        .modifier(Modifier::new().width(Dp(300.0)))
+        .actions(|| {
+            add_button();
+        });
+    });
+}
+
+#[compost]
+fn deck() {
+    let state = TableState::remember(Some("sort|name|false"));
+    let rows = vec![
+        ("Ember", "Fire", 4),
+        ("Grove", "Forest", 5),
+        ("Tide", "Water", 3),
+    ];
+    type Card = (&'static str, &'static str, i32);
+    let columns = vec![
+        TableColumn::new("name", "name", |card: &Card| card.0.to_owned()),
+        TableColumn::new("element", "element", |card: &Card| card.1.to_owned()),
+        TableColumn::new("cost", "cost", |card: &Card| card.2.to_string())
+            .width(Dp(80.0))
+            .numeric(true),
+    ];
+    table(rows, columns, |card: Card| card.0)
+        .chosen(HashSet::from(["Grove"]))
+        .state(state);
+}
+
+#[compost]
+fn found() {
+    let list = LazyScroll::remember();
+    row().children(move || {
+        let results: Vec<_> = (1..=90)
+            .map(|at| TreeItem::new(at, format!("Result {at}")).icon(DittoIcons::DESCRIPTION))
+            .collect();
+        tree(results, HashSet::new(), heard)
+            .modifier(
+                Modifier::new()
+                    .weight(1.0)
+                    .padding(room(12.0, 0.0, 0.0, 0.0)),
+            )
+            .lazy(list);
+        scrollbar(scrolled(list))
+            .marks(vec![
+                ScrollMark::new(0.5, Ditto::colors().primary),
+                ScrollMark::new(0.7, Ditto::colors().error),
+            ])
+            .always(true);
+    });
+}
+
+#[compost]
+fn layer(name: String) {
+    row()
+        .modifier(
+            Modifier::new()
+                .fill_max_width()
+                .height(Ditto::sizes().row)
+                .padding_symmetric(Dp(24.0), Dp::ZERO),
+        )
+        .item_spacing(Dp(6.0))
+        .cross_axis_alignment(CrossAxisAlignment::Center)
+        .children(move || {
+            icon(DittoIcons::EDIT).size(Dp(16.0));
+            text(name.clone()).modifier(Modifier::new().weight(1.0));
+            text("100%").style(Ditto::types().caption);
+        });
+}
 
 pub(super) fn samples() -> Vec<Sample> {
-    vec![Sample::new("Card", 180, || {
-        row().item_spacing(Dp(16.0)).children(|| {
-            card(|| {
-                text("0.5.0 is ready.")
-                    .style(Ditto::types().page)
-                    .color(Ditto::colors().on_surface_variant);
-                button("Install", nothing).kind(ButtonKind::Main);
-            })
-            .modifier(Modifier::new().width(Dp(220.0)))
-            .title("Firmware");
-            card(|| {
-                card(|| {
-                    text("CAD-142").style(Ditto::types().key);
+    vec![
+        Sample::new("TreeRow", 270, || {
+            row().item_spacing(Dp(12.0)).children(|| {
+                popover(|| {
+                    tree(model(), HashSet::from(["c", "d"]), heard);
                 })
-                .title("Panels fold to their header")
-                .kind(CardKind::Item)
-                .modifier(Modifier::new().fill_max_width());
-                card(|| {})
-                    .title("STEP export drops part names")
+                .modifier(Modifier::new().width(Dp(280.0)));
+                popover(|| {
+                    let files = ["crate.gltf", "wood_c.png", "stone.material"].map(|name| {
+                        let gone = if name == "wood_c.png" {
+                            "This file is gone."
+                        } else {
+                            ""
+                        };
+                        TreeItem::new(name, name)
+                            .icon(DittoIcons::DESCRIPTION)
+                            .wrong(gone)
+                    });
+                    tree(files.to_vec(), HashSet::new(), heard);
+                })
+                .modifier(Modifier::new().width(Dp(230.0)));
+            });
+        }),
+        Sample::new("NestedList", 290, || {
+            popover(|| {
+                nested_list(parts(), 0, heard);
+            })
+            .modifier(Modifier::new().width(Dp(280.0)));
+        }),
+        Sample::new("ItemList", 270, || {
+            item_lists();
+        }),
+        Sample::new("ReorderList", 180, || {
+            popover(|| {
+                let layers = vec!["Whiskers", "Fur shadows", "Cheeks", "Base orange"];
+                reorder_list(layers, |name: &'static str| {
+                    layer(name.to_owned());
+                })
+                .on_move(heard);
+            })
+            .modifier(Modifier::new().width(Dp(300.0)));
+        }),
+        Sample::new("Table", 190, || {
+            panel("deck.xlsx", || {
+                deck();
+            })
+            .modifier(Modifier::new().width(Dp(420.0)))
+            .scrolls(false)
+            .actions(|| {
+                text("24 rows")
+                    .style(Ditto::types().caption)
+                    .color(Ditto::colors().on_surface_variant);
+            });
+        }),
+        Sample::new("Scrollbar", 260, || {
+            panel("Find in project", || {
+                found();
+            })
+            .modifier(Modifier::new().width(Dp(250.0)).height(Dp(210.0)))
+            .scrolls(false);
+        }),
+        Sample::new("Card", 180, || {
+            row().item_spacing(Dp(16.0)).children(|| {
+                card(|| {
+                    text("0.5.0 is ready.")
+                        .style(Ditto::types().page)
+                        .color(Ditto::colors().on_surface_variant);
+                    button("Install", nothing).kind(ButtonKind::Main);
+                })
+                .modifier(Modifier::new().width(Dp(220.0)))
+                .title("Firmware");
+                card(|| {
+                    card(|| {
+                        text("CAD-142").style(Ditto::types().key);
+                    })
+                    .title("Panels fold to their header")
                     .kind(CardKind::Item)
                     .modifier(Modifier::new().fill_max_width());
-            })
-            .modifier(Modifier::new().width(Dp(240.0)))
-            .on_click(nothing)
-            .chosen(true);
-        });
-    })]
+                    card(|| {})
+                        .title("STEP export drops part names")
+                        .kind(CardKind::Item)
+                        .modifier(Modifier::new().fill_max_width());
+                })
+                .modifier(Modifier::new().width(Dp(240.0)))
+                .on_click(nothing)
+                .chosen(true);
+            });
+        }),
+    ]
 }
