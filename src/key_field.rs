@@ -5,16 +5,14 @@ use std::time::Duration;
 use compost_foundation::modifier::ClickableArgs;
 use compost_ui::{
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
-    winit::{
-        keyboard::{Key, KeyCode, PhysicalKey},
-        window::CursorIcon,
-    },
+    winit::{keyboard::KeyCode, window::CursorIcon},
 };
 
 use crate::{
     frame::{Ring, field_frame},
     key_sequence,
     kit::*,
+    platform::on_mac,
 };
 
 /// A shortcut as keys to press: one chord, or two for a sequence such as R R; each chord's keys in the order they are
@@ -173,7 +171,7 @@ pub fn key_field(
 
 /// The chord `stroke` presses, as this computer writes it, or none while only Ctrl, Alt, Shift and the like are down.
 pub fn chord_of(event: &KeyEvent) -> Option<Vec<String>> {
-    let key = key_name(event)?;
+    let key = key_name(event.key()?)?;
     let held = event.modifiers();
     let down = [
         held.control_key(),
@@ -181,7 +179,7 @@ pub fn chord_of(event: &KeyEvent) -> Option<Vec<String>> {
         held.shift_key(),
         held.super_key(),
     ];
-    let names = if cfg!(target_os = "macos") {
+    let names = if on_mac() {
         ["⌃", "⌥", "⇧", "⌘"]
     } else {
         ["Ctrl", "Alt", "Shift", "Win"]
@@ -192,81 +190,39 @@ pub fn chord_of(event: &KeyEvent) -> Option<Vec<String>> {
         .filter(|(_, down)| *down)
         .map(|(name, _)| name.to_owned())
         .collect();
-    chord.push(key);
+    chord.push(key.to_owned());
     Some(chord)
 }
 
-/// What stands on the key `stroke` presses, or none for one that is only held with others, or has no name here.
-pub fn key_name(event: &KeyEvent) -> Option<String> {
-    let event = event.event();
-    // Letters stand where the keyboard's layout has them.
-    if let Key::Character(letter) = &event.logical_key
-        && let [letter] = letter.as_bytes()
-        && letter.is_ascii_alphabetic()
-    {
-        return Some(char::from(letter.to_ascii_uppercase()).to_string());
-    }
-    let named = match &event.logical_key {
-        Key::Named(key) => name_of(*key),
-        _ => None,
-    };
-    let placed = match event.physical_key {
-        PhysicalKey::Code(code) => name_at(code),
-        PhysicalKey::Unidentified(_) => None,
-    };
-    let known = match (&event.logical_key, placed) {
-        // The number pad's own Enter and digits are keys of their own.
-        (_, Some(placed)) if placed.starts_with("Num ") => Some(placed),
-        (Key::Named(_), _) => named,
-        (_, placed) => placed,
-    };
-    known
-        .map(str::to_owned)
-        .or_else(|| match &event.logical_key {
-            Key::Character(written) => {
-                let written = written.chars().next()?;
-                (written.is_ascii_digit() || "-=,./\\;'[]`".contains(written))
-                    .then(|| written.to_string())
-            }
-            _ => None,
-        })
-}
-
-const fn name_of(key: NamedKey) -> Option<&'static str> {
+/// What stands on a key, or `None` for one that is only held with others, or has no name here.
+pub const fn key_name(key: KeyCode) -> Option<&'static str> {
     Some(match key {
-        NamedKey::ArrowUp => "Up",
-        NamedKey::ArrowDown => "Down",
-        NamedKey::ArrowLeft => "Left",
-        NamedKey::ArrowRight => "Right",
-        NamedKey::Enter => "Enter",
-        NamedKey::Space => "Space",
-        NamedKey::Tab => "Tab",
-        NamedKey::Escape => "Esc",
-        NamedKey::Backspace => "Backspace",
-        NamedKey::Delete => "Del",
-        NamedKey::Insert => "Ins",
-        NamedKey::Home => "Home",
-        NamedKey::End => "End",
-        NamedKey::PageUp => "PgUp",
-        NamedKey::PageDown => "PgDn",
-        NamedKey::F1 => "F1",
-        NamedKey::F2 => "F2",
-        NamedKey::F3 => "F3",
-        NamedKey::F4 => "F4",
-        NamedKey::F5 => "F5",
-        NamedKey::F6 => "F6",
-        NamedKey::F7 => "F7",
-        NamedKey::F8 => "F8",
-        NamedKey::F9 => "F9",
-        NamedKey::F10 => "F10",
-        NamedKey::F11 => "F11",
-        NamedKey::F12 => "F12",
-        _ => return None,
-    })
-}
-
-const fn name_at(code: KeyCode) -> Option<&'static str> {
-    Some(match code {
+        KeyCode::KeyA => "A",
+        KeyCode::KeyB => "B",
+        KeyCode::KeyC => "C",
+        KeyCode::KeyD => "D",
+        KeyCode::KeyE => "E",
+        KeyCode::KeyF => "F",
+        KeyCode::KeyG => "G",
+        KeyCode::KeyH => "H",
+        KeyCode::KeyI => "I",
+        KeyCode::KeyJ => "J",
+        KeyCode::KeyK => "K",
+        KeyCode::KeyL => "L",
+        KeyCode::KeyM => "M",
+        KeyCode::KeyN => "N",
+        KeyCode::KeyO => "O",
+        KeyCode::KeyP => "P",
+        KeyCode::KeyQ => "Q",
+        KeyCode::KeyR => "R",
+        KeyCode::KeyS => "S",
+        KeyCode::KeyT => "T",
+        KeyCode::KeyU => "U",
+        KeyCode::KeyV => "V",
+        KeyCode::KeyW => "W",
+        KeyCode::KeyX => "X",
+        KeyCode::KeyY => "Y",
+        KeyCode::KeyZ => "Z",
         KeyCode::Digit0 => "0",
         KeyCode::Digit1 => "1",
         KeyCode::Digit2 => "2",
@@ -287,12 +243,34 @@ const fn name_at(code: KeyCode) -> Option<&'static str> {
         KeyCode::Numpad7 => "Num 7",
         KeyCode::Numpad8 => "Num 8",
         KeyCode::Numpad9 => "Num 9",
+        KeyCode::F1 => "F1",
+        KeyCode::F2 => "F2",
+        KeyCode::F3 => "F3",
+        KeyCode::F4 => "F4",
+        KeyCode::F5 => "F5",
+        KeyCode::F6 => "F6",
+        KeyCode::F7 => "F7",
+        KeyCode::F8 => "F8",
+        KeyCode::F9 => "F9",
+        KeyCode::F10 => "F10",
+        KeyCode::F11 => "F11",
+        KeyCode::F12 => "F12",
+        KeyCode::ArrowUp => "Up",
+        KeyCode::ArrowDown => "Down",
+        KeyCode::ArrowLeft => "Left",
+        KeyCode::ArrowRight => "Right",
+        KeyCode::Enter => "Enter",
         KeyCode::NumpadEnter => "Num Enter",
-        KeyCode::NumpadAdd => "Num +",
-        KeyCode::NumpadSubtract => "Num -",
-        KeyCode::NumpadMultiply => "Num *",
-        KeyCode::NumpadDivide => "Num /",
-        KeyCode::NumpadDecimal => "Num .",
+        KeyCode::Space => "Space",
+        KeyCode::Tab => "Tab",
+        KeyCode::Escape => "Esc",
+        KeyCode::Backspace => "Backspace",
+        KeyCode::Delete => "Del",
+        KeyCode::Insert => "Ins",
+        KeyCode::Home => "Home",
+        KeyCode::End => "End",
+        KeyCode::PageUp => "PgUp",
+        KeyCode::PageDown => "PgDn",
         KeyCode::Minus => "-",
         KeyCode::Equal => "=",
         KeyCode::Comma => ",",
@@ -304,6 +282,11 @@ const fn name_at(code: KeyCode) -> Option<&'static str> {
         KeyCode::BracketLeft => "[",
         KeyCode::BracketRight => "]",
         KeyCode::Backquote => "`",
+        KeyCode::NumpadAdd => "Num +",
+        KeyCode::NumpadSubtract => "Num -",
+        KeyCode::NumpadMultiply => "Num *",
+        KeyCode::NumpadDivide => "Num /",
+        KeyCode::NumpadDecimal => "Num .",
         _ => return None,
     })
 }

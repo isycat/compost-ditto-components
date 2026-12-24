@@ -67,41 +67,32 @@ pub fn mode_selector<T: Clone + PartialEq + 'static>(
                     let value = mode.value.clone();
                     let lit = mode.value == on;
                     key(at, || {
-                        lit_choice(mode.name.clone(), lit, true, move || {
-                            on_mode.call(value.clone())
-                        });
+                        let pressed = choosable(
+                            Modifier::new().fill_max_height(),
+                            Pressable::new(rounded(Dp::ZERO)).role(Role::Tab),
+                            lit,
+                            move || on_mode.call(value.clone()),
+                        );
+                        let name = mode.name.clone();
+                        boxed()
+                            .modifier(
+                                pressed
+                                    .padding_symmetric(Dp(10.0), Dp::ZERO)
+                                    .max_intrinsic_width(),
+                            )
+                            .alignment(Alignment::Center)
+                            .children(move || {
+                                lit_word(name.clone(), lit);
+                                if lit {
+                                    spacer().modifier(line_under(
+                                        Modifier::new().align(Alignment::BottomCenter),
+                                        Ditto::colors().primary,
+                                        Dp(2.0),
+                                    ));
+                                }
+                            });
                     });
                 }
             });
-        });
-}
-
-/// A word of a mode selector or a view switch, with its line while it is on.
-#[compost]
-pub(crate) fn lit_choice(name: String, lit: bool, enabled: bool, on_click: Callback) {
-    let pressed = choosable(
-        Modifier::new().fill_max_height(),
-        Pressable::new(rounded(Dp::ZERO))
-            .role(Role::Tab)
-            .enabled(enabled),
-        lit,
-        on_click,
-    );
-    boxed()
-        .modifier(
-            pressed
-                .padding_symmetric(Dp(10.0), Dp::ZERO)
-                .max_intrinsic_width(),
-        )
-        .alignment(Alignment::Center)
-        .children(move || {
-            lit_word(name.clone(), lit);
-            if lit {
-                spacer().modifier(line_under(
-                    Modifier::new().align(Alignment::BottomCenter),
-                    Ditto::colors().primary,
-                    Dp::ZERO,
-                ));
-            }
         });
 }

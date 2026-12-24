@@ -362,34 +362,6 @@ pub static CONTRAST_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors
     glow: argb(0x00000000),
 });
 
-fn oklab(color: Color) -> [f32; 4] {
-    let Color { r, g, b, a } = color;
-    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
-    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
-    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
-    [
-        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
-        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
-        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
-        a,
-    ]
-}
-
-/// The colour `part` of the way from one to another, as Compose mixes them: in Oklab.
-pub(crate) fn lerp(from: Color, to: Color, part: f32) -> Color {
-    let [from, to] = [oklab(from), oklab(to)];
-    let [light, green, blue, alpha] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
-    let l = (light + 0.396_337_78 * green + 0.215_803_76 * blue).powi(3);
-    let m = (light - 0.105_561_346 * green - 0.063_854_17 * blue).powi(3);
-    let s = (light - 0.089_484_18 * green - 1.291_485_5 * blue).powi(3);
-    Color::new(
-        (4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s).clamp(0.0, 1.0),
-        (-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s).clamp(0.0, 1.0),
-        (-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s).clamp(0.0, 1.0),
-        alpha,
-    )
-}
-
 /// X, Y and Z of the handles on a model and of the view cube, the same in every scheme as they lie on the model:
 /// dittoCAD's own.
 pub(crate) fn handle_axes() -> [Color; 3] {
@@ -399,7 +371,7 @@ pub(crate) fn handle_axes() -> [Color; 3] {
 /// What a node's title stands on: `of` the kind of work it does, deeper and greyer than any socket so the two are
 /// never read as each other.
 pub(crate) fn node_ground(of: Color) -> Color {
-    lerp(argb(0xFF15151D), of, 0.62)
+    argb(0xFF15151D).lerp_oklab(of, 0.62)
 }
 
 pub(crate) fn node_grounds() -> [Color; 7] {

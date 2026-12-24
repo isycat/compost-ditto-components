@@ -5,7 +5,7 @@ use std::time::Duration;
 use compost_components::modifier::{ModifierExt as _, Outline};
 use compost_foundation::{
     modifier::{ClickableArgs, InteractionState, ModifierExt as _, SelectableArgs, ToggleableArgs},
-    shape_def::{RoundedCorner, Shape},
+    shape_def::Shape,
 };
 use compost_ui::{
     Callback, CallbackWith, Color, Dp, FocusRequester, Modifier, State,

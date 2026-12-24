@@ -1,6 +1,6 @@
 //! Keys, drawn small.
 
-use compost_components::canvas::{CanvasPaint, DrawScope, canvas};
+use compost_components::canvas::{CanvasPaint, DrawScope};
 
 use crate::kit::*;
 

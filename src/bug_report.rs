@@ -361,19 +361,16 @@ fn another_emoji(feedback: Feedback, own: String) {
         tooltip(Ditto::words().another_emoji(), move || {
             let look = Pressable::new(rounded(Dp(8.0)));
             let stands = Modifier::new().size(Dp(44.0), Dp(32.0));
-            boxed()
+            row()
                 .modifier(pressable(stands, look, move || open.set(true)))
-                .alignment(Alignment::Center)
+                .main_axis_alignment(MainAxisAlignment::Center)
+                .item_spacing(Dp(2.0))
+                .cross_axis_alignment(CrossAxisAlignment::Center)
                 .children(|| {
-                    row()
-                        .item_spacing(Dp(2.0))
-                        .cross_axis_alignment(CrossAxisAlignment::Center)
-                        .children(|| {
-                            icon(DittoIcons::ADD)
-                                .label(Ditto::words().another_emoji())
-                                .size(Dp(14.0));
-                            icon(DittoIcons::KEYBOARD_ARROW_DOWN).size(Dp(12.0));
-                        });
+                    icon(DittoIcons::ADD)
+                        .label(Ditto::words().another_emoji())
+                        .size(Dp(14.0));
+                    icon(DittoIcons::KEYBOARD_ARROW_DOWN).size(Dp(12.0));
                 });
         });
         if open.get() {

@@ -154,7 +154,7 @@ pub use select_field::{Pickable, select_field};
 pub use slider::slider;
 pub use splitter::{SplitPlace, split, splitter};
 pub use start_page::{
-    Diagram, DiagramMark, Preset, PresetGroup, RecentDocument, StartAction, diagram, diagram_tile,
+    Diagram, Mark, Pen, Preset, PresetGroup, RecentDocument, StartAction, diagram, diagram_tile,
     start_page,
 };
 pub use status_bubble::{Status, status_bubble};

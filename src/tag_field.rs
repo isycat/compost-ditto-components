@@ -111,13 +111,15 @@ pub fn tag_field(
     );
     let without = {
         let tags = tags.clone();
-        CallbackWith::new(move |at: usize| {
+        CallbackWith::new(move |tag: String| {
             let mut left = tags.clone();
-            left.remove(at);
+            if let Some(at) = left.iter().position(|one| *one == tag) {
+                left.remove(at);
+            }
             on_tags.call(left);
         })
     };
-    let count = tags.len();
+    let (there, count) = (tags.clone(), tags.len());
     let on_key = move |event: KeyEvent| {
         if offered.keyed(&event) {
             return true;
@@ -128,7 +130,7 @@ pub fn tag_field(
         let last = count.checked_sub(1);
         let to = match (event.named(), chosen.get(), last) {
             (Some(NamedKey::Backspace), Some(at), _) => {
-                without.call(at);
+                without.call(there[at].clone());
                 None
             }
             (Some(NamedKey::Backspace), None, Some(last)) => Some(last),
@@ -172,9 +174,10 @@ pub fn tag_field(
                                 .height(height)
                                 .background_with_shape(colors.secondary_container, CHIP)
                                 .inside_line(Dp(1.0), line, CHIP);
-                            key(tag.clone(), || {
+                            let own = tag.clone();
+                            key(at, || {
                                 chip_face(tag.clone(), true, look)
-                                    .on_remove(move || without.call(at))
+                                    .on_remove(move || without.call(own.clone()))
                                     .side(Dp(6.0));
                             });
                         }

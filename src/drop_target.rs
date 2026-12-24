@@ -79,8 +79,10 @@ pub fn drop_target(
                 over.set_if_changed(false);
             }
             FileDragStep::Dropped(_) => {
-                if matches!(does.call(files()), Some(Dropped::Taken(_))) {
-                    on_drop.call(files());
+                let files = files();
+                if !files.is_empty() && matches!(does.call(files.clone()), Some(Dropped::Taken(_)))
+                {
+                    on_drop.call(files);
                 }
             }
             FileDragStep::Ended => {

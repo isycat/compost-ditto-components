@@ -20,13 +20,15 @@ pub(crate) fn lit_word(#[prop(into)] word: String, lit: bool, modifier: Option<M
         .modifier(modifier.unwrap_or_default())
         .alignment(Alignment::Center)
         .children(move || {
-            if lit {
-                text(word.clone()).style(bold).color(colors.accent_text);
-            } else {
-                text(word.clone())
-                    .style(bold)
-                    .color(Color::TRANSPARENT)
-                    .modifier(Modifier::new().alpha(0.0));
+            text(word.clone())
+                .modifier(Modifier::new().alpha(if lit { 1.0 } else { 0.0 }))
+                .style(bold)
+                .color(if lit {
+                    colors.accent_text
+                } else {
+                    Color::TRANSPARENT
+                });
+            if !lit {
                 text(word.clone())
                     .style(Ditto::types().label)
                     .color(colors.on_surface_variant);

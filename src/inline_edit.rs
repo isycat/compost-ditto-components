@@ -1,9 +1,9 @@
 //! Renaming something where it stands.
 
 use compost_ui::{
-    AxisConstraint, ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px,
-    PxPosition,
-    layout::{MeasureScope, layout},
+    AxisConstraint, ComputedData, Constraint, LayoutModifier, LayoutModifierChild,
+    LayoutModifierInput, LayoutResult, MeasurementError, Px, PxPosition,
+    modifier::ModifierCapabilityExt as _,
 };
 
 use crate::{
@@ -70,98 +70,94 @@ pub fn inline_edit(
     });
     let shape = rounded(Dp(6.0));
     let wrong = typing.wrong();
-    layout(ReachingLeft(Dp(8.0)))
-        .modifier(modifier.unwrap_or_default())
-        .child(move || {
-            let line = if wrong.is_some() {
-                Ditto::colors().error
-            } else {
-                Ditto::colors().primary
-            };
-            let name = name.clone();
-            with_reason(move || {
-                let name = name.clone();
-                boxed()
-                    .modifier(
-                        Modifier::new()
-                            .fill_max_width()
-                            .height(height)
-                            .background_with_shape(Ditto::colors().surface_lowest, shape)
-                            .inside_line(Dp(2.0), line, shape)
-                            .padding_symmetric(Dp(8.0), Dp::ZERO),
-                    )
-                    .alignment(Alignment::CenterStart)
-                    .children(move || {
-                        typed_text(typing, name.clone(), name.clone(), move |typed: String| {
-                            if !typed.trim().is_empty() {
-                                on_name.call(typed.trim().to_owned());
-                            }
-                        })
-                        .check(move |typed: String| -> Option<Refusal> {
-                            let typed = typed.trim();
-                            check
-                                .filter(|_| !typed.is_empty())
-                                .and_then(|check| check.call(typed.to_owned()))
-                        })
-                        .style(style)
-                        // What is chosen as it appears is settled above.
-                        .chosen(Chosen::None)
-                        .on_enter(move || {
+    let line = if wrong.is_some() {
+        Ditto::colors().error
+    } else {
+        Ditto::colors().primary
+    };
+    let name = name.clone();
+    with_reason(move || {
+        let name = name.clone();
+        boxed()
+            .modifier(
+                Modifier::new()
+                    .fill_max_width()
+                    .height(height)
+                    .background_with_shape(Ditto::colors().surface_lowest, shape)
+                    .inside_line(Dp(2.0), line, shape)
+                    .padding_symmetric(Dp(8.0), Dp::ZERO),
+            )
+            .alignment(Alignment::CenterStart)
+            .children(move || {
+                typed_text(typing, name.clone(), name.clone(), move |typed: String| {
+                    if !typed.trim().is_empty() {
+                        on_name.call(typed.trim().to_owned());
+                    }
+                })
+                .check(move |typed: String| -> Option<Refusal> {
+                    let typed = typed.trim();
+                    check
+                        .filter(|_| !typed.is_empty())
+                        .and_then(|check| check.call(typed.to_owned()))
+                })
+                .style(style)
+                .on_enter(move || {
+                    typing.leave();
+                    true
+                })
+                .on_key(move |event: KeyEvent| {
+                    if event.is(NamedKey::Tab) && !event.is_shift_pressed() {
+                        next.set(true);
+                        if typing.commit() {
                             typing.leave();
-                            true
-                        })
-                        .on_key(move |event: KeyEvent| {
-                            if event.is(NamedKey::Tab) && !event.is_shift_pressed() {
-                                next.set(true);
-                                if typing.commit() {
-                                    typing.leave();
-                                }
-                            } else if event.is(NamedKey::Escape) {
-                                typing.revert();
-                                typing.leave();
-                            } else {
-                                return false;
-                            }
-                            true
-                        });
-                    });
-            })
-            .reason_optional(wrong.clone());
-        });
+                        }
+                    } else if event.is(NamedKey::Escape) {
+                        typing.revert();
+                        typing.leave();
+                    } else {
+                        return false;
+                    }
+                    true
+                });
+            });
+    })
+    .reason_optional(wrong)
+    .modifier(
+        modifier
+            .unwrap_or_default()
+            .push_layout(ReachingLeft(Dp(8.0))),
+    );
 }
 
-/// Laid out in its own room, but wider to the left of it, so that what is padded by as much stands where the room
-/// starts.
+/// Laid out in its own room, but wider to the left of it, so that what is padded by as much stands where the room starts.
 #[derive(Clone, Copy, PartialEq)]
 struct ReachingLeft(Dp);
 
-impl LayoutPolicy for ReachingLeft {
-    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
+impl LayoutModifier for ReachingLeft {
+    fn measure(
+        &self,
+        input: &LayoutModifierInput<'_>,
+        child: &mut dyn LayoutModifierChild,
+    ) -> Result<LayoutResult, MeasurementError> {
         let more = self.0.to_px();
-        let given = *scope.parent_constraint().as_ref();
-        let across = match given.width.max {
+        let given = input.layout_input.parent_constraint();
+        let (width, height) = (given.width(), given.height());
+        let across = match width.max {
             Some(most) => AxisConstraint::new(
-                if given.width.min == Px::ZERO {
+                if width.min == Px::ZERO {
                     Px::ZERO
                 } else {
-                    given.width.min + more
+                    width.min + more
                 },
                 Some(most + more),
             ),
-            None => given.width,
+            None => width,
         };
-        let children = scope.children();
-        let Some(child) = children.first() else {
-            return Ok(LayoutResult::new(ComputedData::ZERO));
-        };
-        let size = child
-            .measure(scope, &Constraint::new(across, given.height))?
-            .size();
-        let mut result = LayoutResult::new(ComputedData {
-            width: (size.width - more).max(Px::ZERO),
-            height: size.height,
-        });
-        result.place_child(*child, PxPosition::new(Px(-more.0), Px::ZERO));
-        Ok(result)
+        let placed = child.measure(&Constraint::new(across, height))?;
+        child.place(PxPosition::new(Px(-more.0), Px::ZERO));
+        Ok(LayoutResult::new(ComputedData {
+            width: (placed.width - more).max(Px::ZERO),
+            height: placed.height,
+        }))
     }
 }

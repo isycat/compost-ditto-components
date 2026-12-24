@@ -9,7 +9,7 @@ use compost_components::{
     md3::{modifier::ModifierExt as _, scrollable::ScrollableController, theme::TextStyle},
     painter::Painter,
 };
-use compost_ui::{FocusState, geometry::rotated_box, modifier::FocusModifierExt as _};
+use compost_ui::{FocusState, modifier::FocusModifierExt as _, winit::keyboard::KeyCode};
 
 use crate::{
     ButtonKind, Handler, MenuEntry, MenuItem, button, context_menu, keycaps, kit::*, match_score,
@@ -24,62 +24,75 @@ enum Ink {
     Part,
 }
 
-/// One path of a [`Diagram`], written as an SVG's is.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DiagramMark {
-    path: &'static str,
+/// One path of a [`Diagram`].
+pub struct Mark {
+    path: CanvasPath,
     ink: Ink,
     folds: bool,
     wide: f32,
 }
 
-impl DiagramMark {
-    const fn new(path: &'static str, ink: Ink) -> Self {
-        Self {
-            path,
-            ink,
-            folds: false,
-            wide: 2.0,
-        }
-    }
-
-    /// A plain line.
-    pub const fn line(path: &'static str) -> Self {
-        Self::new(path, Ink::Line)
-    }
-
-    /// A line in the accent.
-    pub const fn accent(path: &'static str) -> Self {
-        Self::new(path, Ink::Accent)
-    }
-
-    /// Accented and filled.
-    pub const fn part(path: &'static str) -> Self {
-        Self::new(path, Ink::Part)
-    }
-
-    /// Dashed, as a fold is.
-    pub const fn folds(mut self) -> Self {
+impl Mark {
+    /// Dashes it, as a fold is.
+    pub fn folds(&mut self) -> &mut Self {
         self.folds = true;
         self
     }
 
-    /// How wide the line is, 2 unless said otherwise.
-    pub const fn wide(mut self, wide: f32) -> Self {
+    /// Sets how wide its line is, 2 unless said otherwise.
+    pub fn wide(&mut self, wide: f32) -> &mut Self {
         self.wide = wide;
         self
     }
 }
 
+/// Draws a [`Diagram`]. Each path is written as an SVG's is.
+pub struct Pen(Vec<Mark>);
+
+impl Pen {
+    /// A plain line.
+    pub fn line(&mut self, path: &str) -> &mut Mark {
+        self.put(path, Ink::Line)
+    }
+
+    /// A line in the accent.
+    pub fn accent(&mut self, path: &str) -> &mut Mark {
+        self.put(path, Ink::Accent)
+    }
+
+    /// Accented and filled.
+    pub fn part(&mut self, path: &str) -> &mut Mark {
+        self.put(path, Ink::Part)
+    }
+
+    fn put(&mut self, path: &str, ink: Ink) -> &mut Mark {
+        self.0.push(Mark {
+            path: CanvasPath::from_svg_data(path).expect("the path is written as an SVG's is"),
+            ink,
+            folds: false,
+            wide: 2.0,
+        });
+        self.0.last_mut().expect("one was just put")
+    }
+}
+
 /// A small drawing in the theme's own colours, on a field of 96 by 72: lines, accented where they matter, and that part
 /// filled. Cuts are solid and folds dashed. [`diagram`] draws it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Diagram(&'static [DiagramMark]);
+#[derive(Clone)]
+pub struct Diagram(Rc<[Mark]>);
+
+impl PartialEq for Diagram {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl Diagram {
-    /// Drawn of `marks`, the first at the bottom.
-    pub const fn new(marks: &'static [DiagramMark]) -> Self {
-        Self(marks)
+    /// What `draw` puts down, the first at the bottom.
+    pub fn new(draw: impl FnOnce(&mut Pen)) -> Self {
+        let mut pen = Pen(Vec::new());
+        draw(&mut pen);
+        Self(pen.0.into())
     }
 }
 
@@ -94,18 +107,11 @@ impl Diagram {
 #[compost]
 pub fn diagram(drawing: Diagram, modifier: Option<Modifier>) {
     let colors = Ditto::colors();
-    let read = move || -> Rc<[(DiagramMark, CanvasPath)]> {
-        let marks = drawing.0.iter();
-        marks
-            .filter_map(|mark| Some((*mark, CanvasPath::from_svg_data(mark.path)?)))
-            .collect()
-    };
-    let paths = remember_with_key(drawing.0.as_ptr() as usize, read).get();
     canvas(move |scope: DrawScope| {
         let scaled = scope.scaled(scope.width / 96.0, scope.height / 72.0, [0.0; 2]);
-        for (mark, path) in paths.iter() {
+        for mark in drawing.0.iter() {
             if mark.ink == Ink::Part {
-                scaled.draw_path(path, colors.primary_container);
+                scaled.draw_path(&mark.path, colors.primary_container);
             }
             let color = if mark.ink == Ink::Line {
                 colors.on_surface_variant
@@ -116,7 +122,7 @@ pub fn diagram(drawing: Diagram, modifier: Option<Modifier>) {
             if mark.folds {
                 line = line.dashed(4.0, 4.0);
             }
-            scaled.draw_path(path, line);
+            scaled.draw_path(&mark.path, line);
         }
     })
     .modifier(modifier.unwrap_or_default().size(Dp(96.0), Dp(72.0)));
@@ -145,7 +151,7 @@ pub fn diagram_tile(
 ) {
     let chosen = chosen.unwrap_or(false);
     tooltip(tip.unwrap_or_default(), move || {
-        let name = name.clone();
+        let (name, drawing) = (name.clone(), drawing.clone());
         column()
             .modifier(Modifier::new().width(Dp(128.0)))
             .item_spacing(Dp(8.0))
@@ -162,15 +168,16 @@ pub fn diagram_tile(
                     (Dp(1.0), colors.line)
                 };
                 let look = Pressable::new(shape).ground(ground);
+                let drawing = drawing.clone();
                 let stands = Modifier::new().fill_max_width().height(Dp(92.0));
                 boxed()
                     .modifier(
                         pressable(stands, look, move || on_click.call())
-                            .inside_line(wide, line, shape),
+                            .border_with_shape(wide, line, shape),
                     )
                     .alignment(Alignment::Center)
                     .children(move || {
-                        diagram(drawing);
+                        diagram(drawing.clone());
                     });
                 text(name.clone())
                     .modifier(Modifier::new().padding(Padding::new(
@@ -448,10 +455,10 @@ pub fn start_page(
             return false;
         }
         let asks = query.with(|query| !query.is_empty());
-        match event.named() {
-            Some(NamedKey::Escape) if asks => query.set(String::new()),
-            Some(NamedKey::Enter) if asks => open_first.call(),
-            Some(NamedKey::Backspace) if asks => query.with_mut(|query| {
+        match event.key() {
+            Some(KeyCode::Escape) if asks => query.set(String::new()),
+            Some(KeyCode::Enter) if asks => open_first.call(),
+            Some(KeyCode::Backspace) if asks => query.with_mut(|query| {
                 query.pop();
             }),
             _ => match event.character().filter(|letter| !letter.is_whitespace()) {
@@ -466,20 +473,14 @@ pub fn start_page(
         .modifier(keyed.focus_requester(page).focusable())
         .children(move || {
             // The mark once more, large and faint, off the corner.
-            let large = mark.clone();
-            rotated_box(-14.0)
-                .modifier(
-                    Modifier::new()
-                        .align(Alignment::BottomEnd)
-                        .offset(Dp(170.0), Dp(190.0))
-                        .required_size(Dp(640.0), Dp(640.0))
-                        .alpha(0.05),
-                )
-                .child(move || {
-                    image()
-                        .painter(large.clone())
-                        .modifier(Modifier::new().fill_max_size());
-                });
+            image().painter(mark.clone()).modifier(
+                Modifier::new()
+                    .align(Alignment::BottomEnd)
+                    .offset(Dp(170.0), Dp(190.0))
+                    .required_size(Dp(640.0), Dp(640.0))
+                    .rotate(-14.0)
+                    .alpha(0.05),
+            );
             let (name, line, mark) = (name.clone(), line.clone(), mark.clone());
             let (actions, documents, groups) = (actions.clone(), documents.clone(), groups.clone());
             row()
@@ -638,9 +639,11 @@ fn preset_tiles(group: PresetGroup) {
         for preset in &presets {
             let opens = preset.on_open.clone();
             key(preset.name.clone(), || {
-                diagram_tile(preset.name.clone(), preset.drawing, move || opens.call(()))
-                    .chosen(preset.chosen)
-                    .tip(preset.about.clone());
+                diagram_tile(preset.name.clone(), preset.drawing.clone(), move || {
+                    opens.call(())
+                })
+                .chosen(preset.chosen)
+                .tip(preset.about.clone());
             });
         }
     });

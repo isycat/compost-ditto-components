@@ -3,14 +3,10 @@
 use std::rc::Rc;
 
 use compost_components::{boxed::boxed, md3::theme::TextStyle};
+use compost_foundation::modifier::ModifierExt as _;
 use compost_ui::{
-    Color, Dp, KeyboardInput, Modifier, RenderSlot, compost,
-    modifier::{KeyboardInputModifierNode, ModifierCapabilityExt as _},
-    provide_context, remember, use_context,
-    winit::{
-        event::ElementState,
-        keyboard::{Key, NamedKey},
-    },
+    Color, Dp, Modifier, RenderSlot, compost, provide_context, remember, use_context,
+    winit::keyboard::NamedKey,
 };
 
 use crate::{
@@ -273,7 +269,10 @@ impl Ditto {
     pub fn types() -> DittoType {
         read(
             |theme| theme.types,
-            || DittoType::new(DittoFonts::SYSTEM, false),
+            || {
+                fonts::carry();
+                DittoType::new(DittoFonts::CARRIED, false)
+            },
         )
     }
 
@@ -414,7 +413,12 @@ pub fn ditto_theme(
         blur_dialogs: blur_dialogs.unwrap_or(true),
         words: words.unwrap_or(own),
     };
-    let root = Modifier::new().push_keyboard_preview_input(EscapeKeys(escapes.clone()));
+    let root = {
+        let escapes = escapes.clone();
+        Modifier::new().on_preview_key_event(move |event| {
+            event.is_key_down() && event.is(NamedKey::Escape) && escapes.escape()
+        })
+    };
     provide_context(theme, move || {
         with_ground(Ground::Window, move || {
             with_ink(None, move || {
@@ -427,18 +431,4 @@ pub fn ditto_theme(
             });
         });
     });
-}
-
-struct EscapeKeys(Escapes);
-
-impl KeyboardInputModifierNode for EscapeKeys {
-    fn on_keyboard_input(&self, input: KeyboardInput<'_>) {
-        let taken = input.keyboard_events.iter().any(|event| {
-            event.state == ElementState::Pressed
-                && event.logical_key == Key::Named(NamedKey::Escape)
-        }) && self.0.escape();
-        if taken {
-            input.keyboard_events.clear();
-        }
-    }
 }

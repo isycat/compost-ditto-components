@@ -307,7 +307,7 @@ pub(crate) fn pressed_field(
     let focus = remember(FocusRequester::new).get();
     let wrong = error.is_some();
     let ink = ground.map(|ground| {
-        if luminance(ground) > 0.35 {
+        if ground.luminance() > 0.35 {
             Color::BLACK
         } else {
             Color::WHITE
@@ -428,9 +428,4 @@ pub(crate) fn pressed_field(
     })
     .reason_optional(error)
     .modifier(modifier.unwrap_or_default());
-}
-
-/// How bright a colour is, 0 to 1.
-pub(crate) fn luminance(color: Color) -> f32 {
-    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
 }

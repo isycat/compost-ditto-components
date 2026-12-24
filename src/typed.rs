@@ -504,10 +504,6 @@ fn units_in(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-fn is_word(unit: &str) -> bool {
-    unit.starts_with(char::is_alphabetic)
-}
-
 impl TextTransformation for UnitDrawn {
     fn filter(&self, text: &str) -> DisplayTransformText {
         let quiet = |unit: &str| TextSpanStyle {

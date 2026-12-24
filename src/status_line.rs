@@ -149,7 +149,10 @@ fn said(fact: Fact) {
                 }
                 text(fact.text.clone())
                     .modifier(Modifier::new().size_in(Some(fact.slot), None, None, None))
-                    .style(Ditto::types().caption)
+                    .style(TextStyle {
+                        font_features: Some("tnum"),
+                        ..Ditto::types().caption
+                    })
                     .color(Ditto::colors().on_surface_variant);
                 if let Some(entries) = fact.menu.clone().filter(|_| open.get()) {
                     menu(move || open.set(false), move || entries.call(())).side(Side::Above);

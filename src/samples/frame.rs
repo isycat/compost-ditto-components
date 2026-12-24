@@ -146,17 +146,17 @@ fn starting() {
     ];
     let recent = vec![
         RecentDocument::new("Bearing block", "", nothing, || {
-            diagram(Diagrams::BRACKET);
+            diagram(Diagrams::bracket());
         }),
         RecentDocument::new("Hinge pin", "", nothing, || {
-            diagram(Diagrams::CUBE);
+            diagram(Diagrams::cube());
         })
         .missing(nothing)
         .on_remove(nothing),
     ];
     let presets = vec![PresetGroup {
         name: "Samples".to_owned(),
-        presets: vec![Preset::new("Sample model", Diagrams::CUBE, nothing)],
+        presets: vec![Preset::new("Sample model", Diagrams::cube(), nothing)],
     }];
     start_page(
         "dittoCAD",
@@ -200,10 +200,10 @@ pub(super) fn samples() -> Vec<Sample> {
             column().children(|| {
                 row().item_spacing(Dp(16.0)).children(|| {
                     for (name, drawing) in [
-                        ("Page", Diagrams::PAGE),
-                        ("Card sheet", Diagrams::CARDS),
-                        ("Mailer", Diagrams::MAILER),
-                        ("From spreadsheet", Diagrams::SHEET_TO_CARDS),
+                        ("Page", Diagrams::page()),
+                        ("Card sheet", Diagrams::cards()),
+                        ("Mailer", Diagrams::mailer()),
+                        ("From spreadsheet", Diagrams::sheet_to_cards()),
                     ] {
                         diagram_tile(name, drawing, nothing).chosen(name == "Mailer");
                     }

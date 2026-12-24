@@ -9,7 +9,7 @@ use compost_ui::{
 use crate::{
     floating_content,
     kit::*,
-    mode_selector::lit_choice,
+    lit_word::{line_under, lit_word},
     press::{choosable, switchable},
     tooltip,
 };
@@ -445,9 +445,32 @@ pub fn view_switch<T: Clone + PartialEq + 'static>(
                     let value = view.value.clone();
                     let on = view.value == shown;
                     key(at, || {
-                        lit_choice(view.name.clone(), on, view.enabled, move || {
-                            on_show.call(value.clone())
-                        });
+                        let pressed = choosable(
+                            Modifier::new().fill_max_height(),
+                            Pressable::new(rounded(Dp::ZERO))
+                                .role(Role::Tab)
+                                .enabled(view.enabled),
+                            on,
+                            move || on_show.call(value.clone()),
+                        );
+                        let name = view.name.clone();
+                        boxed()
+                            .modifier(
+                                pressed
+                                    .padding_symmetric(Dp(10.0), Dp::ZERO)
+                                    .max_intrinsic_width(),
+                            )
+                            .alignment(Alignment::Center)
+                            .children(move || {
+                                lit_word(name.clone(), on);
+                                if on {
+                                    spacer().modifier(line_under(
+                                        Modifier::new().align(Alignment::BottomCenter),
+                                        Ditto::colors().primary,
+                                        Dp(2.0),
+                                    ));
+                                }
+                            });
                     });
                 }
             });
