@@ -240,3 +240,21 @@ mod tests {
         assert!((cubic(STANDARD, 0.5) - 0.7755).abs() < 0.001);
     }
 }
+
+/// Calls `shows` each frame with the milliseconds since this began, and with `millis` at the end.
+pub(crate) async fn play(millis: u64, shows: impl Fn(f64)) {
+    if millis > 0 {
+        let started = with_frame_time(|now| now).await;
+        loop {
+            let time = with_frame_time(|now| {
+                now.saturating_duration_since(started).as_secs_f64() * 1000.0
+            })
+            .await;
+            if time >= millis as f64 {
+                break;
+            }
+            shows(time);
+        }
+    }
+    shows(millis as f64);
+}

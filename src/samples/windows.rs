@@ -1,0 +1,197 @@
+//! Panels and what floats over a view.
+
+use super::{Sample, heard, nothing};
+use crate::{
+    BarPlace, Choice, Edge, Limits, Measure, MenuEntry, MenuItem, Tool, action_bar,
+    action_bar::hold_menu, icon_button, kit::*, menu::menu_body, number_field, one_off_panel,
+    panel, property_row, read_value, search_field, section, segmented_choice, switch_row,
+    tool_button,
+};
+
+/// A row of a panel that holds a number.
+#[compost]
+fn number(
+    #[prop(into)] name: String,
+    value: f64,
+    unit: Option<Measure>,
+    limits: Option<Limits>,
+    decimals: Option<usize>,
+) {
+    let says = name.clone();
+    property_row(name, move || {
+        number_field(value, heard, says.clone())
+            .unit_optional(unit.clone())
+            .limits_optional(limits)
+            .decimals_optional(decimals);
+    });
+}
+
+fn side_by_side(content: impl Into<RenderSlot>) {
+    row().item_spacing(Dp(16.0)).children_shared(content.into());
+}
+
+fn wide(width: f64) -> Modifier {
+    Modifier::new().width(Dp(width))
+}
+
+fn choices(words: &'static [&'static str]) -> Vec<Choice<&'static str>> {
+    words.iter().map(|word| Choice::new(*word, *word)).collect()
+}
+
+fn item(name: &str) -> MenuEntry {
+    MenuItem::new(name, nothing).into()
+}
+
+fn tool(name: &str, symbol: Symbol) -> Tool {
+    Tool::new(name, symbol, nothing)
+}
+
+fn fillets() -> Vec<Tool> {
+    vec![
+        tool("Element fillet", DittoIcons::JOIN_INNER).keys(&["F"]),
+        tool("Chamfer", DittoIcons::CROP).keys(&["Shift", "F"]),
+        tool("Face fillet", DittoIcons::CROP_SQUARE),
+        tool("Draft", DittoIcons::EDIT).keys(&["D"]),
+    ]
+}
+
+/// The one in hand, with the others under it.
+fn fillet() -> Tool {
+    fillets().remove(0).on(true).family(fillets())
+}
+
+pub(super) fn samples() -> Vec<Sample> {
+    vec![
+        Sample::new("Panel", 260, || {
+            side_by_side(RenderSlot::new(|| {
+                panel("Elements", || {
+                    search_field("", heard, "Find an element");
+                    property_row("Volume", || {
+                        read_value("12.4").unit("cm³");
+                    });
+                })
+                .modifier(wide(272.0))
+                .folded(false)
+                .on_fold(heard)
+                .actions(|| {
+                    icon_button(DittoIcons::ADD, "Add", nothing);
+                });
+                column().item_spacing(Dp(12.0)).children(|| {
+                    panel("Datums", || {})
+                        .modifier(wide(272.0))
+                        .folded(true)
+                        .on_fold(heard)
+                        .actions(|| {
+                            icon_button(DittoIcons::ADD, "Add", nothing);
+                        });
+                    one_off_panel("Element fillet", nothing, || {
+                        number("Radius", 2.0)
+                            .unit(Measure::MILLIMETRES)
+                            .limits(Limits::new(0.0, 20.0));
+                        switch_row("Tangent edges", true, heard);
+                    })
+                    .on_cancel(nothing)
+                    .modifier(wide(272.0))
+                    .icon(DittoIcons::JOIN_INNER)
+                    .aside(|| {
+                        icon_button(DittoIcons::DELETE, "Delete", nothing);
+                    });
+                });
+            }));
+        }),
+        Sample::new("OneOffPanel", 290, || {
+            side_by_side(RenderSlot::new(|| {
+                one_off_panel("Bevel", nothing, || {
+                    number("Width", 1.5)
+                        .unit(Measure::CENTIMETRES)
+                        .limits(Limits::new(0.0, 5.0));
+                    number("Segments", 3.0)
+                        .limits(Limits::new(0.0, 10.0))
+                        .decimals(0);
+                    number("Angle", 30.0)
+                        .unit(Measure::DEGREES)
+                        .limits(Limits::new(0.0, 180.0));
+                    switch_row("Clamp overlap", true, heard);
+                })
+                .on_cancel(nothing)
+                .modifier(wide(288.0))
+                .main("Done");
+                one_off_panel("Plane", nothing, || {
+                    property_row("From", || {
+                        segmented_choice(choices(&["XY", "XZ", "YZ"]), "XY", heard).fill(true);
+                    });
+                    number("Offset", 0.0).unit(Measure::MILLIMETRES);
+                })
+                .on_cancel(nothing)
+                .modifier(wide(288.0));
+            }));
+        }),
+        Sample::new("Section", 240, || {
+            panel("Unwrap", || {
+                number("Margin", 4.0)
+                    .unit(Measure::PIXELS)
+                    .limits(Limits::new(0.0, 32.0));
+                section("Quality", || {
+                    property_row("Colour by", || {
+                        let ways = choices(&["Stretch", "Island", "None"]);
+                        segmented_choice(ways, "Stretch", heard).fill(true);
+                    });
+                    property_row("Stretch", || {
+                        read_value("4.2").unit("% average");
+                    });
+                });
+            })
+            .modifier(wide(300.0))
+            .docked(Edge::Right);
+        }),
+        Sample::new("PanelMenu", 190, || {
+            side_by_side(RenderSlot::new(|| {
+                panel("Layers", || {
+                    number("Opacity", 100.0)
+                        .unit(Measure::PERCENT)
+                        .limits(Limits::new(0.0, 100.0));
+                })
+                .modifier(wide(240.0))
+                .folded(false)
+                .on_fold(heard);
+                let folds = || vec![item("Fold"), item("Dock left"), item("Float")];
+                menu_body(folds(), nothing);
+                let more = MenuItem::new("New parameter", nothing).icon(DittoIcons::ADD);
+                let above = vec![more.into(), MenuEntry::Line];
+                menu_body([above, folds()].concat(), nothing);
+            }));
+        }),
+        Sample::new("ActionBar", 300, || {
+            side_by_side(RenderSlot::new(|| {
+                let sketch = tool("Sketch", DittoIcons::EDIT);
+                let solid = tool("Box", DittoIcons::VIEW_IN_AR).family(fillets());
+                let rest = vec![
+                    tool("Measure", DittoIcons::STRAIGHTEN),
+                    tool("Delete", DittoIcons::DELETE),
+                ];
+                let first = vec![sketch, solid];
+                let long = [first.clone(), vec![fillet()]].concat();
+                bar_on(400.0, vec![long.clone(), rest.clone()]);
+                bar_on(60.0, vec![long, rest.clone()]).place("Left");
+                bar_on(180.0, vec![first, rest, vec![fillet()]]).place("Free|0|40");
+            }));
+        }),
+        Sample::new("HoldMenu", 180, || {
+            row().item_spacing(Dp(10.0)).children(|| {
+                tool_button(fillet());
+                hold_menu(fillet(), nothing);
+            });
+        }),
+    ]
+}
+
+/// An action bar on a view of this width.
+#[compost]
+fn bar_on(width: f64, groups: Vec<Vec<Tool>>, #[prop(into)] place: Option<String>) {
+    let place = BarPlace::remember(place.as_deref());
+    boxed()
+        .modifier(Modifier::new().size(Dp(width), Dp(260.0)))
+        .children(move || {
+            action_bar(groups.clone(), place).modifier(Modifier::new().fill_max_size());
+        });
+}

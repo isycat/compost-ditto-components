@@ -50,7 +50,7 @@ pub struct DittoType {
 }
 
 const NORMAL: u16 = 400;
-const MEDIUM: u16 = 500;
+pub(crate) const MEDIUM: u16 = 500;
 pub(crate) const SEMI_BOLD: u16 = 600;
 pub(crate) const BOLD: u16 = 700;
 

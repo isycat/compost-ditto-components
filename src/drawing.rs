@@ -6,7 +6,7 @@ use compost_components::{
         text::{TextAlign, TextContent, TextOverflow, TextSpan},
         theme::TextStyle,
     },
-    modifier::{DropShadow, ModifierExt as _, Outline, drop_shadow, outline},
+    modifier::{DropShadow, ModifierExt as _, Outline, backdrop_blur, drop_shadow, outline},
 };
 use compost_foundation::{
     modifier::ModifierExt as _,
@@ -257,6 +257,9 @@ impl DittoModifier for Modifier {
 
     fn floating_in(self, kind: Floating, shape: Shape) -> Modifier {
         let colors = Ditto::colors();
+        if kind == Floating::Dialog && blurs() {
+            return over_backdrop(self, shape, None);
+        }
         let shadowed = self.outer_shadow(kind.elevation(), shape);
         let lined = if kind == Floating::OneOff {
             glow(shadowed, colors.primary, shape).outside_line(shape, Dp(2.0), colors.line_tool)
@@ -273,6 +276,33 @@ impl DittoModifier for Modifier {
     fn card_in(self, shape: Shape) -> Modifier {
         self.clip_shape(shape).background(Ditto::colors().card)
     }
+}
+
+/// Said to what lies in a [`dialog_layer`](crate::dialog_layer()).
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Backdrop;
+
+/// Whether a dialog called here blurs what it lies on.
+pub(crate) fn blurs() -> bool {
+    compost_ui::use_context::<Backdrop>().is_some()
+        && Ditto::blur_dialogs()
+        && Ditto::colors().dialog.a < 1.0
+}
+
+/// A dialog's ground over the blurred window, and round it the window shaded by `scrim`: drawn from here, for what is
+/// blurred is not shaded.
+pub(crate) fn over_backdrop(under: Modifier, shape: Shape, scrim: Option<Color>) -> Modifier {
+    let colors = Ditto::colors();
+    let blurred = backdrop_blur(under, Dp(24.0), shape);
+    let shaded = match scrim {
+        Some(scrim) => blurred.outside_line(shape, Dp(10_000.0), scrim),
+        None => blurred,
+    };
+    shaded
+        .outer_shadow(Floating::Dialog.elevation(), shape)
+        .outside_line(shape, Dp(1.0), colors.line)
+        .clip_shape(shape)
+        .background(colors.dialog)
 }
 
 /// The soft glow round what ends in an answer.
