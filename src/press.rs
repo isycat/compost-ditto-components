@@ -2,9 +2,7 @@
 
 use compost_components::modifier::{ModifierExt as _, Outline, outline};
 use compost_foundation::{
-    modifier::{
-        ClickableArgs, InteractionState, ModifierExt as _, SelectableArgs, ToggleableArgs,
-    },
+    modifier::{ClickableArgs, InteractionState, ModifierExt as _, SelectableArgs, ToggleableArgs},
     shape_def::{RoundedCorner, Shape},
 };
 use compost_ui::{

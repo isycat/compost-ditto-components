@@ -120,9 +120,19 @@ pub trait DittoWords {
     }
     /// The nine places of an anchor, row by row from the top left.
     fn anchors(&self) -> Vec<String> {
-        ["Top left", "Top", "Top right", "Left", "Centred", "Right", "Bottom left", "Bottom", "Bottom right"]
-            .map(String::from)
-            .into()
+        [
+            "Top left",
+            "Top",
+            "Top right",
+            "Left",
+            "Centred",
+            "Right",
+            "Bottom left",
+            "Bottom",
+            "Bottom right",
+        ]
+        .map(String::from)
+        .into()
     }
     fn picked(&self) -> String {
         "Picked".into()
@@ -186,15 +196,15 @@ pub trait DittoWords {
     }
     /// The months, cut short, from January.
     fn months(&self) -> Vec<String> {
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-            .map(String::from)
-            .into()
+        [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ]
+        .map(String::from)
+        .into()
     }
     /// The days of a week by their first letters, from Monday.
     fn weekdays(&self) -> Vec<String> {
-        ["M", "T", "W", "T", "F", "S", "S"]
-            .map(String::from)
-            .into()
+        ["M", "T", "W", "T", "F", "S", "S"].map(String::from).into()
     }
     fn feedback(&self) -> String {
         "Give feedback".into()
@@ -210,18 +220,30 @@ pub trait DittoWords {
     }
     /// What the words' field asks for, for each of `feedback_kinds`.
     fn feedback_asks(&self) -> Vec<String> {
-        ["What went wrong, and what did you expect?", "What would you like to do?", "What would you like to know?", "What would you like to say?"]
-            .map(String::from)
-            .into()
+        [
+            "What went wrong, and what did you expect?",
+            "What would you like to do?",
+            "What would you like to know?",
+            "What would you like to say?",
+        ]
+        .map(String::from)
+        .into()
     }
     fn vibe(&self) -> String {
         "Vibe".into()
     }
     /// The faces from very unhappy to very happy, then confused.
     fn vibes(&self) -> Vec<String> {
-        ["Very unhappy", "Unhappy", "Neutral", "Happy", "Very happy", "Confused"]
-            .map(String::from)
-            .into()
+        [
+            "Very unhappy",
+            "Unhappy",
+            "Neutral",
+            "Happy",
+            "Very happy",
+            "Confused",
+        ]
+        .map(String::from)
+        .into()
     }
     fn another_emoji(&self) -> String {
         "Another emoji".into()
@@ -311,7 +333,8 @@ pub trait DittoWords {
         "How many buttons do you want?".into()
     }
     fn slick_or_clicky(&self) -> String {
-        "Slick keeps the action bar to its tools. Clicky adds buttons for hide, isolate and delete.".into()
+        "Slick keeps the action bar to its tools. Clicky adds buttons for hide, isolate and delete."
+            .into()
     }
     fn slick(&self) -> String {
         "Slick".into()

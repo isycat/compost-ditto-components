@@ -432,7 +432,8 @@ struct EscapeKeys(Escapes);
 impl KeyboardInputModifierNode for EscapeKeys {
     fn on_keyboard_input(&self, input: KeyboardInput<'_>) {
         let taken = input.keyboard_events.iter().any(|event| {
-            event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape)
+            event.state == ElementState::Pressed
+                && event.logical_key == Key::Named(NamedKey::Escape)
         }) && self.0.escape();
         if taken {
             input.keyboard_events.clear();

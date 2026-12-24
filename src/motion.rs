@@ -71,10 +71,7 @@ fn sprung(off: f64, speed: f64, damping: f64, stiffness: f64, time: f64) -> (f64
         let (sin, cos) = (turn * time).sin_cos();
         let scale = (fade * time).exp();
         let at = scale * (off * cos + sine * sin);
-        (
-            at,
-            fade * at + scale * turn * (sine * cos - off * sin),
-        )
+        (at, fade * at + scale * turn * (sine * cos - off * sin))
     } else {
         let slope = speed + natural * off;
         let scale = (-natural * time).exp();
@@ -191,13 +188,21 @@ pub(crate) fn animate_color(target: Color, spec: Spec) -> Color {
         while part.get() < 1.0 {
             with_frame_time(|now| {
                 let time = now.saturating_duration_since(started).as_secs_f64() * 1000.0;
-                let at = if millis == 0 { 1.0 } else { time / millis as f64 };
+                let at = if millis == 0 {
+                    1.0
+                } else {
+                    time / millis as f64
+                };
                 part.set(cubic(STANDARD, at));
             })
             .await;
         }
     });
-    if millis == 0 { target } else { shown(part.get()) }
+    if millis == 0 {
+        target
+    } else {
+        shown(part.get())
+    }
 }
 
 /// How far round a turn of `length` that never ends is, 0 to 1.

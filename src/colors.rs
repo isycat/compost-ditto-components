@@ -378,8 +378,7 @@ fn oklab(color: Color) -> [f32; 4] {
 /// The colour `part` of the way from one to another, as Compose mixes them: in Oklab.
 pub(crate) fn lerp(from: Color, to: Color, part: f32) -> Color {
     let [from, to] = [oklab(from), oklab(to)];
-    let [light, green, blue, alpha] =
-        std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
+    let [light, green, blue, alpha] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
     let l = (light + 0.396_337_78 * green + 0.215_803_76 * blue).powi(3);
     let m = (light - 0.105_561_346 * green - 0.063_854_17 * blue).powi(3);
     let s = (light - 0.089_484_18 * green - 1.291_485_5 * blue).powi(3);
