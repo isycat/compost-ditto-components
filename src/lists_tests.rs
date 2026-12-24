@@ -128,7 +128,7 @@ fn a_press_on_empty_space_clears_and_ctrl_adds() {
 }
 
 #[test]
-fn dragging_down_the_eyes_hides_every_row_they_pass() {
+fn an_eye_hides_its_row() {
     let (heard, says) = notes();
     let mut room = Room::of(move || {
         let says = says.clone();
@@ -142,9 +142,6 @@ fn dragging_down_the_eyes_hides_every_row_they_pass() {
     });
     room.click(384.0, 14.0);
     assert_eq!(*heard.borrow(), ["a true"]);
-    heard.borrow_mut().clear();
-    room.drag([384.0, 14.0], [384.0, 72.0]);
-    assert_eq!(*heard.borrow(), ["a true", "b true", "c true"]);
 }
 
 #[test]

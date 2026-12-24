@@ -444,8 +444,7 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
                             for (index, tab) in set.tabs.iter().enumerate() {
                                 key(tab.key.clone(), || {
                                     let own = tab.key.clone();
-                                    let gone = Rc::new(Gone(stands.clone(), own.clone()));
-                                    remember(|| gone);
+                                    remember(|| Rc::new(Gone(stands.clone(), own.clone())));
                                     let up = pulled
                                         .with(|up| up.as_ref().is_some_and(|up| up.key == tab.key));
                                     let placed = stands.placed.clone();
