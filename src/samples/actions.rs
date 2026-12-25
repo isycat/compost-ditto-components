@@ -1,12 +1,13 @@
 use super::{Sample, heard, line, nothing, rows, words};
 use crate::{
-    ButtonKind, Choice, IconSize, Marked, MenuEntry, MenuItem, Mode, Suggestion, Tone, badge,
-    button, button_group, check_row, chip, count_badge, icon_button, key_sequence, keycaps,
+    ButtonKind, Choice, IconSize, Limits, Marked, Measure, MenuEntry, MenuItem, MenuSetting, Mode,
+    Pickable, Suggestion, Tone, badge, button, button_group, check_row, chip, coloured_chip,
+    count_badge, icon_button, key_sequence, keycaps,
     kit::*,
     loading_mark,
     menu::menu_body,
-    menu_choices, mode_selector, page_button, press_pad, segmented_choice, split_button, state_dot,
-    suggestion_list, switch, time_ruler,
+    menu_choices, mode_selector, number_field, page_button, press_pad, segmented_choice,
+    select_field, split_button, state_dot, suggestion_list, switch, time_ruler,
     tooltip::{Explained, rich_tooltip_body, tooltip_body},
     view_switch,
 };
@@ -97,16 +98,27 @@ pub(super) fn samples() -> Vec<Sample> {
                 heard,
             );
         }),
-        Sample::new("Chip", 68, || {
-            line(|| {
-                chip("Mine", true, heard);
-                chip("Changed", false, heard);
-                chip("Clashes", false, heard).icon(DittoIcons::WARNING);
-                chip("Any label", false, heard).opens_menu(true);
-                chip("panels", true, heard).on_remove(nothing);
-                chip("Mic muted", true, heard)
-                    .icon(MIC_OFF)
-                    .tone(Tone::Failed);
+        Sample::new("Chip", 130, || {
+            rows(|| {
+                line(|| {
+                    chip("Mine", true, heard);
+                    chip("Changed", false, heard);
+                    chip("Clashes", false, heard).icon(DittoIcons::WARNING);
+                    chip("Any label", false, heard).opens_menu(true);
+                    chip("panels", true, heard).on_remove(nothing);
+                    chip("Mic muted", true, heard)
+                        .icon(MIC_OFF)
+                        .tone(Tone::Failed);
+                });
+                line(|| {
+                    let colors = Ditto::colors();
+                    coloured_chip("Base color", true, heard, colors.primary);
+                    coloured_chip("Emissive", true, heard, colors.axis_x);
+                    coloured_chip("Roughness", false, heard, colors.tertiary);
+                    coloured_chip("Wetness", true, heard, colors.axis_z)
+                        .on_remove(nothing)
+                        .on_dot(nothing);
+                });
             });
         }),
         Sample::new("PressPad", 320, || {
@@ -182,6 +194,34 @@ pub(super) fn samples() -> Vec<Sample> {
                     picture: None,
                 });
             });
+        }),
+        Sample::new("MenuSetting", 220, || {
+            let radius = MenuSetting::new("Radius", || {
+                number_field(25.0, heard, "Radius")
+                    .unit(Measure::CENTIMETRES)
+                    .limits(Limits::new(0.0, 100.0));
+            });
+            let falloff = MenuSetting::new("Falloff", || {
+                select_field(
+                    vec![Pickable::new("Smooth", "Smooth")],
+                    "Smooth",
+                    heard,
+                    "Falloff",
+                );
+            });
+            menu_body(
+                vec![
+                    MenuItem::new("Proportional edit", nothing)
+                        .checked(true)
+                        .into(),
+                    MenuItem::new("Connected only", nothing).into(),
+                    MenuEntry::Line,
+                    MenuEntry::Setting(radius),
+                    MenuEntry::Setting(falloff),
+                ],
+                nothing,
+            )
+            .least(Dp(250.0));
         }),
         Sample::new("Menu", 330, || {
             let item =

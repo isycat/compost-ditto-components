@@ -524,9 +524,8 @@ impl OfferRows {
     }
 
     /// The step of tone the pointer lays over the row in the `slot`th place.
-    fn state_in(self, slot: usize) -> Option<Color> {
+    fn state_in(self, slot: usize, colors: &DittoColors) -> Option<Color> {
         let under = self.pointer.get().and_then(|down| self.under(down));
-        let colors = Ditto::colors();
         (under == Some(self.first() + slot)).then(|| {
             if self.pressed.get() {
                 colors.state_pressed
@@ -673,7 +672,7 @@ impl OfferInk {
             let mut place = scope.translated(0.0, top);
             place.height = row as f32;
             let lit = rows.lit.get() == Some(rows.first() + slot);
-            let state = rows.state_in(slot);
+            let state = rows.state_in(slot, &self.colors);
             rows.typed
                 .with(|typed| self.draw(&place, &offer, typed, lit, state));
         }

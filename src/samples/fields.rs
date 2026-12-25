@@ -68,6 +68,10 @@ pub(super) fn samples() -> Vec<Sample> {
                                     .unit(Measure::PIXELS)
                                     .limits(Limits::new(0.0, 130.0));
                             });
+                            said("A wide range", 150.0, || {
+                                number_field(1.0, heard, "Scale")
+                                    .limits(Limits::new(0.01, 100.0).logarithmic());
+                            });
                             said("No range", 150.0, || {
                                 number_field(12.5, heard, "Width").unit(Measure::MILLIMETRES);
                             });
@@ -244,6 +248,14 @@ pub(super) fn samples() -> Vec<Sample> {
                     ];
                     reference_field(edges, false, heard, heard, "Edges", "Pick edges")
                         .counted(|count: usize| format!("{count} edges"));
+                });
+                said("With a picture", 240.0, || {
+                    single_reference_field("Brushed steel", || {}, "Material")
+                        .picture(|| {
+                            let steel = Color::from_srgba8(0x8A, 0x93, 0xA6, 0xFF);
+                            spacer().modifier(Modifier::new().background(steel));
+                        })
+                        .on_clear(|| {});
                 });
                 said("Picking", 240.0, || {
                     reference_field(vec![], true, heard, heard, "Faces", "Pick faces");

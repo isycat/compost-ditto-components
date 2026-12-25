@@ -207,14 +207,17 @@ pub(super) fn samples() -> Vec<Sample> {
                 ],
             ]);
         }),
-        Sample::new("RotateRings", 210, || {
+        Sample::new("RotateRings", 390, || {
             let rings = || RotateRings::new(0, Vec3::ZERO);
             let at = [100.0, 85.0];
-            stands(vec![vec![
-                shown(rings(), at),
-                shown(rings(), at).lit(HandlePart::Ring(0)),
-                shown(rings().about(Vec3::new(0.5, 0.3, 0.8)), at),
-            ]]);
+            stands(vec![
+                vec![
+                    shown(rings(), at),
+                    shown(rings(), at).lit(HandlePart::Ring(0)),
+                    shown(rings().about(Vec3::new(0.5, 0.3, 0.8)), at),
+                ],
+                vec![shown(rings().centre(), at)],
+            ]);
         }),
         Sample::new("ScaleHandle", 390, || {
             let scale = || shown(ScaleHandle::new(0, Vec3::ZERO), [75.0, 120.0]);

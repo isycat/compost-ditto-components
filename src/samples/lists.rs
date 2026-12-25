@@ -177,6 +177,29 @@ fn layer(name: String) {
 
 pub(super) fn samples() -> Vec<Sample> {
     vec![
+        Sample::new("TreeLocks", 190, || {
+            popover(|| {
+                let row = |key, name: &str, locked, icon| {
+                    TreeItem::new(key, name)
+                        .on_remove(nothing)
+                        .locked(locked)
+                        .icon(icon)
+                };
+                let rows = vec![
+                    row("a", "Lantern", false, DittoIcons::FOLDER_OPEN)
+                        .open(true)
+                        .hidden(false),
+                    row("b", "Frame", true, DittoIcons::VIEW_IN_AR)
+                        .level(1)
+                        .hidden(false),
+                    row("c", "Glass", false, DittoIcons::VIEW_IN_AR)
+                        .level(1)
+                        .hidden(true),
+                ];
+                tree(rows, HashSet::from(["b"]), heard);
+            })
+            .modifier(Modifier::new().width(Dp(280.0)));
+        }),
         Sample::new("TreeRow", 270, || {
             row().item_spacing(Dp(12.0)).children(|| {
                 popover(|| {

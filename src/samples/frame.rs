@@ -6,7 +6,7 @@ use super::{Sample, heard, nothing, rows};
 use crate::{
     BarPlace, Choice, Crumb, Diagrams, DocumentTab, Fact, History, NavPlace, Preset, PresetGroup,
     RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, StartAction, TabLook,
-    TabSet, TitleWindow, Tone, Tool, about, action_bar, breadcrumbs, button_group, diagram,
+    TabSet, TitleWindow, Tone, Tool, about, action_bar, breadcrumbs, button, button_group, diagram,
     diagram_tile, first_run, kit::*, nav_rail, preferences, split, start_page, status_line, switch,
     tabs, title_bar,
 };
@@ -196,6 +196,30 @@ pub(super) fn samples() -> Vec<Sample> {
         }),
         Sample::new("Preferences", 400, || {
             preferences(settings(), "general", heard);
+        }),
+        Sample::new("SettingsSection", 400, || {
+            let interface = vec![
+                Setting::new("Interface size", || {
+                    let sizes = [90, 100, 125].map(|size| Choice::new(size, format!("{size}%")));
+                    button_group(sizes.to_vec(), 125, heard);
+                }),
+                Setting::new("Blur dialog backgrounds", || {
+                    switch(true, heard, "Blur dialog backgrounds");
+                }),
+            ];
+            let channels = Setting::new("Base color", || {
+                switch(true, heard, "Base color");
+            });
+            let sections = vec![
+                SettingsSection::new("", interface),
+                SettingsSection::new("Channels", vec![channels]).action(|| {
+                    button("Add channel", nothing).icon(DittoIcons::ADD);
+                }),
+            ];
+            let view = SettingsPage::new("view", "View", DittoIcons::TUNE, sections)
+                .on_reset(nothing)
+                .changed(true);
+            preferences(vec![view], "view", heard);
         }),
         Sample::new("StartPage", 560, || {
             column().children(|| {

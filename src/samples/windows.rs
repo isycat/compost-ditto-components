@@ -3,7 +3,7 @@
 use super::{Sample, heard, nothing};
 use crate::{
     Answer, BarPlace, Choice, Edge, IconSize, Limits, Measure, MenuEntry, MenuItem, Tool,
-    action_bar, action_bar::hold_menu, heads_up, icon_button, kit::*, menu::menu_body,
+    ToolStock, action_bar, action_bar::hold_menu, heads_up, icon_button, kit::*, menu::menu_body,
     number_field, one_off_panel, panel, prompt, property_row, read_value, search_field,
     second_view, section, segmented_choice, switch_row, tool_button, view_eye,
 };
@@ -126,7 +126,7 @@ pub(super) fn samples() -> Vec<Sample> {
                 .modifier(wide(288.0));
             }));
         }),
-        Sample::new("Section", 240, || {
+        Sample::new("Section", 310, || {
             panel("Unwrap", || {
                 number("Margin", 4.0)
                     .unit(Measure::PIXELS)
@@ -140,6 +140,13 @@ pub(super) fn samples() -> Vec<Sample> {
                         read_value("4.2").unit("% average");
                     });
                 });
+                section("Brush", || {
+                    number("Size", 48.0)
+                        .unit(Measure::PIXELS)
+                        .limits(Limits::new(1.0, 1000.0).logarithmic());
+                })
+                .icon(DittoIcons::EDIT)
+                .summary("Soft round");
             })
             .modifier(wide(300.0))
             .docked(Edge::Right);
@@ -174,6 +181,25 @@ pub(super) fn samples() -> Vec<Sample> {
                 bar_on(400.0, vec![long.clone(), rest.clone()]);
                 bar_on(60.0, vec![long, rest.clone()]).place("Left");
                 bar_on(180.0, vec![first, rest, vec![fillet()]]).place("Free|0|40");
+            }));
+        }),
+        Sample::new("ToolStock", 200, || {
+            side_by_side(RenderSlot::new(|| {
+                let rest = vec![
+                    tool("Measure", DittoIcons::STRAIGHTEN).on(true),
+                    tool("Delete", DittoIcons::DELETE),
+                ];
+                let (drop, none) = ("Drop to move to More tools", "All are on the bar");
+                let stock = ToolStock::new("More tools", rest, drop, none, |_, _| {});
+                let first = vec![tool("Sketch", DittoIcons::EDIT), fillet()];
+                let groups = vec![first, vec![tool("Box", DittoIcons::VIEW_IN_AR)]];
+                bar_on(400.0, groups.clone())
+                    .height(160.0)
+                    .stock(stock.clone());
+                bar_on(60.0, groups)
+                    .height(160.0)
+                    .stock(stock)
+                    .place("Left");
             }));
         }),
         Sample::new("HoldMenu", 180, || {
@@ -233,11 +259,20 @@ pub(super) fn samples() -> Vec<Sample> {
 
 /// An action bar on a view of this width.
 #[compost]
-fn bar_on(width: f64, groups: Vec<Vec<Tool>>, #[prop(into)] place: Option<String>) {
+fn bar_on(
+    width: f64,
+    groups: Vec<Vec<Tool>>,
+    #[prop(into)] place: Option<String>,
+    height: Option<f64>,
+    stock: Option<ToolStock>,
+) {
+    let height = height.unwrap_or(260.0);
     let place = BarPlace::remember(place.as_deref());
     boxed()
-        .modifier(Modifier::new().size(Dp(width), Dp(260.0)))
+        .modifier(Modifier::new().size(Dp(width), Dp(height)))
         .children(move || {
-            action_bar(groups.clone(), place).modifier(Modifier::new().fill_max_size());
+            action_bar(groups.clone(), place)
+                .modifier(Modifier::new().fill_max_size())
+                .stock_optional(stock.clone());
         });
 }
