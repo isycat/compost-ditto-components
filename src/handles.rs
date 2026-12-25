@@ -122,6 +122,8 @@ pub struct RotateRings {
     pub axes: [Vec3; 3],
     /// The one line picked.
     pub about: Option<Vec3>,
+    /// Whether a ball where they meet turns it as the view faces.
+    pub centre: bool,
 }
 
 impl RotateRings {
@@ -132,6 +134,7 @@ impl RotateRings {
             at,
             axes: Vec3::XYZ,
             about: None,
+            centre: false,
         }
     }
 
@@ -144,6 +147,12 @@ impl RotateRings {
     /// About this line alone.
     pub fn about(mut self, about: Vec3) -> Self {
         self.about = Some(about);
+        self
+    }
+
+    /// With a ball where they meet, which turns it as the view faces.
+    pub fn centre(mut self) -> Self {
+        self.centre = true;
         self
     }
 }
@@ -332,6 +341,14 @@ pub(crate) struct HandleInks {
 }
 
 impl HandleInks {
+    /// For finding a part, which is not drawn.
+    pub(crate) const NONE: Self = Self {
+        axes: [Color::TRANSPARENT; 3],
+        centre: Color::TRANSPARENT,
+        face: Color::TRANSPARENT,
+        waiting: Color::TRANSPARENT,
+    };
+
     pub(crate) fn current() -> Self {
         let colors = Ditto::colors();
         Self {
@@ -369,10 +386,7 @@ pub(crate) fn drawn(handle: &Handle, sight: &dyn Sight, inks: HandleInks) -> Vec
         }
         Handle::Scale(_) => {
             let mut parts = arrows(&place, inks, ALL, ALL, true);
-            parts.push(Drawn {
-                ball: Some((foot, CENTRE.to_pixels_f32())),
-                ..Drawn::new(handle, Some(HandlePart::Centre), 0.0, inks.centre)
-            });
+            parts.push(ball(&place, inks));
             parts
         }
         Handle::Rotate(rings) => (axes.iter().enumerate())
@@ -384,6 +398,7 @@ pub(crate) fn drawn(handle: &Handle, sight: &dyn Sight, inks: HandleInks) -> Vec
                 };
                 ring(&place, index, axis, color)
             })
+            .chain(rings.centre.then(|| ball(&place, inks)))
             .collect(),
         Handle::Face(arrow) => {
             let color = if arrow.waiting {
@@ -537,6 +552,13 @@ fn centre(place: &Placed<'_>, inks: HandleInks, cube: bool) -> Option<Drawn> {
         faces: faces.collect::<Option<_>>()?,
         ..Drawn::new(place.handle, Some(HandlePart::Centre), 0.0, inks.centre)
     })
+}
+
+fn ball<'a>(place: &Placed<'a>, inks: HandleInks) -> Drawn {
+    Drawn {
+        ball: Some((place.foot, CENTRE.to_pixels_f32())),
+        ..Drawn::new(place.handle, Some(HandlePart::Centre), 0.0, inks.centre)
+    }
 }
 
 /// A circle about `axis`, as the screen shows it. One the eye cannot see the whole of is not drawn.

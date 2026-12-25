@@ -59,6 +59,7 @@ fn a_number_is_held_to_its_limits() {
         max: 30.0,
         soft: false,
         fills: true,
+        logarithmic: false,
     };
     let (mut room, heard) = number(None, Some(limits));
     room.click_on("Width");

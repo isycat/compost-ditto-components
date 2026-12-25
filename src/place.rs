@@ -1,6 +1,11 @@
 //! Where popups open.
 
-use compost_ui::{Px, PxPosition, PxRect, PxSize, popup::PopupPositionProvider};
+use compost_ui::{
+    LayoutCoordinates, Px, PxPosition, PxRect, modifier::FocusModifierExt as _,
+    popup::PopupPositionProvider, provide_context, use_context,
+};
+
+use crate::kit::*;
 
 /// The side of its owner a popup opens on; where the window has no room there it takes the other.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -82,12 +87,49 @@ pub(crate) fn within(at: Px, length: Px, room: Px, margin: Px) -> Px {
     at.min(room - margin - length).max(margin)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Where the panel stands that a part is in.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct PanelAround(State<Option<PxRect>>);
+
+impl PanelAround {
+    pub(crate) fn remember() -> Self {
+        Self(remember(|| None))
+    }
+
+    /// That of the panel this is in.
+    pub(crate) fn here() -> Option<Self> {
+        use_context::<Within>().and_then(|within| within.get().0)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Within(Option<PanelAround>);
+
+/// Gives `around` to what `content` calls: where the panel stands that it is in, or none.
+pub(crate) fn with_panel_around(around: Option<PanelAround>, content: impl FnOnce()) {
+    provide_context(Within(around), content);
+}
+
+/// Tells what is in a panel where that panel is, for what opens [`clear`](Beside::clear) of it.
+pub(crate) fn tells_where(modifier: Modifier, around: PanelAround) -> Modifier {
+    modifier.on_layout_coordinates(move |now: LayoutCoordinates| {
+        let at = now.window_bounds();
+        around.0.set_if_changed(Some(PxRect {
+            x: Px::from_f32(at.x.round()),
+            y: Px::from_f32(at.y.round()),
+            width: now.local_size.width,
+            height: now.local_size.height,
+        }));
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Beside {
     side: Side,
     along: Along,
     gap: Px,
     margin: Px,
+    clear: Option<PanelAround>,
 }
 
 impl Beside {
@@ -97,11 +139,17 @@ impl Beside {
             along,
             gap,
             margin: Px::ZERO,
+            clear: None,
         }
     }
 
     pub(crate) fn margin(self, margin: Px) -> Self {
         Self { margin, ..self }
+    }
+
+    /// Beside the whole panel that its owner is in, so that the panel's other values stay in sight.
+    pub(crate) fn clear(self, clear: Option<PanelAround>) -> Self {
+        Self { clear, ..self }
     }
 }
 
@@ -112,8 +160,13 @@ impl PopupPositionProvider for Beside {
         window_size: PxSize,
         popup_content_size: PxSize,
     ) -> PxPosition {
+        let clear = self.clear.and_then(|around| around.0.get());
         place_beside(
-            anchor_bounds,
+            clear.map_or(anchor_bounds, |panel| PxRect {
+                x: panel.x,
+                width: panel.width,
+                ..anchor_bounds
+            }),
             popup_content_size,
             window_size,
             self.side,

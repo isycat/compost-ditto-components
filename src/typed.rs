@@ -83,6 +83,11 @@ impl Typing {
     }
 
     /// Why it cannot be kept as it stands, said once Enter was pressed on it or it can no longer come right.
+    /// What it has now is not the person's: there is nothing for Escape to put back.
+    pub(crate) fn untyped(self) {
+        self.typed.set_if_changed(false);
+    }
+
     pub(crate) fn wrong(self) -> Option<String> {
         self.wrong.get()
     }
@@ -102,6 +107,8 @@ impl Typing {
         }
         self.typed.set(false);
         self.wrong.set(None);
+        // What is shown now is what was typed: a program that then says another value, the one before too, is heard.
+        self.given.set(self.text());
         self.keep.get().call(self.text());
         true
     }

@@ -13,7 +13,7 @@ use crate::{
     kit::*,
     layers::layer,
     menu::menu_body,
-    place::Beside,
+    place::{Beside, PanelAround},
 };
 
 /// One of a [`select_field`]'s options.
@@ -35,6 +35,8 @@ pub struct Pickable<T> {
     pub font: Option<&'static str>,
     /// Whether it can be chosen.
     pub enabled: bool,
+    /// A line stands over it in the list: where a group without a name begins.
+    pub line: bool,
 }
 
 impl<T> Pickable<T> {
@@ -49,6 +51,7 @@ impl<T> Pickable<T> {
             picture: None,
             font: None,
             enabled: true,
+            line: false,
         }
     }
 
@@ -85,6 +88,12 @@ impl<T> Pickable<T> {
     /// Whether it can be chosen.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// With a line over it in the list, where a group without a name begins.
+    pub fn line(mut self) -> Self {
+        self.line = true;
         self
     }
 }
@@ -192,14 +201,18 @@ fn select_menu<T: Clone + PartialEq + 'static>(
     let query = remember(String::new);
     let asked = query.get();
     let blank = asked.trim().is_empty();
-    let shown = if blank {
-        options.clone()
-    } else {
-        ranked(&options, &asked, |option| &option.name)
+    let searched = options.len() > MOST_UNSEARCHED;
+    let matching = {
+        let options = options.clone();
+        move || ranked(&options, &query.get(), |option| &option.name)
     };
+    let shown = matching();
     let mut entries = Vec::new();
     let mut group = String::new();
     for option in &shown {
+        if option.line && blank {
+            entries.push(MenuEntry::Line);
+        }
         if blank && option.group != group {
             group.clone_from(&option.group);
             if !group.is_empty() {
@@ -231,7 +244,6 @@ fn select_menu<T: Clone + PartialEq + 'static>(
         .iter()
         .position(|entry| matches!(entry, MenuEntry::Item(item) if item.checked));
     let focus = remember(FocusRequester::new).get();
-    let searched = options.len() > MOST_UNSEARCHED;
     launch((), async move {
         if !searched {
             focus.request_focus();
@@ -250,6 +262,22 @@ fn select_menu<T: Clone + PartialEq + 'static>(
         });
     if searched {
         body.head(move |taken: CallbackWith<KeyEvent, bool>| {
+            let (asked, matching) = (asked.clone(), matching.clone());
+            let keyed = move |event: KeyEvent| {
+                // Enter may come before what was typed is drawn: it takes what the words find now, not what the last
+                // frame listed.
+                if !event.is_key_down()
+                    || !event.is(NamedKey::Enter)
+                    || query.with(|now| *now == asked)
+                {
+                    return taken.call(event);
+                }
+                if let Some(first) = matching().first().filter(|first| first.enabled) {
+                    close.call();
+                    on_choose.call(first.value.clone());
+                }
+                true
+            };
             search_field(query.get(), move |asked| query.set(asked), search.clone())
                 .modifier(Modifier::new().fill_max_width().padding(Padding::new(
                     Dp::ZERO,
@@ -257,14 +285,17 @@ fn select_menu<T: Clone + PartialEq + 'static>(
                     Dp::ZERO,
                     Dp(4.0),
                 )))
-                .on_key_shared(taken)
+                .on_key(keyed)
                 .focused(true);
         });
     }
 }
 
-/// Those of `all` whose name has the letters of `query`, best first.
+/// Those of `all` whose name has the letters of `query`, best first, or all without a query.
 pub(crate) fn ranked<T: Clone>(all: &[T], query: &str, name: impl Fn(&T) -> &str) -> Vec<T> {
+    if query.trim().is_empty() {
+        return all.to_vec();
+    }
     let mut found: Vec<(i32, &T)> = all
         .iter()
         .filter_map(|one| Some((match_score(name(one), query)?, one)))
@@ -318,11 +349,9 @@ pub(crate) fn pressed_field(
     let close = Callback::new(move || {
         open.set_if_changed(false);
     });
-    let place = Beside::new(
-        side.unwrap_or(Side::Below),
-        Along::Start,
-        gap.unwrap_or(Dp(4.0)).into(),
-    );
+    let side = side.unwrap_or(Side::Below);
+    let place = Beside::new(side, Along::Start, gap.unwrap_or(Dp(4.0)).into())
+        .clear(PanelAround::here().filter(|_| side == Side::Left));
     let said = placeholder.unwrap_or_default();
     with_reason(move || {
         let (name, value, said) = (name.clone(), value.clone(), said.clone());

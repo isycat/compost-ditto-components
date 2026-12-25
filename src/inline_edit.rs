@@ -48,6 +48,8 @@ pub fn inline_edit(
     let typing = Typing::remember();
     let height = height.unwrap_or_else(|| Dp(Ditto::sizes().row.0 - 4.0));
     let style = style.unwrap_or_else(|| Ditto::types().body);
+    // The name typed stays in sight until the edit ends, however late the program takes it.
+    let shown = remember_with_key(name.clone(), || name.clone());
     let had = remember(|| false);
     let next = remember(|| false);
     launch((), async move {
@@ -83,7 +85,7 @@ pub fn inline_edit(
         name.clone()
     };
     with_reason(move || {
-        let (name, called, placeholder) = (name.clone(), called.clone(), placeholder.clone());
+        let (called, placeholder) = (called.clone(), placeholder.clone());
         boxed()
             .modifier(
                 Modifier::new()
@@ -95,16 +97,12 @@ pub fn inline_edit(
             )
             .alignment(Alignment::CenterStart)
             .children(move || {
-                typed_text(
-                    typing,
-                    name.clone(),
-                    called.clone(),
-                    move |typed: String| {
-                        if !typed.trim().is_empty() {
-                            on_name.call(typed.trim().to_owned());
-                        }
-                    },
-                )
+                typed_text(typing, shown.get(), called.clone(), move |typed: String| {
+                    if !typed.trim().is_empty() {
+                        shown.set(typed.clone());
+                        on_name.call(typed.trim().to_owned());
+                    }
+                })
                 .check(move |typed: String| -> Option<Refusal> {
                     let typed = typed.trim();
                     check

@@ -110,12 +110,12 @@ fn an_edge_sizes_its_column_until_a_double_press() {
 
 #[test]
 fn what_is_saved_comes_back_and_unknown_panels_are_left_out() {
-    let first = Placed::first(&["a", "b"], &["c"]);
+    let first = Placed::first(&["a", "b"], &["c"], &[]);
     let mut places = first.clone();
     places.land(&["a".to_owned()], &Landing::Onto("c".to_owned()));
     places.land(&["b".to_owned()], &Landing::Free([40.0, 50.0]));
     assert_eq!(first.read(&places.saved()), places);
-    let fewer = Placed::first(&["a"], &["d"]).read(&places.saved());
+    let fewer = Placed::first(&["a"], &["d"], &[]).read(&places.saved());
     let mut keys: Vec<String> = (fewer.slots.into_iter())
         .flat_map(|slot| slot.keys)
         .collect();

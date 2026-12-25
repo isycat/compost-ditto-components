@@ -116,27 +116,18 @@ pub fn handles(
     near_only: bool,
 ) -> Modifier {
     let inks = HandleInks::current();
-    let on_surface = Ditto::colors().on_surface;
     let sight: Rc<dyn Fn() -> Option<Rc<dyn Sight>>> = Rc::new(sight);
     let view = View {
         shown: latest(handles.clone()),
         seen: latest(sight.clone()),
         does: latest(actions),
-        inks,
         // The key of the handle and its part, rather than the handle: a drag makes new ones as the thing moves.
         lit: remember(|| None),
         pointer: remember(|| None),
         held: remember(|| false),
     };
     let escapes = Escapes::current();
-    let lock = remember(|| Painter::from(DittoIcons::LOCK)).get();
-    let marks: Vec<(Symbol, Painter)> = (handles.iter())
-        .filter_map(|handle| match handle {
-            Handle::Face(arrow) => arrow.keeps,
-            _ => None,
-        })
-        .map(|icon| (icon, Painter::from(icon)))
-        .collect();
+    let marks = Marks::of(&handles);
     // While one is held the others stay as they were.
     let near = remember(|| Rc::new(Cell::new(None::<PxPosition>))).get();
     let dragging = under.pointer_input_once(move |mut scope| {
@@ -174,19 +165,83 @@ pub fn handles(
                     continue;
                 }
                 draw_part(&scope, part, on, seen);
-                if let Handle::Face(arrow) = handle {
-                    if arrow.locked {
-                        mark(&scope, &lock, beside_head(part, false), on_surface, seen);
-                    }
-                    if let Some((_, icon)) =
-                        marks.iter().find(|(icon, _)| Some(*icon) == arrow.keeps)
-                    {
-                        mark(&scope, icon, beside_head(part, true), on_surface, seen);
-                    }
-                }
+                marks.draw(&scope, handle, part, seen);
             }
         }
     })
+}
+
+/// The icons beside a [`FaceArrow`](crate::FaceArrow)'s head: a lock, and what it keeps.
+struct Marks {
+    ink: Color,
+    lock: Painter,
+    kept: Vec<(Symbol, Painter)>,
+}
+
+impl Marks {
+    fn of(handles: &[Handle]) -> Self {
+        let kept = handles.iter().filter_map(|handle| match handle {
+            Handle::Face(arrow) => arrow.keeps,
+            _ => None,
+        });
+        Self {
+            ink: Ditto::colors().on_surface,
+            lock: remember(|| Painter::from(DittoIcons::LOCK)).get(),
+            kept: kept.map(|icon| (icon, Painter::from(icon))).collect(),
+        }
+    }
+
+    fn draw(&self, scope: &DrawScope, handle: &Handle, part: &Drawn, alpha: f32) {
+        let Handle::Face(arrow) = handle else {
+            return;
+        };
+        if arrow.locked {
+            mark(scope, &self.lock, beside_head(part, false), self.ink, alpha);
+        }
+        if let Some((_, icon)) = (self.kept.iter()).find(|(icon, _)| Some(*icon) == arrow.keeps) {
+            mark(scope, icon, beside_head(part, true), self.ink, alpha);
+        }
+    }
+}
+
+/// Draws `handles` as [`handles`](handles()) does, with the part in `lit`, a handle's key and its part, lit. For a view
+/// that has its own way with the pointer: it asks [`handle_at`] what is under it.
+pub fn shows_handles(
+    under: Modifier,
+    handles: Vec<Handle>,
+    sight: impl Fn() -> Option<Rc<dyn Sight>> + 'static,
+    lit: Option<(Key, HandlePart)>,
+) -> Modifier {
+    let inks = HandleInks::current();
+    let marks = Marks::of(&handles);
+    under.draw_over(move |scope: DrawScope| {
+        let Some(now) = sight() else {
+            return;
+        };
+        for handle in &handles {
+            let mut parts = drawn(handle, &*now, inks);
+            parts.sort_by(|one, other| other.depth.total_cmp(&one.depth));
+            for part in &parts {
+                let on = (lit.as_ref())
+                    .is_some_and(|(key, held)| key == handle.key() && part.part == Some(*held));
+                draw_part(&scope, part, on, 1.0);
+                marks.draw(&scope, handle, part, 1.0);
+            }
+        }
+    })
+}
+
+/// The part of `handles` that a press at `point` takes hold of, as `sight` shows them; none where there is none.
+pub fn handle_at(
+    handles: &[Handle],
+    sight: &dyn Sight,
+    point: PxPosition,
+) -> Option<(Handle, HandlePart)> {
+    let parts: Vec<Drawn> = (handles.iter())
+        .flat_map(|handle| drawn(handle, sight, HandleInks::NONE))
+        .collect();
+    let part = part_at(parts, point, sight)?;
+    Some((part.handle, part.part?))
 }
 
 type Seen = Rc<dyn Fn() -> Option<Rc<dyn Sight>>>;
@@ -197,7 +252,6 @@ struct View {
     shown: Latest<Vec<Handle>>,
     seen: Latest<Seen>,
     does: Latest<Rc<dyn HandleActions>>,
-    inks: HandleInks,
     lit: State<Option<(Key, HandlePart)>>,
     pointer: State<Option<PxPosition>>,
     held: State<bool>,
@@ -206,11 +260,7 @@ struct View {
 impl View {
     fn under(self, at: PxPosition) -> Option<(Handle, HandlePart)> {
         let now = (self.seen.get())()?;
-        let parts: Vec<Drawn> = (self.shown.get().iter())
-            .flat_map(|handle| drawn(handle, &*now, self.inks))
-            .collect();
-        let part = part_at(parts, at, &*now)?;
-        Some((part.handle, part.part?))
+        handle_at(&self.shown.get(), &*now, at)
     }
 
     async fn take(self, mut scope: PointerInputScope, escapes: Escapes) {
@@ -231,7 +281,10 @@ impl View {
             }
             return;
         }
-        if !event.is_pressed(PressKeyEventType::Left) || !event.is_pointer_inside() {
+        if event.is_consumed()
+            || !event.is_pressed(PressKeyEventType::Left)
+            || !event.is_pointer_inside()
+        {
             return;
         }
         let Some((handle, part)) = self.under(press) else {
@@ -268,6 +321,9 @@ impl View {
             }
             if next.changes.iter().all(|one| one.pointer_id != pointer) {
                 continue;
+            }
+            if next.is_consumed() {
+                return;
             }
             next.consume();
             let Some(at) = next.cursor_position else {
@@ -380,6 +436,8 @@ struct Dragging {
     press: PxPosition,
     length: f32,
     unit: f64,
+    /// The axis it turns about, where it turns.
+    turns_about: Option<Vec3>,
     angle: f64,
     before: Option<f64>,
 }
@@ -400,12 +458,15 @@ impl Dragging {
             sight,
             press,
             length,
+            turns_about: None,
             angle: 0.0,
             before: None,
         };
-        if let HandlePart::Ring(axis) = part {
-            drag.before = drag.angle_at(press, drag.axes[axis]);
-        }
+        drag.turns_about = match part {
+            HandlePart::Ring(axis) => Some(drag.axes[axis]),
+            _ => matches!(drag.handle, Handle::Rotate(_)).then(|| drag.sight.turn().facing),
+        };
+        drag.before = drag.turns_about.and_then(|axis| drag.angle_at(press, axis));
         drag
     }
 
@@ -415,18 +476,16 @@ impl Dragging {
             _ => 0.0,
         };
         let across = match self.part {
+            _ if self.turns_about.is_some() => Vec3::ZERO,
             HandlePart::Arrow(axis) => self.axes[axis] * far,
             HandlePart::Square(normal) => self.across(self.axes[normal], pointer),
             HandlePart::Centre => self.across(self.sight.turn().facing, pointer),
             HandlePart::Ring(_) => Vec3::ZERO,
         };
-        let turned = match self.part {
-            HandlePart::Ring(axis) => {
-                self.turn_to(pointer, self.axes[axis]);
-                self.stepped_angle(steps)
-            }
-            _ => 0.0,
-        };
+        let turned = self.turns_about.map_or(0.0, |axis| {
+            self.turn_to(pointer, axis);
+            self.stepped_angle(steps)
+        });
         let scaling = matches!(self.handle, Handle::Scale(_));
         let scaled = if !scaling {
             1.0

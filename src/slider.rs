@@ -90,6 +90,7 @@ pub fn slider(
             step,
             handle: Dp(handle),
             held,
+            now: latest(value),
             set: on_set,
             live: on_live,
         };
@@ -159,6 +160,7 @@ struct Slide {
     step: f64,
     handle: Dp,
     held: State<Option<f64>>,
+    now: Latest<f64>,
     set: CallbackWith<f64>,
     live: Option<CallbackWith<f64>>,
 }
@@ -182,7 +184,8 @@ impl Slide {
         };
         let handle = self.handle.to_pixels_f32();
         let room = down.size.width.to_f32() - handle;
-        let mut at = self.held.get();
+        let first = self.now.get();
+        let mut at = None;
         let mut slide = |x: f32| {
             let share = ((x - handle / 2.0) / room).clamp(0.0, 1.0);
             let raw = min + (max - min) * f64::from(share);
@@ -205,14 +208,19 @@ impl Slide {
         let _held = Held(self.held);
         down.consume();
         slide(down.local_position.unwrap_or(PxPosition::ZERO).x);
-        scope
+        let whole = scope
             .drag(&down, |change| {
                 change.consume();
                 slide(change.position.x);
             })
             .await;
-        if let Some(at) = at {
-            self.set.call(at);
+        // Where what is around took the drag for its own, it never was the slider's.
+        if whole {
+            if let Some(at) = at {
+                self.set.call(at);
+            }
+        } else if let Some(live) = self.live.filter(|_| at.is_some()) {
+            live.call(first);
         }
     }
 }

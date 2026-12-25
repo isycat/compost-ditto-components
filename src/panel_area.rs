@@ -24,7 +24,7 @@ use crate::{
     carry::carries,
     graph::density,
     kit::*,
-    panel::{panel_frame, panel_title},
+    panel::{panel_frame, panel_name, panel_title},
     popover,
 };
 
@@ -35,6 +35,8 @@ pub struct PanelSpec {
     pub key: String,
     /// What its heading says.
     pub title: String,
+    /// Hears a new title, typed in the heading after a slow second press on it; without, a press there does nothing.
+    pub on_rename: Option<Handler<String>>,
     /// Stands before its title.
     pub icon: Option<Symbol>,
     /// At most two small icon buttons in its heading.
@@ -59,12 +61,21 @@ impl PanelSpec {
         Self {
             key: key.into(),
             title: title.into(),
+            on_rename: None,
             icon: None,
             actions: None,
             menu: None,
             named: false,
             scrolls: true,
             content: Handler::new(move |()| content()),
+        }
+    }
+
+    /// Lets its title be typed anew in the heading, after a slow second press on it.
+    pub fn on_rename(self, renames: impl Fn(String) + 'static) -> Self {
+        Self {
+            on_rename: Some(Handler::new(renames)),
+            ..self
         }
     }
 
@@ -166,9 +177,14 @@ pub(crate) struct Placed {
 }
 
 impl Placed {
-    pub(crate) fn first(left: &[&str], right: &[&str]) -> Self {
+    pub(crate) fn first(left: &[&str], right: &[&str], folded: &[&str]) -> Self {
         let side = |keys: &[&str], side: Edge| -> Vec<Slot> {
-            keys.iter().map(|key| Slot::of(key, side)).collect()
+            (keys.iter())
+                .map(|key| Slot {
+                    folded: folded.contains(key),
+                    ..Slot::of(key, side)
+                })
+                .collect()
         };
         Self {
             slots: [side(left, Edge::Left), side(right, Edge::Right)].concat(),
@@ -320,6 +336,8 @@ const MOST: f32 = 560.0;
 #[derive(Clone, Copy, PartialEq)]
 pub struct PanelPlaces {
     first: State<Rc<Placed>>,
+    /// How wide a column is until it is sized.
+    wide: State<HashMap<Edge, f32>>,
     now: State<Placed>,
     hidden: State<bool>,
 }
@@ -328,9 +346,26 @@ impl PanelPlaces {
     /// Keeps places for as long as what calls this stands: `left` and `right` at first, from the top, or as `saved`
     /// says.
     pub fn remember(left: &[&str], right: &[&str], saved: Option<&str>) -> Self {
-        let first = remember(|| Rc::new(Placed::first(left, right)));
+        Self::remember_as(left, right, &[], &[], saved)
+    }
+
+    /// As [`remember`](Self::remember), with those of `folded` folded at first, and a column as wide as `wide` says
+    /// until it is sized.
+    pub fn remember_as(
+        left: &[&str],
+        right: &[&str],
+        folded: &[&str],
+        wide: &[(Edge, Dp)],
+        saved: Option<&str>,
+    ) -> Self {
+        let first = remember(|| Rc::new(Placed::first(left, right, folded)));
         Self {
             first,
+            wide: remember(|| {
+                (wide.iter())
+                    .map(|&(side, width)| (side, width.0 as f32))
+                    .collect()
+            }),
             now: remember(|| {
                 let first = first.get();
                 saved.map_or_else(|| (*first).clone(), |saved| first.read(saved))
@@ -371,7 +406,21 @@ impl PanelPlaces {
     /// How wide the column at `side` stands.
     pub fn width(self, side: Edge) -> Dp {
         let set = self.now.with(|now| now.widths.get(&side).copied());
-        dp(set.unwrap_or(STANDARD))
+        let first = || self.wide.with(|wide| wide.get(&side).copied());
+        dp(set.or_else(first).unwrap_or(STANDARD))
+    }
+
+    /// Whether the column at `side` has any of `panels` in it now, folded or not, for what else lies over the view to
+    /// keep clear of.
+    pub fn docked(self, side: Edge, panels: &[&str]) -> bool {
+        !self.hidden()
+            && self.now.with(|now| {
+                (now.slots.iter()).any(|slot| {
+                    slot.side == side
+                        && slot.at.is_none()
+                        && panels.iter().any(|panel| slot.has(panel))
+                })
+            })
     }
 
     pub(crate) fn slots(self) -> Vec<Slot> {
@@ -451,6 +500,7 @@ pub fn panel_area(
 ) {
     let bounds: Drawn = remember(Rc::default).get();
     let carried = remember(|| None::<Carried>);
+    let asks = remember(HashMap::new);
     let slots = if places.hidden() {
         Vec::new()
     } else {
@@ -467,6 +517,7 @@ pub fn panel_area(
         shown: shown.clone(),
         carried,
         bounds: bounds.clone(),
+        asks,
         margins: margins.unwrap_or(Padding::all(Dp(16.0))),
     };
     layout(area)
@@ -532,6 +583,8 @@ struct Area {
     shown: Rc<Vec<Slot>>,
     carried: State<Option<Carried>>,
     bounds: Drawn,
+    /// How high each panel is where nothing holds it: what a short one leaves goes to those above it.
+    asks: State<HashMap<String, i32>>,
     margins: Padding,
 }
 
@@ -646,7 +699,7 @@ impl Laying<'_, '_> {
     }
 
     fn column(&mut self, side: Edge) -> Result<(), MeasurementError> {
-        let shown = self.area.shown.clone();
+        let (shown, asks) = (self.area.shown.clone(), self.area.asks);
         let slots: Vec<&Slot> = (shown.iter())
             .filter(|slot| slot.side == side && slot.at.is_none())
             .collect();
@@ -679,10 +732,30 @@ impl Laying<'_, '_> {
             }
             // Each takes what it asks for as long as those after it keep enough to be read; so the last one scrolls.
             let after: i32 = (slots[at + 1..].iter())
-                .map(|slot| px(if slot.folded { HEADING } else { LEAST_HEIGHT }) + apart)
+                .map(|slot| {
+                    let least = px(LEAST_HEIGHT);
+                    let asked = asks.with(|asks| asks.get(&slot.keys[0]).copied());
+                    let keeps = if slot.folded {
+                        px(HEADING)
+                    } else {
+                        least.min(asked.unwrap_or(least))
+                    };
+                    keeps + apart
+                })
                 .sum();
             let room = (self.foot - y - after).max(px(HEADING));
             let (tall, lifted) = self.slot(slot, [x, y], lane, room)?;
+            if !slot.folded {
+                let id = &slot.keys[0];
+                let asked = asks.with(|asks| asks.get(id).copied());
+                if tall < room {
+                    if asked != Some(tall) {
+                        asks.with_mut(|asks| asks.insert(id.clone(), tall));
+                    }
+                } else if asked.is_some_and(|asked| tall > asked) {
+                    asks.with_mut(|asks| asks.remove(id));
+                }
+            }
             if !lifted {
                 y += tall + apart;
             }
@@ -930,7 +1003,8 @@ fn placed_panel(
                         )))
                         .size(Ditto::sizes().small_icon);
                 }
-                panel_title(lone.title.clone(), Modifier::new().weight(1.0));
+                panel_name(lone.title.clone(), Modifier::new().weight(1.0))
+                    .on_rename_optional(lone.on_rename.clone());
                 return;
             }
             let (specs, shown, carrying) = (specs.clone(), shown.clone(), carrying.clone());

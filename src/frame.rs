@@ -83,8 +83,8 @@ pub(crate) fn field_frame(
     boxed()
         .modifier(
             sized
-                .clip_shape(shape)
-                .background(ground.unwrap_or(colors.well)),
+                .background_with_shape(ground.unwrap_or(colors.well), shape)
+                .clip_shape(shape),
         )
         .propagate_min_constraints(true)
         .children(move || {

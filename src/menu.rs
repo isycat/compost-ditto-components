@@ -7,8 +7,8 @@ use compost_components::md3::{
     scrollable::{ScrollState, remember_scroll_state},
 };
 use compost_ui::{
-    FocusProperties, LayoutCoordinates, PointerEventPass, PressKeyEventType, Px, PxPosition,
-    PxRect, RenderSlotWith,
+    FocusProperties, FocusState, LayoutCoordinates, PointerEventPass, PressKeyEventType, Px,
+    PxPosition, PxRect, RenderSlotWith,
     modifier::FocusModifierExt as _,
     popup::{PopupPositionPolicy, PopupPositionProvider},
     with_frame_time,
@@ -35,6 +35,8 @@ pub enum MenuEntry {
     Line,
     /// Names a group of a long menu, such as kinds of node. A menu has no title of its own.
     Heading(String),
+    /// Sets something beside the choices.
+    Setting(MenuSetting),
     /// Says more under a [`Heading`](Self::Heading), in up to three lines, as why a choice is asked for.
     Note(String),
 }
@@ -42,6 +44,41 @@ pub enum MenuEntry {
 impl From<MenuItem> for MenuEntry {
     fn from(item: MenuItem) -> Self {
         Self::Item(item)
+    }
+}
+
+impl From<MenuSetting> for MenuEntry {
+    fn from(setting: MenuSetting) -> Self {
+        Self::Setting(setting)
+    }
+}
+
+/// Sets something beside the choices of a menu, by its words: the radius of the tool whose menu it is. Using it leaves
+/// the menu open, and while the keyboard is in it the menu has only Escape.
+#[derive(Clone, PartialEq)]
+pub struct MenuSetting {
+    /// What it sets.
+    pub words: String,
+    /// How wide `value` stands after it.
+    pub width: Dp,
+    /// A field of a panel.
+    pub value: Handler,
+}
+
+impl MenuSetting {
+    /// Sets what `words` say with `value`, 110 wide.
+    pub fn new(words: impl Into<String>, value: impl Fn() + 'static) -> Self {
+        Self {
+            words: words.into(),
+            width: Dp(110.0),
+            value: Handler::new(move |()| value()),
+        }
+    }
+
+    /// How wide the value stands.
+    pub fn width(mut self, width: Dp) -> Self {
+        self.width = width;
+        self
     }
 }
 
@@ -579,6 +616,25 @@ fn show(scroll: ScrollState, from: f32, to: f32) {
 #[compost]
 fn menu_aside(entry: MenuEntry) {
     match entry {
+        MenuEntry::Setting(setting) => {
+            row()
+                .modifier(
+                    Modifier::new()
+                        .fill_max_width()
+                        .height(setting_row())
+                        .padding(Padding::new(Dp(12.0), Dp::ZERO, Dp(6.0), Dp::ZERO)),
+                )
+                .item_spacing(Dp(10.0))
+                .cross_axis_alignment(CrossAxisAlignment::Center)
+                .children(move || {
+                    text(setting.words.clone()).modifier(Modifier::new().weight(1.0));
+                    let value = setting.value.clone();
+                    boxed()
+                        .modifier(Modifier::new().width(setting.width))
+                        .propagate_min_constraints(true)
+                        .children(move || value.call(()));
+                });
+        }
         MenuEntry::Heading(words) => {
             text(words)
                 .modifier(Modifier::new().padding(Padding::new(Dp(8.0), Dp(8.0), Dp(8.0), Dp(4.0))))
@@ -639,6 +695,12 @@ impl SubmenuKeys {
 }
 
 const PADDING: Dp = Dp(4.0);
+
+/// A field with 4 over and under it.
+fn setting_row() -> Dp {
+    Dp(Ditto::sizes().control.0 + 8.0)
+}
+
 const ROW: Shape = rounded(Dp(12.0));
 
 /// The rest a pointer takes on a row before its submenu opens, or another's closes, so it can cross rows on its way
@@ -653,6 +715,8 @@ struct Lights {
     /// The row whose submenu is open, or -1.
     open: State<isize>,
     keyed_at: State<u32>,
+    /// Whether the keyboard is in a [`MenuSetting`].
+    setting: State<bool>,
 }
 
 /// What a menu's keys do.
@@ -724,6 +788,9 @@ impl Keyed {
 
     fn keyed(&self, event: &KeyEvent) -> bool {
         if !event.is_key_down() {
+            return false;
+        }
+        if self.lights.setting.get() && !event.is(NamedKey::Escape) {
             return false;
         }
         if self.inner.within.get()
@@ -831,6 +898,7 @@ pub(crate) fn menu_body(
     opened: Option<Vec<String>>,
     head: Option<RenderSlotWith<CallbackWith<KeyEvent, bool>>>,
     handed: Option<SubmenuKeys>,
+    on_row: Option<Handler<MenuItem, Modifier>>,
 ) {
     let entries = grouped(&given);
     let through = through.unwrap_or(false);
@@ -852,6 +920,7 @@ pub(crate) fn menu_body(
         }),
         open: remember(|| opened_at),
         keyed_at: remember(|| 0_u32),
+        setting: remember(|| false),
     };
     let keys = Keyed {
         entries: entries.clone(),
@@ -884,6 +953,7 @@ pub(crate) fn menu_body(
     });
     let scroll = remember_scroll_state();
     let row = Ditto::sizes().menu_row;
+    let setting_row = setting_row();
     // What the keys light is brought into view; what the pointer lights is there already.
     let before = entries.clone();
     launch(lights.keyed_at.get(), async move {
@@ -894,6 +964,7 @@ pub(crate) fn menu_body(
             .map(|entry| match entry {
                 MenuEntry::Item(_) => row.0,
                 MenuEntry::Line => 7.0,
+                MenuEntry::Setting(_) => setting_row.0,
                 _ => 28.0,
             })
             .sum();
@@ -918,18 +989,17 @@ pub(crate) fn menu_body(
         } else {
             framed
         };
-        let entries = entries.clone();
-        let keys = keys.clone();
+        let (entries, keys, on_row) = (entries.clone(), keys.clone(), on_row.clone());
         column().modifier(framed).children(move || {
             if let Some(head) = head {
                 let keys = handed.clone();
                 head.render(CallbackWith::new(move |event: KeyEvent| keys.keyed(&event)));
             }
             let height = most.map(|most| Dp(row.0 * most as f64));
-            let (entries, keys) = (entries.clone(), keys.clone());
+            let (entries, keys, on_row) = (entries.clone(), keys.clone(), on_row.clone());
             let (tag, opened, inner) = (tag.clone(), opened.clone(), inner.clone());
             scroll_hints(scroll, move || {
-                let (entries, keys) = (entries.clone(), keys.clone());
+                let (entries, keys, on_row) = (entries.clone(), keys.clone(), on_row.clone());
                 let (tag, opened, inner) = (tag.clone(), opened.clone(), inner.clone());
                 column()
                     .modifier(
@@ -963,6 +1033,9 @@ pub(crate) fn menu_body(
                                         on_done,
                                         move || run.run(index),
                                     )
+                                    .modifier_optional(
+                                        on_row.as_ref().map(|on_row| on_row.call(item.clone())),
+                                    )
                                     .inner(inner.clone())
                                     .tag_optional(tag.as_ref().map(|tag| format!("{tag}:{count}")))
                                     .letters_optional(letters)
@@ -971,6 +1044,14 @@ pub(crate) fn menu_body(
                                             opened.iter().skip(1).cloned().collect()
                                         } else {
                                             Vec::new()
+                                        },
+                                    );
+                                }
+                                MenuEntry::Setting(_) => {
+                                    let (entry, lit) = (entry.clone(), keys.clone());
+                                    boxed().modifier(setting_hears(lit, index)).children(
+                                        move || {
+                                            menu_aside(entry.clone());
                                         },
                                     );
                                 }
@@ -985,6 +1066,31 @@ pub(crate) fn menu_body(
     });
 }
 
+/// What the [`MenuSetting`] at `index` tells its menu: that the keyboard is in it, and that the pointer moves over it.
+fn setting_hears(keys: Keyed, index: isize) -> Modifier {
+    let setting = keys.lights.setting;
+    Modifier::new()
+        .on_focus_changed(move |now: FocusState| {
+            setting.set_if_changed(now.has_focus());
+        })
+        .pointer_input_once(move |mut scope| {
+            let keys = keys.clone();
+            async move {
+                loop {
+                    let event = scope.await_pointer_event(PointerEventPass::Main).await;
+                    if event.is_cancelled() {
+                        return;
+                    }
+                    let over = event.is_move() && event.is_pointer_inside();
+                    if over && keys.lights.at.get() != index {
+                        keys.inner.within.set_if_changed(false);
+                        keys.light(index);
+                    }
+                }
+            }
+        })
+}
+
 /// A row of a menu, whose submenu has its keys by `inner`; none where the menu never has the keyboard
 /// ([`menu_choices`]).
 #[compost]
@@ -996,6 +1102,7 @@ fn menu_row(
     on_fold: Callback,
     on_done: Callback,
     on_run: Callback,
+    modifier: Option<Modifier>,
     inner: Option<SubmenuKeys>,
     tag: Option<String>,
     letters: Option<CallbackWith<Vec<String>, Vec<Option<char>>>>,
@@ -1007,10 +1114,11 @@ fn menu_row(
         item.why.clone()
     };
     tooltip(tip, move || {
-        let (item, inner) = (item.clone(), inner.clone());
+        let (item, inner, modifier) = (item.clone(), inner.clone(), modifier.clone());
         let (tag, opened) = (tag.clone(), opened.clone());
         boxed().children(move || {
             menu_row_face(item.clone(), lit, inner.is_some(), on_light, on_run)
+                .modifier(modifier.clone().unwrap_or_default())
                 .tag_optional(tag.clone());
             if let Some(submenu) = item.submenu.clone().filter(|_| open) {
                 let (inner, opened) = (inner.clone(), opened.clone());
@@ -1036,6 +1144,7 @@ fn menu_row_face(
     takes_keys: bool,
     on_light: Callback,
     on_run: Callback,
+    modifier: Option<Modifier>,
     tag: Option<String>,
 ) {
     let colors = Ditto::colors();
@@ -1054,12 +1163,13 @@ fn menu_row_face(
         Color::TRANSPARENT
     };
     let strength = if item.enabled { 1.0 } else { OFF };
+    let modifier = modifier.unwrap_or_default();
     let tagged = match tag {
-        Some(tag) => Modifier::new().semantics(SemanticsArgs {
+        Some(tag) => modifier.semantics(SemanticsArgs {
             test_tag: Some(tag),
             ..SemanticsArgs::default()
         }),
-        None => Modifier::new(),
+        None => modifier,
     };
     let heard = tagged
         .fill_max_width()

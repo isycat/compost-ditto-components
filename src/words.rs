@@ -505,6 +505,12 @@ pub trait DittoWords {
     fn unfold(&self, what: &str) -> String {
         format!("Unfold {what}")
     }
+    fn lock(&self, what: &str) -> String {
+        format!("Lock {what}")
+    }
+    fn unlock(&self, what: &str) -> String {
+        format!("Unlock {what}")
+    }
     fn show(&self, what: &str) -> String {
         format!("Show {what}")
     }

@@ -182,16 +182,13 @@ pub fn picker_grid<T: Clone + PartialEq + 'static>(
     let query = remember(String::new);
     let asked = query.get();
     let blank = asked.trim().is_empty();
-    let shown = if blank {
-        all
-    } else {
-        ranked(&all, &asked, |pick| &pick.name)
-    };
+    let matching = move || ranked(&all, &query.get(), |pick| &pick.name);
+    let shown = matching();
     let stands = shown
         .iter()
         .position(|pick| chosen.as_ref() == Some(&pick.value));
     // The one the arrows have come to; none until they are used, or letters have narrowed the grid.
-    let lit = remember_with_key(asked, || (!blank).then_some(0_usize));
+    let lit = remember_with_key(asked.clone(), || (!blank).then_some(0_usize));
     let grid = remember_lazy_grid_state();
     launch((), async move {
         if let Some(at) = stands.filter(|&at| at >= columns * 3) {
@@ -227,6 +224,13 @@ pub fn picker_grid<T: Clone + PartialEq + 'static>(
             Some(NamedKey::Enter) => at,
             _ => return false,
         };
+        // Enter may come before what was typed is drawn: it takes what the words find now, not what the last frame showed.
+        if event.is_key_down() && event.is(NamedKey::Enter) && query.with(|now| *now != asked) {
+            if let Some(first) = matching().first() {
+                take.call(first.value.clone());
+            }
+            return true;
+        }
         if let Some(to) = to.filter(|&to| event.is_key_down() && to < there.len()) {
             if event.is(NamedKey::Enter) {
                 take.call(there[to].value.clone());

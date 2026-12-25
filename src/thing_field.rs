@@ -20,6 +20,8 @@ use crate::{
 /// - `name` — what it is called, for who cannot see its label.
 /// - `modifier` — layout around it.
 /// - `icon` — the thing's picture.
+/// - `picture` — in place of `icon`, what the value looks like, small before its name: a material's ball, a texture. It
+///   shows where there is a value.
 /// - `placeholder` — what shows where it points at nothing.
 /// - `open` — whether the list shows.
 /// - `warns` — where it has to point at something and does not.
@@ -34,6 +36,7 @@ pub fn single_reference_field(
     #[prop(into)] name: String,
     modifier: Option<Modifier>,
     icon: Option<Symbol>,
+    picture: Option<RenderSlot>,
     #[prop(into)] placeholder: Option<String>,
     open: Option<bool>,
     warns: Option<bool>,
@@ -84,6 +87,7 @@ pub fn single_reference_field(
     } else {
         Ditto::colors().on_surface
     };
+    let stands = value.is_some();
     let clears = on_clear.filter(|_| value.is_some());
     field_frame(ring, move || {
         text(shown.clone())
@@ -93,7 +97,19 @@ pub fn single_reference_field(
     .modifier(heard)
     .enabled(enabled)
     .lead(move || {
-        if let Some(symbol) = icon {
+        if let Some(picture) = picture {
+            if stands {
+                let size = Ditto::sizes().small_icon;
+                boxed()
+                    .modifier(
+                        Modifier::new()
+                            .size(size, size)
+                            .clip_shape(rounded(Dp(3.0))),
+                    )
+                    .propagate_min_constraints(true)
+                    .children_shared(picture);
+            }
+        } else if let Some(symbol) = icon {
             crate::icon(symbol)
                 .size(Ditto::sizes().small_icon)
                 .tint(quiet);

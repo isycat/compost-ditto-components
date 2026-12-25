@@ -152,7 +152,9 @@ impl BuildModifierNode for Pressed {
         } else {
             ringed.alpha(OFF)
         };
-        let ground = standing.clip_shape(look.shape).background(look.ground);
+        let ground = standing
+            .background_with_shape(look.ground, look.shape)
+            .clip_shape(look.shape);
         let role = Some(look.role);
         let taking = match self.take.clone() {
             Take::Own(takes) => return Some(takes(ground, source, focus)),

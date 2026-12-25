@@ -9,7 +9,7 @@ use compost_components::{
 use compost_ui::{
     ComputedData, Constraint, CursorEventContent, DownRequirement, FocusState, LayoutModifier,
     LayoutModifierChild, LayoutModifierInput, LayoutResult, MOUSE_POINTER_ID, MeasurementError,
-    PointerEventPass, PressKeyEventType, Px, PxPosition,
+    PointerEvent, PointerEventPass, PressKeyEventType, Px, PxPosition,
     modifier::{CursorModifierExt as _, FocusModifierExt as _, ModifierCapabilityExt as _},
     pointer_input::PointerInputScope,
     winit::window::{CursorIcon, ImePurpose},
@@ -39,6 +39,10 @@ pub struct Limits {
     pub soft: bool,
     /// Fills the field like a slider; without, the limits only hold the number.
     pub fills: bool,
+    /// For a wide range, as 0.01 to 100: dragging the same way multiplies the number by the same amount, so the small
+    /// ones are as easy to reach as the large. Needs a [`min`](Self::min) above 0; else it is straight, as a
+    /// [`slider`](crate::slider()) always is.
+    pub logarithmic: bool,
 }
 
 impl Limits {
@@ -49,6 +53,7 @@ impl Limits {
             max,
             soft: false,
             fills: true,
+            logarithmic: false,
         }
     }
 
@@ -59,6 +64,7 @@ impl Limits {
             max,
             soft: true,
             fills: true,
+            logarithmic: false,
         }
     }
 
@@ -70,14 +76,49 @@ impl Limits {
         }
     }
 
+    /// Dragging multiplies the number, for a wide range.
+    pub const fn logarithmic(self) -> Self {
+        Self {
+            logarithmic: true,
+            ..self
+        }
+    }
+
+    fn bent(self) -> bool {
+        self.logarithmic && self.min > 0.0 && self.max > self.min
+    }
+
     /// How far `value` fills it.
     pub(crate) fn filled(self, value: Option<f64>) -> f32 {
         match value {
             Some(value) if self.max > self.min => {
-                ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0) as f32
+                if !self.bent() {
+                    ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0) as f32
+                } else if value <= self.min {
+                    0.0
+                } else {
+                    ((value / self.min).ln() / (self.max / self.min).ln()).clamp(0.0, 1.0) as f32
+                }
             }
             _ => 0.0,
         }
+    }
+
+    /// What stands at `part` of the way, 0 to 1.
+    pub(crate) fn at(self, part: f64) -> f64 {
+        if self.bent() {
+            self.curved(self.min, part, 9)
+        } else {
+            self.min + (self.max - self.min) * part
+        }
+    }
+
+    /// Where a drag over `part` of the field's width brings `from`, to three digits that count but no finer than
+    /// `decimals`.
+    pub(crate) fn curved(self, from: f64, part: f64, decimals: usize) -> f64 {
+        let next = from.max(self.min) * (self.max / self.min).powf(part);
+        let fine = 10_f64.powi((next.log10().floor() as i32 - 2).max(-(decimals as i32)));
+        (next / fine).round_ties_even() * fine
     }
 
     pub(crate) fn hold(self, value: f64) -> f64 {
@@ -194,6 +235,7 @@ struct Now {
     /// How much of the field's end belongs to the controls there.
     trailing: f32,
     limits: Option<Limits>,
+    decimals: usize,
     types: bool,
 }
 
@@ -385,6 +427,7 @@ pub(crate) fn number_box(
         per_pixel,
         trailing: trailing.get(),
         limits,
+        decimals,
         types,
     });
     let drags =
@@ -987,8 +1030,9 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         }
     }
     let (pass, left) = (PointerEventPass::Initial, Some(PressKeyEventType::Left));
+    // One that what is around has taken already is not the field's: a node picked up, a canvas zoomed with two fingers.
     let Some(mut down) = scope
-        .await_first_down(pass, left, DownRequirement::Any)
+        .await_first_down(pass, left, DownRequirement::Unconsumed)
         .await
     else {
         return;
@@ -1026,6 +1070,23 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         if event.is_cancelled() {
             return;
         }
+        let across = event.cursor_position.map(|here| here.x - start.x);
+        let taken = |event: &PointerEvent| {
+            (event.changes.iter())
+                .any(|change| change.pointer_id == pointer && change.is_consumed())
+        };
+        let near = across.is_none_or(|across| across.abs() <= slop);
+        if !taken(&event) && !on && !escaped.get() && near && !event.is_release() {
+            // Until it is a drag, what is around may still make the movement its own, in whichever pass it hears it.
+            scope.await_pointer_event(PointerEventPass::Final).await;
+        }
+        if taken(&event) {
+            if on {
+                moves.dragged.set(None);
+                moves.back.call();
+            }
+            break;
+        }
         let mut released = false;
         let mut cancelled = false;
         for change in &mut event.changes {
@@ -1060,8 +1121,7 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
                 if let Some(limits) = moves.now.with(|now| now.limits) {
                     let here = event.cursor_position.unwrap_or(start);
                     let share = f64::from(here.x / down.size.width.to_f32()).clamp(0.0, 1.0);
-                    let to = limits.min + (limits.max - limits.min) * share;
-                    moves.set.call((moves.held.call(to), None));
+                    moves.set.call((moves.held.call(limits.at(share)), None));
                 }
             } else {
                 typing.requester.request_focus();
@@ -1084,9 +1144,19 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         }
         if on {
             let (step, per_pixel) = moves.now.with(|now| (now.step, now.per_pixel));
+            let bent = moves
+                .now
+                .with(|now| now.limits)
+                .filter(|limits| limits.bent());
             // Rounded to the step, so a drag comes to round numbers; what is typed is never rounded.
             let step = if fine { step / 10.0 } else { step };
-            let next = ((from + gone * per_pixel) / step).round_ties_even() * step;
+            let next = bent.map_or_else(
+                || ((from + gone * per_pixel) / step).round_ties_even() * step,
+                |limits| {
+                    let part = gone / f64::from(down.size.width.to_f32());
+                    limits.curved(from, part, moves.now.with(|now| now.decimals))
+                },
+            );
             let next = settled(moves.held.call(next));
             if next != now {
                 now = next;

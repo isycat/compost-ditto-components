@@ -102,6 +102,7 @@ impl Drop for Shown {
 /// - `open` — whether it is open, for a program that keeps this itself, as where each thing chosen has folds of its own.
 /// - `on_fold` — takes whether it shall be open, where the program keeps it.
 /// - `lead` — stands before its name: the switch that turns on what it holds.
+/// - `icon` — a picture before its name, for the few panels whose parts are told apart by one.
 /// - `heading` — goes on its heading, for a program that hears a right press on it itself.
 #[compost]
 pub fn section(
@@ -113,12 +114,14 @@ pub fn section(
     open: Option<bool>,
     on_fold: Option<CallbackWith<bool>>,
     lead: Option<RenderSlot>,
+    icon: Option<Symbol>,
     heading: Option<Modifier>,
 ) {
     foldable(name, move || content.render())
         .modifier(modifier.unwrap_or_default())
         .actions_shared(actions.unwrap_or_else(RenderSlot::empty))
         .summary_optional(summary)
+        .symbol_optional(icon)
         .kept_optional(open)
         .on_fold_optional(on_fold)
         .lead_optional(lead)
@@ -147,6 +150,7 @@ pub fn sub_section(
     foldable(name, move || content.render())
         .modifier(modifier.unwrap_or_default())
         .symbol(icon)
+        .sub(true)
         .summary_optional(summary);
 }
 
@@ -162,6 +166,7 @@ fn foldable(
     on_fold: Option<CallbackWith<bool>>,
     lead: Option<RenderSlot>,
     heading: Option<Modifier>,
+    sub: Option<bool>,
 ) {
     let own = Folds::remember([]);
     let folds = use_context::<Kept>()
@@ -176,7 +181,7 @@ fn foldable(
     let over = remember(InteractionState::new);
     let pointed = over.with(InteractionState::is_hovered);
     let focused = source.with(InteractionState::is_focused);
-    let sub = symbol.is_some();
+    let sub = sub.unwrap_or(false);
     // A sub-section's arrow stands before its name and always shows.
     let shows = sub || !open || pointed || focused || Ditto::touch();
     let arrow = animate_float_as_state(
@@ -228,9 +233,16 @@ fn foldable(
                 .children(move || {
                     let (colors, types) = (Ditto::colors(), Ditto::types());
                     let quiet = colors.on_surface_variant;
-                    if let Some(symbol) = symbol {
+                    if sub {
                         fold_arrow(open);
-                        icon(symbol).size(Dp(14.0)).tint(quiet);
+                    }
+                    if let Some(symbol) = symbol {
+                        let size = if sub {
+                            Dp(14.0)
+                        } else {
+                            Ditto::sizes().small_icon
+                        };
+                        icon(symbol).size(size).tint(quiet);
                     }
                     if let Some(lead) = lead {
                         lead.render();

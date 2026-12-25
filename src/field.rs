@@ -551,7 +551,12 @@ pub fn search_field(
                             on_enter.call();
                         }
                     }
-                    Some(NamedKey::Escape) if !empty => typing.replace(""),
+                    // Emptied, by Escape or by hand, there is nothing typed for Escape to put back: it leaves.
+                    Some(NamedKey::Escape) if typing.text().is_empty() => {
+                        typing.untyped();
+                        return false;
+                    }
+                    Some(NamedKey::Escape) => typing.replace(""),
                     _ => return false,
                 }
                 true
@@ -584,17 +589,29 @@ pub fn search_field(
 
 /// The letters of `query` found in `text`, bold and in `color`, the accent as a rule.
 pub(crate) fn found(text: &str, query: &str, color: Color) -> Vec<TextSpan> {
+    marked(matched(text, query).unwrap_or_default(), color)
+}
+
+/// The letters at `hits` bold and in `color`.
+pub(crate) fn marked(hits: impl IntoIterator<Item = Range<usize>>, color: Color) -> Vec<TextSpan> {
     let style = TextSpanStyle {
         color: Some(color),
         font_weight: Some(BOLD),
         ..TextSpanStyle::default()
     };
-    // Letters side by side in one style: one for each would have the text set in as many pieces.
-    let mut runs: Vec<TextSpan> = Vec::new();
-    for letter in matched(text, query).unwrap_or_default() {
+    runs(hits)
+        .into_iter()
+        .map(|run| TextSpan::new(run, style))
+        .collect()
+}
+
+/// Letters side by side as one: a style for each would have the text set in as many pieces.
+pub(crate) fn runs(hits: impl IntoIterator<Item = Range<usize>>) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for letter in hits {
         match runs.last_mut() {
-            Some(last) if last.range.end == letter.start => last.range.end = letter.end,
-            _ => runs.push(TextSpan::new(letter, style)),
+            Some(last) if last.end == letter.start => last.end = letter.end,
+            _ => runs.push(letter),
         }
     }
     runs

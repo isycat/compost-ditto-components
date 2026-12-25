@@ -13,10 +13,13 @@ use compost_foundation::{
     modifier::ModifierExt as _,
     shape_def::{RoundedCorner, Shape},
 };
-use compost_ui::{CallbackWith, Color, Dp, Modifier, RenderSlot, compost, popup::popup_depth};
+use compost_ui::{
+    CallbackWith, Color, Dp, Modifier, PointerEventPass, RenderSlot, compost, popup::popup_depth,
+};
 
 use crate::{
     Ditto, Ground, Scheme, SignFont, Symbol,
+    place::with_panel_around,
     theme::{with_ground, with_ink},
 };
 
@@ -226,7 +229,8 @@ pub trait DittoModifier {
     fn outer_shadow(self, elevation: Elevation, shape: Shape) -> Modifier;
 
     /// The ground, line, corners and shadow of everything that floats, and the only place any of them is drawn. What
-    /// is laid on it is told so ([`Ditto::ground`]) by [`floating_content`].
+    /// is laid on it is told so ([`Ditto::ground`]) by [`floating_content`]. Its blank places keep the pointer from what
+    /// is under it.
     fn floating(self, kind: Floating) -> Modifier;
 
     /// [`floating`](Self::floating) with corners of its own.
@@ -241,6 +245,13 @@ pub trait DittoModifier {
 
     /// Rings a view in the colour of an error while changes are being recorded, so that nobody records unawares.
     fn recording(self, on: bool) -> Modifier;
+}
+
+/// Takes part in every pointer event, and uses none: without it a press on a blank place would go to what lies under it.
+fn keeps_pointer(modifier: Modifier) -> Modifier {
+    modifier.pointer_input_once(|mut scope| async move {
+        while !(scope.await_pointer_event(PointerEventPass::Main).await).is_cancelled() {}
+    })
 }
 
 impl DittoModifier for Modifier {
@@ -275,13 +286,14 @@ impl DittoModifier for Modifier {
             shadowed.outside_line(shape, Dp(1.0), colors.line)
         };
         let clipped = lined.clip_shape(shape);
-        if blurred {
+        let filled = if blurred {
             clipped
                 .kept_backdrop_blur(Dp(24.0), shape)
                 .background(colors.dialog)
         } else {
             clipped.background(colors.glass)
-        }
+        };
+        keeps_pointer(filled)
     }
 
     fn card(self) -> Modifier {
@@ -393,7 +405,9 @@ impl Lines for Modifier {
 /// ```
 #[compost]
 pub fn floating_content(content: RenderSlot) {
-    with_ground(Ground::Glass, || with_ink(None, || content.render()));
+    // What opens from a panel is no part of it: a colour in a dialog opens beside its own field.
+    let inside = || with_panel_around(None, || content.render());
+    with_ground(Ground::Glass, || with_ink(None, inside));
 }
 
 /// # card_content

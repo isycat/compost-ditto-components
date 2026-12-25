@@ -115,7 +115,7 @@ pub use breadcrumbs::{Crumb, breadcrumbs};
 pub use bug_report::{Attached, Feedback, Said, bug_report};
 pub use button::{Action, ButtonKind, action_row, answer_row, button, page_button, split_button};
 pub use card::{CardKind, card};
-pub use chip::chip;
+pub use chip::{chip, coloured_chip};
 pub use choices::{Choice, button_group, segmented_choice, segmented_toggles, view_switch};
 pub use code_editor::{CodeSpan, Syntax, code_editor};
 pub use colors::{CONTRAST_COLORS, DARK_COLORS, DittoColors, LIGHT_COLORS};
@@ -145,7 +145,9 @@ pub use frame::field_button;
 pub use graph::{
     GraphLook, GraphNode, NodeRow, NodeWork, Socket, SocketKind, SocketLook, SocketShape, Wire,
 };
-pub use handle_drag::{HandleActions, HandleDrag, Steps, handles, step_for};
+pub use handle_drag::{
+    HandleActions, HandleDrag, Steps, handle_at, handles, shows_handles, step_for,
+};
 pub use handles::{FaceArrow, Handle, HandlePart, MoveHandle, RotateRings, ScaleHandle};
 pub use icon_button::{IconSize, icon_button};
 pub use icons::{DittoIcons, Symbol};
@@ -158,7 +160,8 @@ pub use kit::{Handler, Key};
 pub use layers::{Layers, with_layers};
 pub use loading_mark::{loading_mark, remember_loading};
 pub use menu::{
-    MenuEntries, MenuEntry, MenuItem, context_menu, menu, menu_at, menu_choices, menu_content,
+    MenuEntries, MenuEntry, MenuItem, MenuSetting, context_menu, menu, menu_at, menu_choices,
+    menu_content,
 };
 pub use middle_scroll::{MiddleScroll, middle_scroll, middle_scroll_by};
 pub use mode_selector::{Mode, mode_selector};

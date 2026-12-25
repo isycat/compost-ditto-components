@@ -665,7 +665,8 @@ impl Board {
     }
 
     /// Follows `down` until it is let go, once it has gone 4: `each` hears where it is. `end` hears that it was let go
-    /// rather than taken back by Escape; whether it went anywhere is what comes back.
+    /// rather than taken back by Escape. What comes back is whether it was more than a press: it went somewhere, or what
+    /// is around took it.
     async fn follow(
         self,
         mut down: Down,
@@ -688,6 +689,9 @@ impl Board {
             back: back.clone(),
         };
         while let Some(mut event) = down.next().await {
+            if event.is_consumed() {
+                return true;
+            }
             event.consume();
             let at = event.cursor_position.unwrap_or(down.at);
             if !far && length(at - down.at) > Dp(4.0).to_pixels_f32() {

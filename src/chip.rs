@@ -68,6 +68,73 @@ pub fn chip(
         .tone(tone);
 }
 
+/// # coloured_chip
+///
+/// A [`chip`] with a colour of its own, as each channel painted into has: a dot of it, and while it is on an outline and
+/// a tint of it too.
+///
+/// ## Parameters
+///
+/// - `words` — its name.
+/// - `on` — whether it is on.
+/// - `on_change` — told what it becomes.
+/// - `color` — its colour.
+/// - `modifier` — layout around it.
+/// - `enabled` — whether it can be pressed now.
+/// - `on_remove` — gives it a cross at its end, which does this.
+/// - `on_dot` — makes the dot press by itself, to choose another colour.
+/// - `dot_name` — what that dot is called.
+#[compost]
+pub fn coloured_chip(
+    #[prop(into)] words: String,
+    on: bool,
+    on_change: CallbackWith<bool>,
+    color: Color,
+    modifier: Option<Modifier>,
+    enabled: Option<bool>,
+    on_remove: Option<Callback>,
+    on_dot: Option<Callback>,
+    #[prop(into)] dot_name: Option<String>,
+) {
+    let colors = Ditto::colors();
+    let height = if Ditto::touch() {
+        Dp(40.0)
+    } else {
+        Ditto::sizes().control
+    };
+    let ground = if on {
+        color.with_alpha(color.a * CHIP_TINT)
+    } else {
+        Color::TRANSPARENT
+    };
+    let pressed = switchable(
+        modifier.unwrap_or_default().height(height),
+        Pressable::new(CHIP)
+            .role(Role::CheckBox)
+            .enabled(enabled.unwrap_or(true))
+            .ground(ground),
+        on,
+        on_change,
+    );
+    chip_face(words, on, pressed)
+        .dot(if on {
+            color
+        } else {
+            color.with_alpha(color.a / 2.0)
+        })
+        .on_remove_optional(on_remove)
+        .on_dot_optional(on_dot)
+        .dot_name(dot_name.unwrap_or_else(|| Ditto::words().colour()))
+        .ink(if on {
+            colors.on_surface
+        } else {
+            colors.on_surface_variant
+        })
+        .line(if on { color } else { colors.outline_variant });
+}
+
+const CHIP_TINT: f32 = 0.2;
+
 /// A chip's looks in `pressed`, its height and what makes it one.
 #[compost]
 pub(crate) fn chip_face(
@@ -82,21 +149,26 @@ pub(crate) fn chip_face(
     on_dot: Option<Callback>,
     dot_name: Option<String>,
     tone: Option<Tone>,
+    ink: Option<Color>,
+    line: Option<Color>,
 ) {
     let dot_name = dot_name.unwrap_or_default();
     let symbol = icon;
     let side = side.unwrap_or(Dp(if Ditto::touch() { 16.0 } else { 10.0 }));
-    let colors = Ditto::colors();
-    let ink = if on {
-        tone.unwrap_or(Tone::Chosen).fill().1
-    } else {
-        Ditto::ink()
-    };
-    let line = if on {
-        Color::TRANSPARENT
-    } else {
-        colors.outline_variant
-    };
+    let ink = ink.unwrap_or_else(|| {
+        if on {
+            tone.unwrap_or(Tone::Chosen).fill().1
+        } else {
+            Ditto::ink()
+        }
+    });
+    let line = line.unwrap_or_else(|| {
+        if on {
+            Color::TRANSPARENT
+        } else {
+            Ditto::colors().outline_variant
+        }
+    });
     let end = if on_remove.is_some() { 4.0 } else { side.0 };
     row()
         .modifier(

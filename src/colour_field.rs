@@ -286,6 +286,7 @@ pub fn colour_picker(
         on_live.call(to.color(alpha));
     });
     let alpha = color.a;
+    let start = move || Handler::new(move |()| change.call((held, alpha)));
     let way = remember(|| 0_u8);
     column()
         .modifier(modifier.unwrap_or_default().width(Dp(216.0)))
@@ -296,6 +297,7 @@ pub fn colour_picker(
                 Ditto::words().brightness(),
                 Modifier::new().fill_max_width().height(Dp(96.0)),
                 Dp(4.0),
+                start,
                 move |[strength, down]: [f32; 2]| {
                     let light = 1.0 - down;
                     change.call((
@@ -321,6 +323,7 @@ pub fn colour_picker(
                 Ditto::words().hue(),
                 bar.clone(),
                 Dp(6.0),
+                start,
                 move |[across, _]: [f32; 2]| {
                     let hue = across * 360.0;
                     change.call((Hsv { hue, ..held }, alpha));
@@ -347,6 +350,7 @@ pub fn colour_picker(
                     Ditto::words().opacity(),
                     bar,
                     Dp(6.0),
+                    start,
                     move |[across, _]: [f32; 2]| change.call((held, across)),
                     move |[across, _]: [f32; 2]| {
                         change.call((held, (alpha + across * 0.01).clamp(0.0, 1.0)));
@@ -524,12 +528,14 @@ fn mark(scope: &DrawScope, share: f32) {
 }
 
 /// Something dragged about in: `on_move` hears where the pointer is, 0 to 1 each way, and `on_step` the arrows, ten at
-/// a time with Shift. What `draws` draws is cut to its corners.
+/// a time with Shift. `start` comes first, and gives what puts all back where the drag turns out to be for what is
+/// around. What `draws` draws is cut to its corners.
 #[compost]
 fn pad(
     name: String,
     modifier: Modifier,
     corner: Dp,
+    start: CallbackWith<(), Handler>,
     on_move: CallbackWith<[f32; 2]>,
     on_step: CallbackWith<[f32; 2]>,
     draws: CallbackWith<DrawScope>,
@@ -569,13 +575,17 @@ fn pad(
                         on_move.call(share.map(|share| share.clamp(0.0, 1.0)));
                     };
                     down.consume();
+                    let back = start.call(());
                     at(down.local_position.unwrap_or(PxPosition::ZERO));
-                    scope
+                    let whole = scope
                         .drag(&down, |change| {
                             change.consume();
                             at(change.position);
                         })
                         .await;
+                    if !whole {
+                        back.call(());
+                    }
                 })
                 .await;
         });

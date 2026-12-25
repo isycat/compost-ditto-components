@@ -1,12 +1,22 @@
 //! Panels, and what folds.
 
+use std::time::Duration;
+
 use compost_components::animated_visibility::{VisibilityTransition, animated_visibility};
-use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
-use compost_ui::modifier::FocusModifierExt as _;
+use compost_foundation::pointer_gestures::{
+    DOUBLE_TAP_TIMEOUT, TapHandlers, detect_double_tap_gestures,
+};
+use compost_ui::{
+    PointerEventPass, PressKeyEventType, PxPosition, modifier::FocusModifierExt as _, time::Instant,
+};
 
 use crate::{
-    MenuEntry, answer_row, context_menu, floating_content, icon_button, kit::*, property_rows,
-    scroll_column,
+    Handler, MenuEntry, answer_row,
+    carry::TOUCH_SLOP,
+    context_menu, floating_content, icon_button, inline_edit,
+    kit::*,
+    place::{PanelAround, tells_where, with_panel_around},
+    property_rows, scroll_column,
 };
 
 /// The edge of the window a docked panel fills.
@@ -73,6 +83,71 @@ pub(crate) fn panel_title(title: String, modifier: Modifier, quiet: Option<bool>
         } else {
             colors.primary
         });
+}
+
+/// How long after the first press a second one on a panel's name still belongs to it.
+const SECOND_PRESS: Duration = Duration::from_secs(3);
+
+/// The name in a panel's heading. A slow second press on it begins typing another, where `on_rename` hears that; two
+/// quick ones fold the panel.
+#[compost]
+pub(crate) fn panel_name(title: String, modifier: Modifier, on_rename: Option<Handler<String>>) {
+    let naming = remember(|| false);
+    let Some(on_rename) = on_rename else {
+        panel_title(title, modifier);
+        return;
+    };
+    if naming.get() {
+        inline_edit(
+            title,
+            move |name| on_rename.call(name),
+            move |_| naming.set(false),
+        )
+        .modifier(modifier)
+        .style(Ditto::types().panel_title);
+        return;
+    }
+    boxed().modifier(modifier).children(move || {
+        // Only watched, so that the heading still folds the panel and carries it.
+        let watched = Modifier::new().pointer_input_once(move |mut scope| async move {
+            let pass = PointerEventPass::Initial;
+            let mut last = None::<Instant>;
+            loop {
+                let event = scope.await_pointer_event(pass).await;
+                if !event.is_press()
+                    || !event.is_pressed(PressKeyEventType::Left)
+                    || !event.is_pointer_inside()
+                {
+                    continue;
+                }
+                let Some(press) = event.changes.first().cloned() else {
+                    continue;
+                };
+                let from = event.cursor_position.unwrap_or(PxPosition::ZERO);
+                let since = last.map(|last| press.timestamp.saturating_duration_since(last));
+                let mut still = true;
+                loop {
+                    let now = scope.await_pointer_event(pass).await;
+                    if now.is_cancelled() {
+                        break;
+                    }
+                    let at = now.cursor_position.unwrap_or(from);
+                    still &= at.distance_to(from) < TOUCH_SLOP.to_pixels_f32();
+                    if !now.is_pressed(PressKeyEventType::Left) {
+                        break;
+                    }
+                }
+                last = still.then_some(press.timestamp);
+                if still
+                    && since
+                        .is_some_and(|since| (DOUBLE_TAP_TIMEOUT..=SECOND_PRESS).contains(&since))
+                {
+                    naming.set(true);
+                }
+            }
+        });
+        panel_title(title.clone(), watched);
+    });
 }
 
 /// How high a panel's heading is.
@@ -154,7 +229,8 @@ pub(crate) fn panel_frame(
 ) {
     let folded = folded.unwrap_or(false);
     let scrolls = scrolls.unwrap_or(true);
-    let modifier = modifier.unwrap_or_default();
+    let around = PanelAround::remember();
+    let modifier = tells_where(modifier.unwrap_or_default(), around);
     let ground = if docked.is_none() {
         modifier.floating(Floating::Panel)
     } else {
@@ -164,7 +240,7 @@ pub(crate) fn panel_frame(
     let entries = move || menu.map_or_else(Vec::new, |menu| menu.call(()));
     boxed().modifier(ground).children(move || {
         let headed = headed.clone();
-        floating_content(move || {
+        panel_content(around, move || {
             let headed = headed.clone();
             column()
                 .modifier(Modifier::new().fill_max_width())
@@ -226,6 +302,12 @@ pub(crate) fn panel_frame(
             }
         });
     });
+}
+
+/// What floats in a panel that stands where `around` says.
+#[compost]
+fn panel_content(around: PanelAround, content: RenderSlot) {
+    floating_content(move || with_panel_around(Some(around), || content.render()));
 }
 
 #[compost]
@@ -315,6 +397,8 @@ pub fn popover(content: RenderSlot, modifier: Option<Modifier>) {
 /// - `on_main` — does it.
 /// - `content` — its settings.
 /// - `on_cancel` — takes it back; without it there is nothing to take back, and the main button alone closes it.
+/// - `cancel` — what that is called, Cancel unless said otherwise: Close where `on_main` mends what the panel found and
+///   leaving changes nothing.
 /// - `modifier` — layout around it.
 /// - `main` — what the main button says, Apply unless said otherwise.
 /// - `icon` — a picture before its title.
@@ -327,6 +411,7 @@ pub fn one_off_panel(
     on_main: Callback,
     content: RenderSlot,
     on_cancel: Option<Callback>,
+    #[prop(into)] cancel: Option<String>,
     modifier: Option<Modifier>,
     #[prop(into)] main: Option<String>,
     icon: Option<Symbol>,
@@ -338,7 +423,8 @@ pub fn one_off_panel(
     let enabled = enabled.unwrap_or(true);
     let keys = remember(FocusRequester::new).get();
     launch((), async move { keys.request_focus() });
-    let floats = modifier.unwrap_or_default().floating(Floating::OneOff);
+    let around = PanelAround::remember();
+    let floats = tells_where(modifier.unwrap_or_default(), around).floating(Floating::OneOff);
     let heard = floats.on_key_event(move |event| {
         if !event.is_key_down() {
             return false;
@@ -358,9 +444,9 @@ pub fn one_off_panel(
     boxed()
         .modifier(heard.focus_requester(keys).focus_target())
         .children(move || {
-            let (title, main) = (title.clone(), main.clone());
-            floating_content(move || {
-                let (title, main) = (title.clone(), main.clone());
+            let (title, main, cancel) = (title.clone(), main.clone(), cancel.clone());
+            panel_content(around, move || {
+                let (title, main, cancel) = (title.clone(), main.clone(), cancel.clone());
                 column()
                     .modifier(Modifier::new().fill_max_width())
                     .children(move || {
@@ -401,6 +487,7 @@ pub fn one_off_panel(
                                 Dp(side.0),
                             )))
                             .on_cancel_optional(on_cancel)
+                            .cancel_optional(cancel.clone())
                             .enabled(enabled)
                             .busy(busy.unwrap_or(false))
                             .aside_shared(aside.unwrap_or_else(RenderSlot::empty));

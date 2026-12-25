@@ -444,24 +444,34 @@ pub fn start_page(
     launch((), async move {
         page.request_focus();
     });
-    let asked = query.get();
-    let fits = |name: &str| asked.is_empty() || match_score(name, &asked).is_some();
+    let fits = move |name: &str| {
+        query.with(|asked| asked.is_empty() || match_score(name, asked).is_some())
+    };
     let nothing_there = recent.iter().all(|document| !fits(&document.name));
-    let documents: Vec<_> = (recent.into_iter())
-        .filter(|document| fits(&document.name))
-        .collect();
-    let groups: Vec<_> = (presets.into_iter())
-        .map(|mut group| {
-            group.presets.retain(|preset| fits(&preset.name));
-            group
-        })
-        .filter(|group| !group.presets.is_empty())
-        .collect();
-    let first = (documents.iter())
-        .find(|document| !document.missing)
-        .map(|document| document.on_open.clone())
-        .or_else(|| groups.first().map(|group| group.presets[0].on_open.clone()));
+    let documents_found = move || -> Vec<RecentDocument> {
+        (recent.iter())
+            .filter(|document| fits(&document.name))
+            .cloned()
+            .collect()
+    };
+    let groups_found = move || -> Vec<PresetGroup> {
+        (presets.iter().cloned())
+            .map(|mut group| {
+                group.presets.retain(|preset| fits(&preset.name));
+                group
+            })
+            .filter(|group| !group.presets.is_empty())
+            .collect()
+    };
+    let documents = documents_found();
+    let groups = groups_found();
+    // Enter may come before what was typed is drawn: it opens what the words find now, not what the last frame showed.
     let open_first = Callback::new(move || {
+        let documents = documents_found();
+        let first = (documents.iter())
+            .find(|document| !document.missing)
+            .map(|document| document.on_open.clone())
+            .or_else(|| Some(groups_found().first()?.presets[0].on_open.clone()));
         if let Some(first) = &first {
             first.call(());
         }
@@ -743,7 +753,8 @@ fn begins(action: StartAction, main: bool) {
                     if !about.is_empty() {
                         text(about.clone())
                             .style(Ditto::types().caption)
-                            .color(ink.with_alpha(ink.a * 0.8));
+                            .color(ink.with_alpha(ink.a * 0.8))
+                            .lines(3);
                     }
                 });
             if !Ditto::touch() {
