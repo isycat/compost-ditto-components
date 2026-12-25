@@ -16,9 +16,9 @@ use compost_ui::{
 };
 
 use crate::{
-    MenuEntry, Moved, Shared, Tone,
+    IconSize, MenuEntry, Moved, Shared, Tone,
     badge::dot,
-    context_menu, inline_edit,
+    context_menu, icon_button, inline_edit,
     item_list::{eye, row_arrow},
     kit::*,
     press::DOUBLE_TAP,
@@ -33,6 +33,12 @@ pub struct TreeItem<K> {
     pub key: K,
     /// Its name.
     pub name: String,
+    /// Takes it out, by the cross that its row has under the pointer and always by touch; without, a row has none.
+    pub on_remove: Option<Handler>,
+    /// Whether it is locked, or none where it cannot be: its row has a lock, faint while it is not.
+    pub locked: Option<bool>,
+    /// Locks it, or unlocks it, by that lock.
+    pub on_lock: Handler<bool>,
     /// How many rows it lies within.
     pub level: usize,
     /// Its icon.
@@ -63,6 +69,9 @@ impl<K> TreeItem<K> {
         Self {
             key,
             name: name.into(),
+            on_remove: None,
+            locked: None,
+            on_lock: Handler::new(|_| ()),
             level: 0,
             icon: None,
             color: None,
@@ -75,6 +84,24 @@ impl<K> TreeItem<K> {
             marks: Vec::new(),
             asks: String::new(),
         }
+    }
+
+    /// Takes it out, by the cross that its row has.
+    pub fn on_remove(mut self, on_remove: impl Fn() + 'static) -> Self {
+        self.on_remove = Some(Handler::new(move |()| on_remove()));
+        self
+    }
+
+    /// Whether it is locked.
+    pub fn locked(mut self, locked: bool) -> Self {
+        self.locked = Some(locked);
+        self
+    }
+
+    /// Locks it, or unlocks it, by its row's lock.
+    pub fn on_lock(mut self, on_lock: impl Fn(bool) + 'static) -> Self {
+        self.on_lock = Handler::new(on_lock);
+        self
     }
 
     /// How many rows it lies within.
@@ -143,6 +170,9 @@ impl<K> TreeItem<K> {
         self
     }
 }
+
+/// How much of an open lock is seen: enough to find it, and less than what is locked.
+const UNLOCKED: f32 = 0.45;
 
 /// What a tree does for its rows.
 #[derive(Clone, PartialEq)]
@@ -840,8 +870,35 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
                     .size(sizes.small_icon)
                     .tint(colors.error);
             }
+            if let Some(locked) = item.locked {
+                let words = Ditto::words();
+                let (symbol, says) = if locked {
+                    (DittoIcons::LOCK, words.unlock(&item.name))
+                } else {
+                    (DittoIcons::LOCK_OPEN_RIGHT, words.lock(&item.name))
+                };
+                let on_lock = item.on_lock.clone();
+                icon_button(symbol, says, move || on_lock.call(!locked))
+                    .modifier(Modifier::new().alpha(if locked { 1.0 } else { UNLOCKED }))
+                    .size(IconSize::Small);
+            }
             if let Some(hidden) = item.hidden {
                 tree_eye(walk, item.key.clone(), item.name.clone(), hidden, hovered);
+            }
+            // Its room is kept, so that the detail does not move as the pointer comes.
+            if let Some(on_remove) = &item.on_remove {
+                let side = Dp(if Ditto::touch() { 40.0 } else { 20.0 });
+                let (on_remove, name) = (on_remove.clone(), item.name.clone());
+                boxed()
+                    .modifier(Modifier::new().size(side, side))
+                    .children(move || {
+                        if (hovered || Ditto::touch()) && !standing.renaming {
+                            let on_remove = on_remove.clone();
+                            let says = Ditto::words().remove_named(&name);
+                            icon_button(DittoIcons::CLOSE, says, move || on_remove.call(()))
+                                .size(IconSize::Small);
+                        }
+                    });
             }
         });
 }

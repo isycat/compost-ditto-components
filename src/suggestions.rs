@@ -5,19 +5,24 @@ use std::{cell::RefCell, rc::Rc};
 use compost_components::{
     canvas::{DrawScope, MeasuredText},
     md3::{
-        lazy_list::{LazyListState, lazy_column, remember_lazy_list_state},
-        scrollable::{ScrollBarBehavior, ScrollState},
+        modifier::ModifierExt as _,
+        scrollable::{ScrollState, remember_scroll_state},
     },
     painter::Painter,
 };
 use compost_ui::{
-    DownRequirement, FocusProperties, PointerEventPass, modifier::FocusModifierExt as _,
-    pointer_input::PointerInputScope, popup::PopupPositionPolicy,
+    ComputedData, Constraint, FocusProperties, LayoutPolicy, LayoutResult, MOUSE_POINTER_ID,
+    MeasurementError, PointerEventPass, PressKeyEventType, Px, PxPosition,
+    layout::{MeasureScope, layout},
+    modifier::{CursorModifierExt as _, FocusModifierExt as _},
+    pointer_input::PointerInputScope,
+    popup::PopupPositionPolicy,
+    winit::window::CursorIcon,
 };
 
 use crate::{
-    Along, Side, field::found, floating_content, kit::*, layers::layer, lines::Lines,
-    place::Beside, scroll_hints, scroll_hints::FADE, theme::BOLD,
+    Along, DittoColors, Hinted, Side, field::found, floating_content, kit::*, layers::layer,
+    lines::Lines, place::Beside, scroll_hints, scroll_hints::FADE, theme::BOLD,
 };
 
 /// One way to finish what is typed.
@@ -225,7 +230,7 @@ pub(crate) fn suggestion_body(suggestions: Suggestions, width: Dp, most: usize) 
 ///
 /// What a [`suggestion_popup`] shows, for a program that keeps the offers, the one lit and the keys itself, and has a
 /// popup of its own for it, as a code editor. The lit one is kept in sight; a press takes one, and never the keyboard.
-/// Only the rows in sight are made, so thousands of offers cost what a few do.
+/// Only the offers in sight are read, so thousands cost what a few do.
 ///
 /// ## Parameters
 ///
@@ -250,228 +255,486 @@ pub fn suggestion_list(
     code: Option<bool>,
     #[prop(into)] foot: Option<String>,
 ) {
-    let state = remember_lazy_list_state();
-    let row_height = Ditto::sizes().menu_row;
-    let most = most.unwrap_or(MOST);
-    let typed = typed.unwrap_or_default();
-    let code = code.unwrap_or(false);
-    let foot = foot.unwrap_or_default();
-    let shown = remember(|| None::<(Rc<[Suggestion]>, Option<usize>)>);
-    let changed = !shown.with(|shown| {
-        shown
-            .as_ref()
-            .is_some_and(|(before, at)| **before == *offers && *at == lit)
-    });
-    // Before the list is laid out, so new offers and a newly lit one never show a frame at the old place.
-    if changed {
-        keep_in_sight(state, lit.unwrap_or(0), offers.len(), row_height, most);
-        let same = shown.with(|shown| {
-            let (before, _) = shown.as_ref()?;
-            (**before == *offers).then(|| before.clone())
-        });
-        shown.set(Some((same.unwrap_or_else(|| offers.into()), lit)));
-    }
-    let offers = shown.with(|shown| shown.as_ref().map(|(offers, _)| offers.clone()));
-    let offers = offers.unwrap_or_default();
-    let press = remember(OfferPress::default).get();
-    press.0.borrow_mut().offers = offers.clone();
+    let rows = OfferRows::remember();
+    let shown = Shown {
+        offers,
+        lit,
+        row: Ditto::sizes().menu_row.to_px().0,
+        most: most.unwrap_or(MOST),
+        fade: FADE.to_px().0,
+    };
+    rows.typed.set_if_changed(typed.unwrap_or_default());
+    rows.foot.set_if_changed(foot.unwrap_or_default());
+    rows.kept
+        .with(|kept| kept.borrow_mut().on_take = Some(on_take));
+    show_offers(rows, shown);
+    offer_box(
+        rows,
+        modifier.unwrap_or_default(),
+        width.unwrap_or(WIDTH),
+        code.unwrap_or(false),
+    );
+}
+
+/// Puts what is offered now in its place, by itself: it looks at where the list is scrolled to.
+#[compost]
+fn show_offers(rows: OfferRows, shown: Shown) {
+    rows.show(shown);
+}
+
+#[compost]
+fn offer_box(rows: OfferRows, modifier: Modifier, width: Dp, code: bool) {
     let body = modifier
-        .unwrap_or_default()
         .floating(Floating::Menu)
-        .width(width.unwrap_or(WIDTH))
-        .padding_all(Dp(4.0));
+        .width(width)
+        .padding_all(Dp(4.0))
+        .focus_properties(FocusProperties::new().can_focus(false));
     floating_content(move || {
-        let (offers, press, typed, foot) =
-            (offers.clone(), press.clone(), typed.clone(), foot.clone());
         column().modifier(body.clone()).children(move || {
-            let (offers, press, typed) = (offers.clone(), press.clone(), typed.clone());
-            scroll_hints(state, move || {
-                let (offers, press, typed) = (offers.clone(), press.clone(), typed.clone());
-                let follows = press.clone();
-                lazy_column()
-                    .modifier(Modifier::new().pointer_input_once(move |mut scope| {
-                        let press = follows.clone();
-                        async move {
-                            scope
-                                .await_each_gesture(|scope| press.clone().follow(scope))
-                                .await;
-                        }
-                    }))
-                    .state(state)
-                    .scrollbar_behavior(ScrollBarBehavior::Hidden)
-                    .max_viewport_main(Dp(row_height.0 * most as f64).to_px())
-                    .items(offers.len(), move |at| {
-                        let press = press.clone();
-                        suggestion_row(
-                            offers[at].clone(),
-                            lit == Some(at),
-                            typed.clone(),
-                            code,
-                            move || {
-                                if press.still_on(at) {
-                                    on_take.call(at);
-                                }
-                            },
-                        );
-                    });
+            let count = rows.offers.with(|offers| offers.len());
+            scroll_hints(Hinted::Rows(rows.scroll, count), move || {
+                offer_places(rows, code)
             })
             .modifier(Modifier::new().weight_with_fill(1.0, false));
-            if !foot.is_empty() {
-                text(foot.clone())
-                    .modifier(Modifier::new().padding(Padding::new(
-                        Dp(12.0),
-                        Dp(6.0),
-                        Dp(12.0),
-                        Dp(4.0),
-                    )))
-                    .style(Ditto::types().caption)
-                    .color(Ditto::colors().on_surface_variant);
-            }
+            offer_foot(rows);
         });
     });
 }
 
-/// Which offers a press began on: rows are used again for new offers, and a press takes only what it began on.
-#[derive(Clone, Default)]
-struct OfferPress(Rc<RefCell<Pressed>>);
-
-#[derive(Default)]
-struct Pressed {
-    offers: Rc<[Suggestion]>,
-    begun: Option<Rc<[Suggestion]>>,
+/// The list itself, whose rows are drawn all at once.
+#[compost]
+fn offer_places(rows: OfferRows, code: bool) {
+    let ink = OfferInk::of(code);
+    let controller = rows.scroll.controller();
+    let modifier = Modifier::new()
+        .clip_to_bounds()
+        .scrollable(controller, true, false)
+        .hover_cursor_icon(CursorIcon::Pointer)
+        .pointer_input_once(move |scope| rows.follow(scope))
+        .draw_behind(move |scope: DrawScope| ink.draw_rows(&scope, rows));
+    layout(OfferPlaces { rows })
+        .modifier(modifier)
+        .child(move || {
+            for slot in 0..rows.slots.get() {
+                offer_row(rows, slot);
+            }
+        });
 }
 
-impl OfferPress {
-    async fn follow(self, mut scope: PointerInputScope) {
-        let (pass, any) = (PointerEventPass::Initial, DownRequirement::Any);
-        if scope.await_first_down(pass, None, any).await.is_none() {
-            return;
-        }
-        let offers = self.0.borrow().offers.clone();
-        self.0.borrow_mut().begun = Some(offers);
-        loop {
-            let event = scope.await_pointer_event(PointerEventPass::Final).await;
-            if event.is_cancelled() || event.is_release() {
-                break;
+/// Stands the places one under another, the first as far up as the list is scrolled into its row.
+#[derive(Clone, Copy, PartialEq)]
+struct OfferPlaces {
+    rows: OfferRows,
+}
+
+impl LayoutPolicy for OfferPlaces {
+    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
+        let (rows, row) = (self.rows, self.rows.row.get());
+        let (across, down) = (
+            scope.parent_constraint().width(),
+            scope.parent_constraint().height(),
+        );
+        let wide = across.max.unwrap_or(across.min);
+        let high = down.clamp(Px(rows.natural()));
+        scope.placement(|| rows.seen(high.0));
+        let each = Constraint::exact(wide, Px(row));
+        let mut result = LayoutResult::new(ComputedData {
+            width: wide,
+            height: high,
+        });
+        let (cut, filled) = (rows.cut(), rows.filled());
+        for (at, slot) in scope.children().into_iter().enumerate() {
+            slot.measure(scope, &each)?;
+            if at < filled {
+                result.place_child(slot, PxPosition::new(Px::ZERO, Px(at as i32 * row - cut)));
             }
         }
-        self.0.borrow_mut().begun = None;
-    }
-
-    fn still_on(&self, at: usize) -> bool {
-        let press = self.0.borrow();
-        let named = |offers: &Rc<[Suggestion]>| offers.get(at).map(|offer| offer.text.clone());
-        press
-            .begun
-            .as_ref()
-            .is_none_or(|begun| named(begun) == named(&press.offers))
+        Ok(result)
     }
 }
 
-/// Scrolls as little as shows row `at` of `count`, each `row` high, clear of the fades at both ends.
-fn keep_in_sight(list: LazyListState, at: usize, count: usize, row: Dp, most: usize) {
-    let (row, fade) = (row.to_px().0, FADE.to_px().0);
-    let view = ScrollState::from(list).viewport_size() as i32;
-    let view = if view > 0 && list.total_items_count() == count {
-        view
-    } else {
-        count.min(most) as i32 * row
-    };
-    let now = (list.first_visible_item_index() as f32 * row as f32
-        + list.first_visible_item_scroll_offset()) as i32;
-    let (at, count) = (at as i32, count as i32);
-    let least = (at + 1) * row + fade - view;
-    let to = now
-        .max(least)
-        .min(at * row - fade)
-        .clamp(0, (count * row - view).max(0));
-    if to != now {
-        list.scroll_to_item_offset((to / row) as usize, (to % row) as f32);
-    }
-}
-
-/// An offer drawn as one element, its lines laid out once however often it is offered: all of them change with a letter
-/// typed.
+/// The line under the list, which tells which is lit.
 #[compost]
-fn suggestion_row(offer: Suggestion, lit: bool, typed: String, code: bool, on_take: Callback) {
-    const ROW: Shape = rounded(Dp(12.0));
-    let colors = Ditto::colors();
-    let ink = if lit {
-        colors.on_primary_container
-    } else {
-        colors.on_surface
-    };
-    let quiet = if lit { ink } else { colors.on_surface_variant };
-    let tint = offer.icon_color.unwrap_or(quiet);
-    let ground = if lit {
-        colors.primary_container
-    } else {
-        Color::TRANSPARENT
-    };
-    let types = Ditto::types();
-    let lines = Lines::current();
-    let marked = found(&offer.text, &typed, if lit { ink } else { colors.primary });
-    let name_style = if code {
-        TextStyle {
-            font_size: Dp(12.0),
-            ..types.code
+fn offer_foot(rows: OfferRows) {
+    let foot = rows.foot.get();
+    if foot.is_empty() {
+        return;
+    }
+    let around = Padding::new(Dp(12.0), Dp(6.0), Dp(12.0), Dp(4.0));
+    text(foot)
+        .modifier(Modifier::new().padding(around).fill_max_width())
+        .style(Ditto::types().caption)
+        .color(Ditto::colors().on_surface_variant);
+}
+
+/// What a list is to show.
+#[derive(Clone, PartialEq)]
+struct Shown {
+    offers: Vec<Suggestion>,
+    lit: Option<usize>,
+    row: i32,
+    most: usize,
+    fade: i32,
+}
+
+/// The offers a list shows, where it is scrolled and what the pointer is on. The places its rows stand in take their
+/// offers from here.
+#[derive(Clone, Copy, PartialEq)]
+struct OfferRows {
+    scroll: ScrollState,
+    offers: State<Rc<[Suggestion]>>,
+    lit: State<Option<usize>>,
+    typed: State<String>,
+    foot: State<String>,
+    /// One row's height, in pixels.
+    row: State<i32>,
+    most: State<usize>,
+    /// How many places for rows there are, never fewer than there were: one more than show at once, as two may show in
+    /// part.
+    slots: State<usize>,
+    /// How far down the list the pointer is, where it is over it, and whether it is pressed there.
+    pointer: State<Option<f32>>,
+    pressed: State<bool>,
+    kept: State<Rc<RefCell<Kept>>>,
+}
+
+/// What was shown last, and in how many pixels.
+#[derive(Default)]
+struct Kept {
+    shown: Option<Shown>,
+    view: i32,
+    on_take: Option<CallbackWith<usize>>,
+}
+
+impl OfferRows {
+    fn remember() -> Self {
+        Self {
+            scroll: remember_scroll_state(),
+            offers: remember(|| Rc::from([])),
+            lit: remember(|| None),
+            typed: remember(String::new),
+            foot: remember(String::new),
+            row: remember(|| 1),
+            most: remember(|| 1),
+            slots: remember(|| 0),
+            pointer: remember(|| None),
+            pressed: remember(|| false),
+            kept: remember(Rc::default),
         }
-    } else {
-        types.body
+    }
+
+    fn count(self) -> usize {
+        self.offers.with(|offers| offers.len())
+    }
+
+    /// As high as the list is where it has the room.
+    fn natural(self) -> i32 {
+        self.count().min(self.most.get()) as i32 * self.row.get()
+    }
+
+    fn scrolled(self) -> i32 {
+        self.scroll.value().round() as i32
+    }
+
+    fn first(self) -> usize {
+        (self.scrolled() / self.row.get()) as usize
+    }
+
+    /// How much of the first row in sight is scrolled away.
+    fn cut(self) -> i32 {
+        self.scrolled() % self.row.get()
+    }
+
+    /// How many places have an offer.
+    fn filled(self) -> usize {
+        let left = self.count().saturating_sub(self.first());
+        self.slots.get().min(left)
+    }
+
+    fn show(self, shown: Shown) {
+        let kept = self.kept.get();
+        let count = shown.offers.len();
+        let moved = {
+            let mut kept = kept.borrow_mut();
+            if kept.shown.as_ref() == Some(&shown) {
+                return;
+            }
+            let high = |shown: &Shown| shown.offers.len().min(shown.most) as i32 * shown.row;
+            let before = kept.shown.take();
+            let sized = |shown: &Shown| (shown.offers.len(), shown.row, shown.most);
+            if before.as_ref().map(sized) != Some(sized(&shown)) {
+                kept.view = high(&shown);
+            }
+            let offers = before.as_ref().map(|before| &before.offers);
+            if offers != Some(&shown.offers) {
+                self.offers.set(shown.offers.as_slice().into());
+            }
+            self.lit.set_if_changed(shown.lit);
+            self.row.set_if_changed(shown.row);
+            self.most.set_if_changed(shown.most);
+            let slots = count.min(shown.most) + 1;
+            if slots > self.slots.get() {
+                self.slots.set(slots);
+            }
+            kept.shown = Some(shown);
+            true
+        };
+        if moved {
+            self.reveal(&kept.borrow());
+        }
+    }
+
+    /// The list is laid out `high`: less than it asked for in a small window.
+    fn seen(self, high: i32) {
+        let kept = self.kept.get();
+        if kept.borrow().view == high {
+            return;
+        }
+        kept.borrow_mut().view = high;
+        self.reveal(&kept.borrow());
+    }
+
+    /// Scrolls as little as shows the lit row, the first where none is, clear of the fades at both ends.
+    fn reveal(self, kept: &Kept) {
+        let Some(shown) = &kept.shown else { return };
+        let (row, view, fade) = (shown.row, kept.view, shown.fade);
+        let at = shown.lit.unwrap_or(0) as i32;
+        let whole = shown.offers.len() as i32 * row;
+        let end = (whole - view).max(0);
+        let now = self.scroll.value();
+        let to = now
+            .max(((at + 1) * row + fade - view) as f32)
+            .min((at * row - fade) as f32)
+            .clamp(0.0, end as f32);
+        self.scroll.controller().with_mut(|scroll| {
+            scroll.override_child_size(ComputedData {
+                width: Px::ZERO,
+                height: Px(whole),
+            });
+            if to != now {
+                scroll.set_scroll_position(PxPosition::from_f32_xy(0.0, -to));
+            }
+        });
+    }
+
+    /// The offer in the `slot`th place from the top.
+    fn offer_in(self, slot: usize) -> Option<Suggestion> {
+        let at = self.first() + slot;
+        self.offers.with(|offers| offers.get(at).cloned())
+    }
+
+    /// The step of tone the pointer lays over the row in the `slot`th place.
+    fn state_in(self, slot: usize) -> Option<Color> {
+        let under = self.pointer.get().and_then(|down| self.under(down));
+        let colors = Ditto::colors();
+        (under == Some(self.first() + slot)).then(|| {
+            if self.pressed.get() {
+                colors.state_pressed
+            } else {
+                colors.state_hover
+            }
+        })
+    }
+
+    fn take(self, at: usize) {
+        let on_take = self.kept.with(|kept| kept.borrow().on_take);
+        if let Some(on_take) = on_take {
+            on_take.call(at);
+        }
+    }
+
+    /// The offer under `down` in the list: another as the list scrolls, though the pointer rests.
+    fn under(self, down: f32) -> Option<usize> {
+        let at = (down + self.scrolled() as f32) / self.row.get() as f32;
+        (at >= 0.0 && (at as usize) < self.count()).then_some(at as usize)
+    }
+
+    fn named(self, at: usize) -> Option<String> {
+        self.offers
+            .with(|offers| offers.get(at).map(|offer| offer.text.clone()))
+    }
+
+    /// What the pointer is on, and the offer it is pressed and let go on: rows show new offers as one types, and a press
+    /// takes only the one it began on.
+    async fn follow(self, mut scope: PointerInputScope) {
+        let mut begun: Option<(usize, Option<String>)> = None;
+        loop {
+            let mut event = scope.await_pointer_event(PointerEventPass::Main).await;
+            if event.is_cancelled() {
+                return;
+            }
+            let Some(change) = event.changes.first() else {
+                continue;
+            };
+            let mouse = change.pointer_id == MOUSE_POINTER_ID;
+            let down = event
+                .cursor_position
+                .filter(|_| event.is_pointer_inside() && !event.is_exit())
+                .map(|at| at.y);
+            let at = down.and_then(|down| self.under(down));
+            // The list's own scrolling hears a movement after this: a finger that scrolls has come for no offer.
+            if begun.is_some() && event.is_move() {
+                scope.await_pointer_event(PointerEventPass::Final).await;
+            }
+            if event.is_press() && !event.is_consumed() {
+                if let Some(at) = at
+                    && (!mouse || event.is_pressed(PressKeyEventType::Left))
+                {
+                    begun = Some((at, self.named(at)));
+                    event.consume();
+                }
+            } else if event.is_release() && !event.is_consumed() {
+                if let Some((was, name)) = begun.take() {
+                    event.consume();
+                    if at == Some(was) && self.named(was) == name {
+                        self.take(was);
+                    }
+                }
+            } else if begun
+                .as_ref()
+                .is_some_and(|(was, _)| at != Some(*was) || event.is_consumed())
+            {
+                // Dragged off it, or taken by the list's scrolling.
+                begun = None;
+            }
+            let shown = down.filter(|_| at.is_some() && (mouse || begun.is_some()));
+            self.pointer.set_if_changed(shown);
+            self.pressed.set_if_changed(begun.is_some());
+        }
+    }
+}
+
+/// The `slot`th place from the top, for a screen reader; the list draws them all at once.
+#[compost]
+fn offer_row(rows: OfferRows, slot: usize) {
+    let said = rows.offer_in(slot).map(|offer| {
+        if offer.detail.is_empty() {
+            offer.text
+        } else {
+            format!("{} {}", offer.text, offer.detail)
+        }
+    });
+    let modifier = match said {
+        Some(said) => Modifier::new().semantics(SemanticsArgs {
+            role: Some(Role::Button),
+            on_click: Some(Callback::new(move || rows.take(rows.first() + slot))),
+            ..SemanticsArgs::labelled(said)
+        }),
+        None => Modifier::new(),
     };
-    let mark_style = TextStyle {
-        font_size: Dp(10.0),
-        line_height: Some(Dp(12.0)),
-        font_weight: BOLD,
-        ..types.caption
-    };
-    let picture = offer
-        .icon
-        .filter(|_| offer.mark.is_empty())
-        .map(Painter::from);
-    let icon_size = Ditto::sizes().small_icon;
-    let said = if offer.detail.is_empty() {
-        offer.text.clone()
-    } else {
-        format!("{} {}", offer.text, offer.detail)
-    };
-    let place = Modifier::new()
-        .fill_max_width()
-        .height(Ditto::sizes().menu_row)
-        .background_with_shape(ground, ROW)
-        .focus_properties(FocusProperties::new().can_focus(false));
-    let pressed = pressable(place, Pressable::new(ROW), move || on_take.call())
-        .semantics(SemanticsArgs::labelled(said))
-        .padding_symmetric(Dp(12.0), Dp::ZERO);
-    spacer().modifier(pressed.draw_behind(move |scope: DrawScope| {
+    spacer().modifier(modifier);
+}
+
+/// What the rows are drawn with.
+#[derive(Clone, PartialEq)]
+struct OfferInk {
+    colors: DittoColors,
+    name: TextStyle,
+    detail: TextStyle,
+    mark: TextStyle,
+    icon: Dp,
+    lines: Lines,
+}
+
+impl OfferInk {
+    fn of(code: bool) -> Self {
+        let types = Ditto::types();
+        let name = if code {
+            TextStyle {
+                font_size: Dp(12.0),
+                ..types.code
+            }
+        } else {
+            types.body
+        };
+        let mark = TextStyle {
+            font_size: Dp(10.0),
+            line_height: Some(Dp(12.0)),
+            font_weight: BOLD,
+            ..types.caption
+        };
+        Self {
+            colors: Ditto::colors(),
+            name,
+            detail: types.small,
+            mark,
+            icon: Ditto::sizes().small_icon,
+            lines: Lines::current(),
+        }
+    }
+
+    fn draw_rows(&self, scope: &DrawScope, rows: OfferRows) {
+        let (row, cut) = (rows.row.get(), rows.cut());
+        for slot in 0..rows.filled() {
+            let top = (slot as i32 * row - cut) as f32;
+            let Some(offer) = rows.offer_in(slot).filter(|_| top < scope.height) else {
+                break;
+            };
+            let mut place = scope.translated(0.0, top);
+            place.height = row as f32;
+            let lit = rows.lit.get() == Some(rows.first() + slot);
+            let state = rows.state_in(slot);
+            rows.typed
+                .with(|typed| self.draw(&place, &offer, typed, lit, state));
+        }
+    }
+
+    fn draw(
+        &self,
+        scope: &DrawScope,
+        offer: &Suggestion,
+        typed: &str,
+        lit: bool,
+        state: Option<Color>,
+    ) {
+        let colors = &self.colors;
+        let main = if lit {
+            colors.on_primary_container
+        } else {
+            colors.on_surface
+        };
+        let quiet = if lit { main } else { colors.on_surface_variant };
+        let tint = offer.icon_color.unwrap_or(quiet);
         let px = |dp: f64| Dp(dp).to_pixels_f32();
-        let [across, high] = [scope.width, scope.height];
-        let gap = px(12.0);
-        let middle = |tall: f32| ((high - tall) / 2.0).round();
+        let size = [scope.width, scope.height];
+        let corner = px(12.0);
+        if lit {
+            scope.draw_round_rect([0.0; 2], size, corner, colors.primary_container);
+        }
+        if let Some(state) = state {
+            scope.draw_round_rect([0.0; 2], size, corner, state);
+        }
+        let (pad, gap) = (px(12.0), px(12.0));
+        let across = scope.width - pad * 2.0;
+        let middle = |tall: f32| ((scope.height - tall) / 2.0).round();
         let line = |laid: &MeasuredText, ink: Color, from: f32| {
-            scope.draw_text(laid, [from, middle(laid.metrics().size[1] as f32)], ink);
+            let top = middle(laid.metrics().size[1] as f32);
+            scope.draw_text(laid, [pad + from, top], ink);
         };
         let wide = |laid: &MeasuredText| laid.metrics().size[0] as f32;
         let mut from = 0.0;
         if !offer.mark.is_empty() {
             let tile = px(16.0);
             let ground = tint.with_alpha(0.22);
-            scope.draw_round_rect([0.0, middle(tile)], [tile; 2], px(4.0), ground);
-            let mark = lines.of(&offer.mark, &[], mark_style, None);
+            scope.draw_round_rect([pad, middle(tile)], [tile; 2], px(4.0), ground);
+            let mark = self.lines.of(&offer.mark, &[], self.mark, None);
             line(&mark, tint, ((tile - wide(&mark)) / 2.0).round());
             from = tile + gap;
-        } else if let Some(picture) = &picture {
-            let side = icon_size.to_pixels_f32();
-            scope.draw_painter(picture, [0.0, middle(side)], [side; 2], tint);
+        } else if let Some(symbol) = offer.icon {
+            let side = self.icon.to_pixels_f32();
+            let picture = Painter::from(symbol);
+            scope.draw_painter(&picture, [pad, middle(side)], [side; 2], tint);
             from = side + gap;
         }
         // The name has the room it asks for, and the detail what is left.
-        let named = lines.within((across - from).trunc(), &offer.text, &marked, name_style);
-        line(&named, ink, from);
+        let marked = found(&offer.text, typed, if lit { main } else { colors.primary });
+        let most = (across - from).trunc();
+        let named = self.lines.within(most, &offer.text, &marked, self.name);
+        line(&named, main, from);
         let room = (across - from - wide(&named) - gap).trunc();
         if !offer.detail.is_empty() && room > 0.0 {
-            let detail = lines.within(room, &offer.detail, &[], types.small);
+            let detail = self.lines.within(room, &offer.detail, &[], self.detail);
             line(&detail, quiet, across - wide(&detail));
         }
-    }));
+    }
 }

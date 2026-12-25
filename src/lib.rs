@@ -184,7 +184,7 @@ pub use preferences::{
 pub use press::{Pressable, pressable};
 pub use press_pad::press_pad;
 pub use property_row::{LabelColumn, property_row, property_rows, switch_row};
-pub use quick_search::{SearchItem, SearchUse, quick_search, quick_search_by};
+pub use quick_search::{SearchItem, SearchState, SearchUse, quick_search, quick_search_by};
 pub use reorder_list::{DropAt, DropSide, Moved, reorder_list};
 pub use rulers::{Guide, GuideActions, rulers};
 pub use rust_syntax::rust_syntax;

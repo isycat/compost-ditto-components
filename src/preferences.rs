@@ -7,12 +7,17 @@ use compost_components::md3::{
     scrollable::{ScrollState, remember_scroll_state},
 };
 use compost_ui::{
-    FocusState, LayoutCoordinates, PxPosition, modifier::FocusModifierExt as _, provide_context,
+    AxisConstraint, ComputedData, Constraint, FocusState, LayoutCoordinates, LayoutPolicy,
+    LayoutResult, MeasurementError, Px, PxPosition,
+    layout::{MeasureScope, layout},
+    modifier::FocusModifierExt as _,
+    provide_context,
 };
 
 use crate::{
     ButtonKind, Handler, LabelColumn, Side, button, field::match_score, item_list::piece_shape,
-    kit::*, press::choosable, property_row, scrollbar, search_field, tooltip,
+    kit::*, press::choosable, property_row, scroll_hints::fades_up, scrollbar, search_field,
+    tooltip,
 };
 
 /// One setting: its name, a line of help, which its name's tooltip says, and the control that applies it at once.
@@ -94,7 +99,8 @@ fn holds(words: &str, query: &str) -> bool {
     words.to_lowercase().contains(&query.to_lowercase())
 }
 
-/// Settings that belong together, and below them, where it has any, a list or table of the person's own.
+/// Settings that belong together, and below them, where it has any, a list or table of the person's own. One without a
+/// name, among others, has no heading and no place in the list of sections: the settings a page begins with.
 #[derive(Clone, PartialEq)]
 pub struct SettingsSection {
     /// Its name.
@@ -103,6 +109,8 @@ pub struct SettingsSection {
     pub settings: Vec<Setting>,
     /// Whether its settings are things of one kind, as commands, each a piece on a ground of its own.
     pub list: bool,
+    /// What stands at the end of its heading, as a button that adds to it.
+    pub action: Option<Handler>,
     /// The person's own list or table.
     pub more: Option<Handler>,
 }
@@ -114,6 +122,7 @@ impl SettingsSection {
             name: name.into(),
             settings,
             list: false,
+            action: None,
             more: None,
         }
     }
@@ -121,6 +130,12 @@ impl SettingsSection {
     /// Has its settings each stand on a ground of its own.
     pub fn list(mut self) -> Self {
         self.list = true;
+        self
+    }
+
+    /// What stands at the end of its heading.
+    pub fn action(mut self, draws: impl Fn() + 'static) -> Self {
+        self.action = Some(Handler::new(move |()| draws()));
         self
     }
 
@@ -427,9 +442,13 @@ fn page_names(pages: &[SettingsPage], listed: &Listed, depth: usize) {
             let sections = page.sections.len();
             if on && sections > 1 {
                 let in_view = view.in_view(sections);
-                for (at, section) in page.sections.iter().enumerate() {
+                let named = (page.sections.iter().enumerate())
+                    .filter(|(_, section)| !section.name.is_empty());
+                // While settings without a name are in view, the section after them is the one lit.
+                let lit = (named.clone().map(|(at, _)| at)).find(|at| *at >= in_view);
+                for (at, section) in named {
                     key(at, || {
-                        section_name(section.name.clone(), at == in_view, depth, move || {
+                        section_name(section.name.clone(), Some(at) == lit, depth, move || {
                             view.focused.set(None);
                             let top = view.tops.with(|tops| tops.get(&at).copied());
                             view.scroll.animate_scroll_to(top.unwrap_or(0.0));
@@ -474,41 +493,79 @@ fn page_body(page: SettingsPage, view: PageView, modifier: Modifier) {
                 )
                 .children(move || top.call(reset));
         }
+        // An action has the end of its heading to itself: the button that puts the page back then takes a line of its own.
+        let crowded = page
+            .sections
+            .first()
+            .is_some_and(|section| section.action.is_some());
         // A page without sections keeps its name.
         let alone = (page.sections.len() == 1).then(|| page.name.clone());
-        let headed = move |(at, name): (usize, String)| {
+        let headed = move |(at, section): (usize, SettingsSection)| {
             let name = match &alone {
-                Some(page) if name.is_empty() => page.clone(),
-                _ => name,
+                Some(page) if section.name.is_empty() => page.clone(),
+                _ => section.name,
             };
+            if name.is_empty() {
+                return;
+            }
+            let action = section.action;
             heading(name).end(move || {
-                if at == 0 && !topped {
+                if let Some(action) = &action {
+                    action.call(());
+                } else if at == 0 && !topped {
                     reset.render();
                 }
             });
         };
         let place = Modifier::new().weight(1.0);
-        settings_sections(view, place, page.sections.clone(), headed);
+        settings_sections(view, place, page.sections.clone(), headed)
+            .under_top(topped)
+            .before(move || {
+                if crowded && !topped {
+                    let under = Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(10.0));
+                    row()
+                        .modifier(
+                            Modifier::new()
+                                .size_in(None, Some(RESET_END), None, None)
+                                .fill_max_width()
+                                .padding(under),
+                        )
+                        .main_axis_alignment(MainAxisAlignment::End)
+                        .children(move || reset.render());
+                }
+            })
+            .corner_optional((!topped).then_some(reset));
     });
 }
 
-/// Sections one under another in a page's column, which `view` follows, each under its `heading`.
+/// Sections one under another in a page's column, which `view` follows, each under its `heading`. Where the first of
+/// several has none, `corner` stands at the end of its first setting, or over it where there is little room. `under_top`,
+/// they scroll out of sight a little below what stands still over them, fading out there rather than cut off.
 #[compost]
 fn settings_sections(
     view: PageView,
     modifier: Modifier,
     sections: Vec<SettingsSection>,
-    heading: CallbackWith<(usize, String)>,
+    heading: CallbackWith<(usize, SettingsSection)>,
+    under_top: Option<bool>,
     before: Option<RenderSlot>,
+    corner: Option<RenderSlot>,
 ) {
     boxed().modifier(modifier).children(move || {
         let sections = sections.clone();
+        let mut stands = Modifier::new().fill_max_size();
+        let mut gap = Dp::ZERO;
+        if under_top.unwrap_or(false) {
+            gap = UNDER_TOP;
+            stands = stands.padding(Padding::new(Dp::ZERO, gap, Dp::ZERO, Dp::ZERO));
+            stands = fades_up(stands, move || view.scroll.value());
+        }
+        let above = Dp(20.0 - gap.0);
         column()
             .modifier(
-                Modifier::new()
-                    .fill_max_size()
+                stands
                     .vertical_scroll(view.scroll.controller())
-                    .padding_symmetric(Dp(28.0), Dp(20.0)),
+                    .padding(Padding::new(Dp(28.0), above, Dp(28.0), Dp(20.0))),
             )
             .children(move || {
                 let sections = sections.clone();
@@ -516,8 +573,13 @@ fn settings_sections(
                     if let Some(before) = before {
                         before.render();
                     }
+                    let several = sections.len() > 1;
                     for (at, section) in sections.into_iter().enumerate() {
-                        key(at, || settings_section(view, at, section, heading));
+                        let corner =
+                            corner.filter(|_| at == 0 && several && section.name.is_empty());
+                        key(at, || {
+                            settings_section(view, at, section, heading).corner_optional(corner);
+                        });
                     }
                 });
             });
@@ -530,7 +592,8 @@ fn settings_section(
     view: PageView,
     at: usize,
     section: SettingsSection,
-    heading: CallbackWith<(usize, String)>,
+    heading: CallbackWith<(usize, SettingsSection)>,
+    corner: Option<RenderSlot>,
 ) {
     let above = Dp(if at == 0 { 0.0 } else { 22.0 });
     let placed = Modifier::new()
@@ -552,30 +615,97 @@ fn settings_section(
             }
         });
     column().modifier(placed).children(move || {
-        heading.call((at, section.name.clone()));
-        let settings = &section.settings;
-        let group = |at: Option<usize>| Some(&settings.get(at?)?.group);
-        for (at, setting) in settings.iter().enumerate() {
-            let own = Some(&setting.group);
-            let first = group(at.checked_sub(1)) != own;
-            let last = group(Some(at + 1)) != own;
-            key(at, || {
-                if first && !setting.group.is_empty() {
-                    group_name(setting.group.clone(), at == 0);
-                }
-                if section.list {
-                    setting_piece(setting.clone(), first, last);
-                } else {
-                    boxed()
-                        .modifier(Modifier::new().padding_symmetric(Dp::ZERO, Dp(2.0)))
-                        .children(setting_row(setting.clone()));
-                }
-            });
+        heading.call((at, section.clone()));
+        if let Some(corner) = corner {
+            let section = section.clone();
+            cornered(corner, move || settings_of(&section));
+        } else {
+            settings_of(&section);
         }
         if let Some(more) = &section.more {
             more.call(());
         }
     });
+}
+
+/// `content` with `corner` at its top right, in a room of its own there; or on a line over it, where both would be cramped.
+#[compost]
+fn cornered(corner: RenderSlot, content: RenderSlot) {
+    layout(Cornered)
+        .modifier(
+            Modifier::new()
+                .size_in(None, Some(RESET_END), None, None)
+                .fill_max_width(),
+        )
+        .child(move || {
+            boxed().children_shared(corner);
+            column().children_shared(content);
+        });
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Cornered;
+
+impl LayoutPolicy for Cornered {
+    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
+        let children = scope.children();
+        let [corner, content] = children[..] else {
+            return Ok(LayoutResult::new(ComputedData::ZERO));
+        };
+        let across = scope.parent_constraint().width();
+        let most = across.max.unwrap_or(across.min);
+        let within = |most: Px| {
+            Constraint::new(
+                AxisConstraint::new(Px::ZERO, Some(most)),
+                AxisConstraint::NONE,
+            )
+        };
+        let end = corner.measure(scope, &within(most))?.size();
+        let beside = most >= RESET_END.to_px();
+        let room = if beside && end.width > Px::ZERO {
+            most - end.width - Dp(16.0).to_px()
+        } else {
+            most
+        };
+        let rows = content.measure(scope, &within(room))?.size();
+        let down = if beside || end.height == Px::ZERO {
+            Px::ZERO
+        } else {
+            end.height + Dp(10.0).to_px()
+        };
+        let mut result = LayoutResult::new(ComputedData {
+            width: most,
+            height: end.height.max(down + rows.height),
+        });
+        result.place_child(corner, PxPosition::new(most - end.width, Px::ZERO));
+        result.place_child(content, PxPosition::new(Px::ZERO, down));
+        Ok(result)
+    }
+}
+
+/// Between a page's top, which stands still, and what scrolls below it.
+const UNDER_TOP: Dp = Dp(8.0);
+
+fn settings_of(section: &SettingsSection) {
+    let settings = &section.settings;
+    let group = |at: Option<usize>| Some(&settings.get(at?)?.group);
+    for (at, setting) in settings.iter().enumerate() {
+        let own = Some(&setting.group);
+        let first = group(at.checked_sub(1)) != own;
+        let last = group(Some(at + 1)) != own;
+        key(at, || {
+            if first && !setting.group.is_empty() {
+                group_name(setting.group.clone(), at == 0);
+            }
+            if section.list {
+                setting_piece(setting.clone(), first, last);
+            } else {
+                boxed()
+                    .modifier(Modifier::new().padding_symmetric(Dp::ZERO, Dp(2.0)))
+                    .children(setting_row(setting.clone()));
+            }
+        });
+    }
 }
 
 #[compost]
@@ -684,6 +814,7 @@ fn found(
                 name,
                 settings: hits,
                 list: section.list,
+                action: None,
                 more,
             })
         })
@@ -695,9 +826,14 @@ fn found(
         })
         .collect();
     let none = found.is_empty() && whole.is_empty();
-    settings_sections(view, modifier, found, |(_, name): (usize, String)| {
-        heading(name);
-    })
+    settings_sections(
+        view,
+        modifier,
+        found,
+        |(_, section): (usize, SettingsSection)| {
+            heading(section.name);
+        },
+    )
     .before(move || {
         if none {
             text(Ditto::words().nothing_by_that_name()).color(Ditto::colors().on_surface_variant);

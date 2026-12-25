@@ -8,12 +8,33 @@ use compost_components::md3::{
     modifier::ModifierExt as _,
     scrollable::{ScrollState, remember_scroll_state},
 };
-use compost_ui::{PointerEventPass, provide_context, use_context};
+use compost_ui::{PointerEventPass, provide_context, use_context, with_frame_time};
 
 use crate::{Scrolled, kit::*, scrollbar, scrollbar::rows};
 
 /// How far the content fades out at an edge with more past it, which a lit row is kept clear of.
 pub(crate) const FADE: Dp = Dp(40.0);
+
+/// How far what scrolls away under something that stands still fades out there, once that much of it has gone.
+const SOFT: Dp = Dp(16.0);
+
+/// Has what `under` holds fade out at its top into whatever lies behind it, the more the further it has scrolled `gone`,
+/// in pixels.
+pub(crate) fn fades_up(under: Modifier, gone: impl Fn() -> f32 + 'static) -> Modifier {
+    under.vertical_alpha_gradient(move |height| {
+        let soft = SOFT.to_pixels_f32().round();
+        let share = (gone() / soft).clamp(0.0, 1.0);
+        let whole = [1.0, 1.0];
+        [
+            [0.0, 1.0 - share],
+            [(soft / height).min(1.0), 1.0],
+            whole,
+            whole,
+            whole,
+            whole,
+        ]
+    })
+}
 
 /// How an area shows that there is more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -33,6 +54,8 @@ pub enum Hinted {
     List(LazyListState),
     /// A grid.
     Grid(LazyGridState),
+    /// Rows that are drawn by hand, and how many there are.
+    Rows(ScrollState, usize),
 }
 
 impl From<ScrollState> for Hinted {
@@ -56,7 +79,7 @@ impl From<LazyGridState> for Hinted {
 impl Hinted {
     fn state(self) -> ScrollState {
         match self {
-            Self::Column(state) => state,
+            Self::Column(state) | Self::Rows(state, _) => state,
             Self::List(state) => state.into(),
             Self::Grid(state) => state.into(),
         }
@@ -68,6 +91,7 @@ impl Hinted {
             Self::Column(_) => 0,
             Self::List(state) => state.total_items_count(),
             Self::Grid(state) => rows(state),
+            Self::Rows(_, count) => count,
         }
     }
 }
@@ -75,7 +99,7 @@ impl Hinted {
 impl Scrolled for Hinted {
     fn offset(&self) -> f32 {
         match self {
-            Self::Column(state) => state.offset(),
+            Self::Column(state) | Self::Rows(state, _) => state.offset(),
             Self::List(state) => state.offset(),
             Self::Grid(state) => state.offset(),
         }
@@ -83,7 +107,7 @@ impl Scrolled for Hinted {
 
     fn viewport(&self) -> f32 {
         match self {
-            Self::Column(state) => state.viewport(),
+            Self::Column(state) | Self::Rows(state, _) => state.viewport(),
             Self::List(state) => state.viewport(),
             Self::Grid(state) => state.viewport(),
         }
@@ -91,7 +115,7 @@ impl Scrolled for Hinted {
 
     fn content(&self) -> f32 {
         match self {
-            Self::Column(state) => state.content(),
+            Self::Column(state) | Self::Rows(state, _) => state.content(),
             Self::List(state) => state.content(),
             Self::Grid(state) => state.content(),
         }
@@ -99,7 +123,7 @@ impl Scrolled for Hinted {
 
     fn to(&self, offset: f32) {
         match self {
-            Self::Column(state) => state.to(offset),
+            Self::Column(state) | Self::Rows(state, _) => state.to(offset),
             Self::List(state) => state.to(offset),
             Self::Grid(state) => state.to(offset),
         }
@@ -201,28 +225,43 @@ fn watch_length(state: Hinted, measured: State<bool>, pressed: State<bool>, long
     } else {
         barred(long.get(), state.content(), viewport, state.rows())
     };
-    launch(
-        (bar, state.offset().to_bits(), viewport > 0.0),
-        async move {
-            if viewport <= 0.0 {
-                return;
-            }
-            // At once as it opens; later once what scrolls has rested, as between two turns of the wheel it is not in
-            // progress.
-            if measured.get() && bar != long.get() {
-                delay(REST).await;
-            }
-            long.set_if_changed(bar);
-            measured.set_if_changed(true);
-        },
-    );
+    // Where it is scrolled to tells only whether it rests, which matters only while one is to become the other.
+    let offset = if bar == long.get() {
+        0.0
+    } else {
+        state.offset()
+    };
+    launch((bar, offset.to_bits(), viewport > 0.0), async move {
+        if viewport <= 0.0 {
+            return;
+        }
+        // At once as it opens; later once what scrolls has rested, as between two turns of the wheel it is not in
+        // progress.
+        if measured.get() && bar != long.get() {
+            delay(REST).await;
+        }
+        long.set_if_changed(bar);
+        measured.set_if_changed(true);
+    });
 }
 
 /// The content with its fades and arrows, which go at once as a bar comes: never both.
 #[compost]
 fn hinted(state: Hinted, content: RenderSlot, measured: State<bool>, bar: bool, step: f32) {
     let scroll = state.state();
-    let fast = AnimationSpec::tween(Ditto::motion().fast());
+    // What there is to scroll as it opens stands there at once; a hint fades in and out only as the person scrolls.
+    let opened = remember(|| false);
+    launch(measured.get(), async move {
+        if measured.get() {
+            with_frame_time(|_| ()).await;
+            opened.set_if_changed(true);
+        }
+    });
+    let fast = if opened.get() {
+        AnimationSpec::tween(Ditto::motion().fast())
+    } else {
+        AnimationSpec::Snap
+    };
     let hints = measured.get() && !bar;
     let shown = |more: bool| if hints && more { 1.0 } else { 0.0 };
     let above = animate_float_as_state(shown(scroll.can_scroll_backward()), fast);

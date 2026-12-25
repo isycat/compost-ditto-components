@@ -413,7 +413,8 @@ pub fn ditto_theme(
     let scheme = scheme.unwrap_or_default();
     let own: Rc<dyn DittoWords> = remember(|| Rc::new(English) as Rc<dyn DittoWords>).get();
     let escapes = remember(Escapes::default).get();
-    let lines = remember(Lines::new).get();
+    // A theme within another keeps the lines that one keeps.
+    let lines = Lines::current();
     let fonts = fonts.unwrap_or(DittoFonts::CARRIED);
     remember(fonts::carry);
     let touch = touch.unwrap_or(false);

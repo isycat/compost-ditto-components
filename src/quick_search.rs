@@ -5,6 +5,7 @@ use std::rc::Rc;
 use compost_components::md3::{
     lazy_list::{lazy_column, remember_lazy_list_state},
     scrollable::ScrollBarBehavior,
+    text::TextSpan,
     text_input::{TextInputValue, basic_text_field},
 };
 use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
@@ -12,17 +13,20 @@ use compost_ui::{
     PointerEventPass, PxPosition,
     modifier::FocusModifierExt as _,
     winit::keyboard::{KeyCode, PhysicalKey},
+    with_frame_time,
 };
 
 use crate::{
     Handler,
-    field::{found, match_score},
+    field::{found, marked, match_score},
     floating_content, keycap,
     kit::*,
     scroll_hints,
+    theme::BOLD,
 };
 
-/// One thing [`quick_search`] finds and runs: a command, whose name starts with its verb, or a thing, file or setting.
+/// One thing [`quick_search`] finds and runs: a command, whose name starts with its verb, or a thing, file or setting. In
+/// code a kind has a mark for an icon, as in the suggestions, both in the icon's colour.
 #[derive(Clone, PartialEq)]
 pub struct SearchItem {
     /// Its name.
@@ -41,6 +45,14 @@ pub struct SearchItem {
     pub detail: String,
     /// What Enter does to it, where it is not run: “opens”.
     pub verb: String,
+    /// In code, in place of an icon: a letter on a tile of the icon's colour.
+    pub mark: String,
+    /// The colour of its icon or mark, where it has one of its own.
+    pub icon_color: Option<Color>,
+    /// Where the letters it was found by begin in its name, in bytes, for a program that matches by rules of its own.
+    pub matched: Option<Vec<usize>>,
+    /// How deep it lies in what is listed as a tree.
+    pub depth: usize,
     /// Runs it.
     pub run: Handler,
 }
@@ -58,6 +70,10 @@ impl SearchItem {
             others: Vec::new(),
             detail: String::new(),
             verb: String::new(),
+            mark: String::new(),
+            icon_color: None,
+            matched: None,
+            depth: 0,
             run: Handler::new(move |()| run()),
         }
     }
@@ -102,6 +118,94 @@ impl SearchItem {
     pub fn verb(mut self, verb: impl Into<String>) -> Self {
         self.verb = verb.into();
         self
+    }
+
+    /// In code, in place of an icon: a letter on a tile of the icon's colour.
+    pub fn mark(mut self, mark: impl Into<String>) -> Self {
+        self.mark = mark.into();
+        self
+    }
+
+    /// The colour of its icon or mark.
+    pub fn icon_color(mut self, color: Color) -> Self {
+        self.icon_color = Some(color);
+        self
+    }
+
+    /// Where the letters it was found by begin in its name, in bytes.
+    pub fn matched(mut self, matched: Vec<usize>) -> Self {
+        self.matched = Some(matched);
+        self
+    }
+
+    /// How deep it lies in what is listed as a tree.
+    pub fn depth(mut self, depth: usize) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    /// The letters it was found by: those the program says, or those of `query`.
+    fn letters(&self, query: &str, color: Color) -> Vec<TextSpan> {
+        let Some(letters) = &self.matched else {
+            return found(&self.name, query, color);
+        };
+        let letter = |&at: &usize| {
+            let letter = self.name.get(at..)?.chars().next()?;
+            Some(at..at + letter.len_utf8())
+        };
+        marked(letters.iter().filter_map(letter), color)
+    }
+}
+
+/// What a [`quick_search`] has typed and which of what it finds is chosen, for a program to read and set: one whose own
+/// search goes on after a letter is typed, or that opens on one of its things.
+#[derive(Clone, PartialEq)]
+pub struct SearchState {
+    typed: State<TextInputValue>,
+    chosen: State<usize>,
+    first: Handler<String, usize>,
+}
+
+impl SearchState {
+    /// Keeps it for as long as what calls this stands. The `query` it opens with is selected where `selected`, for typing
+    /// over, and `first` says which of what a text finds is chosen as it is typed.
+    pub fn remember(
+        query: impl Into<String>,
+        selected: bool,
+        first: impl Fn(String) -> usize + 'static,
+    ) -> Self {
+        Self {
+            typed: remember(|| {
+                let query = query.into();
+                let end = query.len();
+                TextInputValue::new(query, if selected { 0 } else { end }..end)
+            }),
+            chosen: remember(|| 0),
+            first: remember(|| Handler::new(first)).get(),
+        }
+    }
+
+    /// What is typed.
+    pub fn query(&self) -> String {
+        self.typed.with(|typed| typed.text.to_string())
+    }
+
+    /// Which of what it finds is chosen.
+    pub fn chosen(&self) -> usize {
+        self.chosen.get()
+    }
+
+    /// Chooses the one `at` this place of what it finds.
+    pub fn choose(&self, at: usize) {
+        self.chosen.set_if_changed(at);
+    }
+
+    fn write(&self, text: TextInputValue) {
+        let other = self.typed.with(|typed| typed.text != text.text);
+        self.typed.set(text);
+        if other {
+            self.choose(self.first.call(self.query()));
+        }
     }
 }
 
@@ -236,6 +340,7 @@ pub fn quick_search(
 /// - `placeholder` — what it says while it is empty.
 /// - `shades` — darkens the window behind it, as over text, and never over a view.
 /// - `query` — typed already as it opens.
+/// - `state` — what is typed and chosen, for a program to hold.
 /// - `nothing` — what it says where a query finds nothing.
 /// - `tag` — marks its field for tests.
 /// - `on_preview_key` — hears each key it has no use for, before its field does.
@@ -249,10 +354,13 @@ pub fn quick_search_by(
     #[prop(into)] placeholder: Option<String>,
     shades: Option<bool>,
     #[prop(into)] query: Option<String>,
+    state: Option<SearchState>,
     nothing: Option<CallbackWith<String, String>>,
     #[prop(into)] tag: Option<String>,
     on_preview_key: Option<CallbackWith<KeyEvent, bool>>,
 ) {
+    let own = SearchState::remember(query.unwrap_or_default(), false, |_| 0);
+    let state = state.unwrap_or(own);
     let nothing = nothing.unwrap_or_else(|| {
         let words = Ditto::words().nothing_by_that_name();
         CallbackWith::new(move |_| format!("{words}."))
@@ -290,7 +398,7 @@ pub fn quick_search_by(
                 .modifier(taken)
                 .quick(quick.clone())
                 .used_optional(used)
-                .asked_optional(query.clone())
+                .state(state.clone())
                 .nothing(move |query| nothing.call(query))
                 .tag_optional(tag.clone())
                 .on_preview_key_optional(on_preview_key);
@@ -308,37 +416,47 @@ pub(crate) fn quick_search_box(
     modifier: Option<Modifier>,
     quick: Option<Vec<SearchItem>>,
     used: Option<SearchUse>,
-    asked: Option<String>,
+    state: Option<SearchState>,
     nothing: Option<CallbackWith<String, String>>,
     tag: Option<String>,
     on_preview_key: Option<CallbackWith<KeyEvent, bool>>,
 ) {
-    let typed = remember(|| {
-        let asked = asked.unwrap_or_default();
-        let end = asked.len();
-        TextInputValue::new(asked, end..end)
-    });
-    let query = typed.with(|typed| typed.text.to_string());
-    let chosen = remember(|| 0_usize);
+    let own = SearchState::remember("", false, |_| 0);
+    let state = state.unwrap_or(own);
+    let query = state.query();
     let quick = quick.unwrap_or_default();
     let quickly = quick.len();
     let blank = query.trim().is_empty();
-    let first = if blank { quick.as_slice() } else { &[] };
-    let shown: Rc<[SearchItem]> = (first.iter().cloned())
-        .chain(find.call(query.clone()))
-        .collect();
+    let first = quick.clone();
+    let finds = move |query: String| -> Rc<[SearchItem]> {
+        let blank = query.trim().is_empty();
+        let first = if blank { first.as_slice() } else { &[] };
+        first
+            .iter()
+            .cloned()
+            .chain(find.call(query.clone()))
+            .collect()
+    };
+    let shown = finds(query.clone());
     let list = remember_lazy_list_state();
     let keys = remember(FocusRequester::new).get();
     launch((), async move { keys.request_focus() });
     let count = shown.len();
-    let at = chosen.get();
+    let at = state.chosen();
     launch((at, count, query.clone()), async move {
+        if count == 0 {
+            return;
+        }
+        // Once what is found now is laid out: the last text may have found fewer.
+        while list.total_items_count() != count || list.visible_items().is_empty() {
+            with_frame_time(|_| ()).await;
+        }
         let seen = list.visible_items();
         let whole = seen.iter().any(|it| {
             it.index == at && it.offset >= 0.0 && it.offset + it.size <= list.viewport_end_offset()
         });
-        if let Some(first) = seen.first().filter(|_| !whole) {
-            list.scroll_to_item(if at < first.index {
+        if !whole {
+            list.scroll_to_item(if at < seen[0].index {
                 at
             } else {
                 (at + 2).saturating_sub(seen.len())
@@ -354,41 +472,51 @@ pub(crate) fn quick_search_box(
         item.run.call(());
     });
     let (runs, rows, numbered) = (run.clone(), shown.clone(), quick);
+    let (now, asked) = (state.clone(), query.clone());
     let hears = move |event: &KeyEvent| {
         if !event.is_key_down() {
             return false;
         }
-        let at = chosen.get();
-        let last = rows.len().saturating_sub(1);
+        // What the text finds as it is now: keys come faster than frames where a view is slow, and what is shown is the
+        // last frame's.
+        let current = || {
+            if now.query() == asked {
+                rows.clone()
+            } else {
+                finds(now.query())
+            }
+        };
+        let at = now.chosen();
         match event.named() {
             Some(NamedKey::ArrowDown) => {
-                chosen.set_if_changed(if at >= last { 0 } else { at + 1 });
+                if let count @ 1.. = current().len() {
+                    now.choose((at + 1) % count);
+                }
             }
             Some(NamedKey::ArrowUp) => {
-                chosen.set_if_changed(if at == 0 { last } else { at - 1 });
+                if let count @ 1.. = current().len() {
+                    now.choose((at + count - 1) % count);
+                }
             }
             Some(NamedKey::PageDown) => {
-                chosen.set_if_changed((at + ROWS).min(last));
+                now.choose((at + ROWS).min(current().len().saturating_sub(1)));
             }
-            Some(NamedKey::PageUp) => {
-                chosen.set_if_changed(at.saturating_sub(ROWS));
-            }
+            Some(NamedKey::PageUp) => now.choose(at.saturating_sub(ROWS)),
             Some(NamedKey::Enter) => {
-                if let Some(item) = rows.get(at) {
+                if let Some(item) = current().get(at) {
                     runs.call(item.clone());
                 }
             }
             Some(NamedKey::Escape) => {
-                if typed.with(|typed| typed.text.is_empty()) {
+                if now.query().is_empty() {
                     on_close.call();
                 } else {
-                    typed.set(TextInputValue::default());
-                    chosen.set_if_changed(0);
+                    now.write(TextInputValue::default());
                 }
             }
             _ => {
                 let item = digit(event)
-                    .filter(|_| typed.with(|typed| typed.text.is_empty()))
+                    .filter(|_| now.query().is_empty())
                     .and_then(|at| numbered.get(at));
                 let Some(item) = item else {
                     return on_preview_key.is_some_and(|hears| hears.call(event.clone()));
@@ -398,6 +526,7 @@ pub(crate) fn quick_search_box(
         }
         true
     };
+    let chosen = state.chosen;
     let sized = modifier
         .unwrap_or_default()
         .size_in(None, Some(Dp(600.0)), None, None)
@@ -405,13 +534,14 @@ pub(crate) fn quick_search_box(
     boxed()
         .modifier(sized.floating(Floating::Dialog).on_preview_key_event(hears))
         .children(move || {
-            let (query, tag) = (query.clone(), tag.clone());
+            let (query, tag, state) = (query.clone(), tag.clone(), state.clone());
             let (shown, run, placeholder) = (shown.clone(), run.clone(), placeholder.clone());
             floating_content(move || {
-                let (query, tag) = (query.clone(), tag.clone());
+                let (query, tag, state) = (query.clone(), tag.clone(), state.clone());
                 let (shown, run, placeholder) = (shown.clone(), run.clone(), placeholder.clone());
                 column().children(move || {
-                    let (placeholder, tag) = (placeholder.clone(), tag.clone());
+                    let (placeholder, tag, state) =
+                        (placeholder.clone(), tag.clone(), state.clone());
                     row()
                         .modifier(Modifier::new().fill_max_width().padding(Padding::new(
                             Dp(20.0),
@@ -423,7 +553,8 @@ pub(crate) fn quick_search_box(
                         .cross_axis_alignment(CrossAxisAlignment::Center)
                         .children(move || {
                             icon(DittoIcons::SEARCH).size(Dp(20.0));
-                            let (placeholder, tag) = (placeholder.clone(), tag.clone());
+                            let (placeholder, tag, state) =
+                                (placeholder.clone(), tag.clone(), state.clone());
                             boxed()
                                 .modifier(Modifier::new().weight(1.0))
                                 .children(move || {
@@ -433,7 +564,7 @@ pub(crate) fn quick_search_box(
                                         ..Ditto::types().body
                                     };
                                     let colors = Ditto::colors();
-                                    let value = typed.get();
+                                    let value = state.typed.get();
                                     if value.text.is_empty() {
                                         text(placeholder.clone())
                                             .style(style)
@@ -443,23 +574,18 @@ pub(crate) fn quick_search_box(
                                         test_tag: tag.clone(),
                                         ..SemanticsArgs::labelled(placeholder.clone())
                                     };
-                                    basic_text_field(value, move |to: TextInputValue| {
-                                        let changed = typed.with(|typed| typed.text != to.text);
-                                        typed.set(to);
-                                        if changed {
-                                            chosen.set_if_changed(0);
-                                        }
-                                    })
-                                    .modifier(
-                                        Modifier::new()
-                                            .fill_max_width()
-                                            .focus_requester(keys)
-                                            .semantics(labelled),
-                                    )
-                                    .style(style)
-                                    .color(colors.on_surface)
-                                    .single_line(true)
-                                    .cursor_color(colors.primary);
+                                    let hears = state.clone();
+                                    basic_text_field(value, move |to| hears.write(to))
+                                        .modifier(
+                                            Modifier::new()
+                                                .fill_max_width()
+                                                .focus_requester(keys)
+                                                .semantics(labelled),
+                                        )
+                                        .style(style)
+                                        .color(colors.on_surface)
+                                        .single_line(true)
+                                        .cursor_color(colors.primary);
                                 });
                         });
                     if shown.is_empty() {
@@ -589,7 +715,12 @@ fn search_row(
     let look = Pressable::new(rounded(Dp(12.0))).ground(ground);
     row()
         .modifier(
-            pressable(pointed, look, move || on_click.call()).padding_symmetric(Dp(12.0), Dp::ZERO),
+            pressable(pointed, look, move || on_click.call()).padding(Padding::new(
+                Dp(12.0 + 16.0 * item.depth as f64),
+                Dp::ZERO,
+                Dp(12.0),
+                Dp::ZERO,
+            )),
         )
         .item_spacing(Dp(12.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
@@ -597,10 +728,29 @@ fn search_row(
             if let Some(number) = number {
                 keycap(number.to_string());
             }
-            if let Some(symbol) = item.icon {
-                icon(symbol).size(Ditto::sizes().small_icon).tint(quiet);
+            let tint = item.icon_color.unwrap_or(quiet);
+            if !item.mark.is_empty() {
+                let mark = item.mark.clone();
+                let tile = Modifier::new()
+                    .size(Dp(16.0), Dp(16.0))
+                    .background_with_shape(tint.with_alpha(0.22), rounded(Dp(4.0)));
+                boxed()
+                    .modifier(tile)
+                    .alignment(Alignment::Center)
+                    .children(move || {
+                        let style = TextStyle {
+                            font_size: Dp(10.0),
+                            line_height: Some(Dp(12.0)),
+                            font_weight: BOLD,
+                            ..Ditto::types().caption
+                        };
+                        text(mark.clone()).style(style).color(tint);
+                    });
+            } else if let Some(symbol) = item.icon {
+                icon(symbol).size(Ditto::sizes().small_icon).tint(tint);
             }
-            let (name, detail, query) = (item.name.clone(), item.detail.clone(), query.clone());
+            let (name, detail) = (item.name.clone(), item.detail.clone());
+            let letters = item.letters(&query, Ditto::colors().primary);
             row()
                 .modifier(Modifier::new().weight(1.0))
                 .item_spacing(Dp(10.0))
@@ -608,7 +758,7 @@ fn search_row(
                 .children(move || {
                     let place = Modifier::new().weight_with_fill(1.0, false);
                     text(name.clone())
-                        .spans(found(&name, &query, Ditto::colors().primary))
+                        .spans(letters.clone())
                         .modifier(place.clone())
                         .color(ink);
                     if !detail.is_empty() {
