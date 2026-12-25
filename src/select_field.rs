@@ -326,9 +326,9 @@ pub(crate) fn pressed_field(
     let said = placeholder.unwrap_or_default();
     with_reason(move || {
         let (name, value, said) = (name.clone(), value.clone(), said.clone());
-        let (on_key, opened, picture) = (on_key.clone(), opened.clone(), picture.clone());
+        let (on_key, opened, picture) = (on_key, opened.clone(), picture.clone());
         boxed().children(move || {
-            let on_key = on_key.clone();
+            let on_key = on_key;
             let mut heard = Modifier::new()
                 .fill_max_width()
                 .on_layout_size_changed(move |size: PxSize| {

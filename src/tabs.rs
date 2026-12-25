@@ -817,8 +817,7 @@ fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
         let words = Ditto::words();
         let mut entries = Vec::new();
         let closing = |says: String, closes: Vec<Handler>| {
-            let item = MenuItem::new(says, move || closes.iter().for_each(|one| one.call(())));
-            item
+            MenuItem::new(says, move || closes.iter().for_each(|one| one.call(())))
         };
         if let Some(on_close) = &tab.on_close {
             let front = set.front.as_ref() == Some(&tab.key);

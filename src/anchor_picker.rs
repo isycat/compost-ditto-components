@@ -87,7 +87,7 @@ pub fn anchor_picker(
     let grid = grid.focus_requester(focus).on_key_event(move |event| {
         let from = at.unwrap_or(Anchor::Centre) as usize;
         let to = match event.named() {
-            Some(NamedKey::ArrowLeft) if from % 3 > 0 => from - 1,
+            Some(NamedKey::ArrowLeft) if !from.is_multiple_of(3) => from - 1,
             Some(NamedKey::ArrowRight) if from % 3 < 2 => from + 1,
             Some(NamedKey::ArrowUp) if from > 2 => from - 3,
             Some(NamedKey::ArrowDown) if from < 6 => from + 3,

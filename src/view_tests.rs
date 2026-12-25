@@ -182,8 +182,8 @@ fn a_turn_goes_the_short_way() {
     near(1.0, from.towards(to, 1.0).facing.dot(to.facing));
     near(1.0, from.towards(to, 1.0).right.dot(to.right));
     let quarter = Turn::looking(Vec3::Y).towards(Turn::looking(Vec3::X), 0.5);
-    near(0.7071068, quarter.facing.x);
-    near(0.7071068, quarter.facing.y);
+    near(std::f64::consts::FRAC_1_SQRT_2, quarter.facing.x);
+    near(std::f64::consts::FRAC_1_SQRT_2, quarter.facing.y);
 }
 
 #[test]

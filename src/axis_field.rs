@@ -415,7 +415,7 @@ pub fn range_field(
         for (value, on_set, word) in &ends {
             let (on_set, word) = (*on_set, word.clone());
             number_field(
-                value.clone(),
+                *value,
                 move |to| on_set.call(Some(to)),
                 format!("{name} {word}"),
             )

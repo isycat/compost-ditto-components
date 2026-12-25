@@ -522,7 +522,7 @@ pub fn search_field(
     let empty = text.is_empty();
     let working = working.unwrap_or(false);
     field_frame(ring, move || {
-        let on_key = on_key.clone();
+        let on_key = on_key;
         typed_text(typing, text.clone(), placeholder.clone(), |_| {})
             .modifier(Modifier::new().weight(1.0))
             .on_draft(move |draft: Option<String>| {

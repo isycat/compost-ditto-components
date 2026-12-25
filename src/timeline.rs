@@ -622,8 +622,7 @@ impl Desk {
     fn moment_at(self, at: PxPosition) -> Option<Moment> {
         (self.shown.get().iter().enumerate())
             .flat_map(|(index, track)| track.moments.iter().map(move |moment| (moment, index)))
-            .filter(|(moment, index)| self.box_of(moment, *index).contains(at))
-            .last()
+            .rfind(|(moment, index)| self.box_of(moment, *index).contains(at))
             .map(|(moment, _)| moment.clone())
     }
 }

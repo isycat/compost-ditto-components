@@ -109,8 +109,8 @@ impl<T> Copy for Latest<T> {}
 impl<T: Clone> Latest<T> {
     pub(crate) fn get(self) -> T {
         let kept = self.0.get();
-        let now = kept.borrow().clone();
-        now
+
+        kept.borrow().clone()
     }
 }
 

@@ -693,7 +693,10 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, item: TreeItem<K>, st
                             if mouse && !carried {
                                 down.consume();
                             }
-                            while carried || !mouse {
+                            loop {
+                                if mouse && !carried {
+                                    break;
+                                }
                                 let mut event = scope.await_pointer_event(pass).await;
                                 if event.is_cancelled() || event.is_consumed() {
                                     return;

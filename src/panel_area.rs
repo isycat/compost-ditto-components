@@ -916,11 +916,11 @@ fn placed_panel(
     };
     let (key_of, scrolls, content) = (front.key.clone(), front.scrolls, front.content.clone());
     let actions = front.actions.clone();
-    let (shown, before) = (front.key.clone(), front.icon.clone());
+    let (shown, before) = (front.key.clone(), front.icon);
     panel_frame(
         move || {
             if let [lone] = &specs[..] {
-                if let Some(before) = before.clone() {
+                if let Some(before) = before {
                     icon(before)
                         .modifier(Modifier::new().padding(Padding::new(
                             Dp::ZERO,
