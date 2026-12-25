@@ -39,6 +39,8 @@ fn picture(sample: &Sample, scheme: Scheme, touch: bool) -> Vec<u8> {
             .scheme(scheme)
             .touch(touch);
         });
+    // The first frame only builds the page: what moves starts with the one after it.
+    test.frame();
     // Long enough after its first frame for what waits, or slides into place, to have done so.
     test.frame();
     for _ in 0..12 {
