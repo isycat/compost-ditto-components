@@ -249,7 +249,7 @@ mod popups_tests;
 #[cfg(test)]
 mod room;
 #[cfg(any(test, feature = "samples"))]
-mod samples;
+pub mod samples;
 #[cfg(test)]
 mod view_tests;
 #[cfg(test)]
