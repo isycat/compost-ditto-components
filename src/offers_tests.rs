@@ -2,9 +2,12 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use compost_ui::{FocusState, modifier::FocusModifierExt as _};
+
 use crate::{
-    Suggestion,
+    MenuEntry, MenuItem, Suggestion,
     kit::*,
+    menu_choices, menu_content,
     room::{Room, notes},
     suggestion_list,
 };
@@ -93,4 +96,122 @@ fn a_press_begun_on_an_offer_takes_no_other() {
     assert!(heard.borrow().is_empty());
     room.click(x, y);
     assert_eq!(*heard.borrow(), ["three"]);
+}
+
+#[test]
+fn a_press_takes_an_offer_and_leaves_the_keyboard() {
+    let (heard, says) = notes();
+    let focused = Rc::new(std::cell::Cell::new(false));
+    let hears = focused.clone();
+    let mut room = Room::sized(900, 700, move || {
+        let keys = remember(FocusRequester::new).get();
+        launch((), async move { keys.request_focus() });
+        let (hears, says) = (hears.clone(), says.clone());
+        column().children(move || {
+            let hears = hears.clone();
+            boxed().modifier(
+                Modifier::new()
+                    .size(Dp(10.0), Dp(10.0))
+                    .focus_requester(keys)
+                    .on_focus_changed(move |now: FocusState| hears.set(now.is_focused()))
+                    .focusable(),
+            );
+            let (takes, a, b, lights) = (says.clone(), says.clone(), says.clone(), says.clone());
+            let two = vec![Suggestion::new("one"), Suggestion::new("two")];
+            suggestion_list(two, move |at: usize| takes(at.to_string())).lit(0);
+            let entries = vec![
+                MenuEntry::Heading("Expressions".into()),
+                MenuItem::new("a", move || a("a".into())).into(),
+                MenuItem::new("b", move || b("b".into())).into(),
+            ];
+            menu_choices(entries)
+                .lit(0)
+                .on_lit(move |at: usize| lights(format!("lit {at}")));
+        });
+    });
+    room.click_on("two");
+    let [x, y] = room.middle("b");
+    room.move_to(x, y);
+    room.move_to(x + 2.0, y);
+    room.click(x + 2.0, y);
+    let heard = heard.borrow();
+    assert_eq!(heard.first().map(String::as_str), Some("1"));
+    assert_eq!(heard.last().map(String::as_str), Some("b"));
+    assert!(heard.contains(&"lit 1".to_owned()), "{heard:?}");
+    assert!(focused.get(), "the keyboard stays where it was");
+}
+
+/// A menu of two rows, the second with a submenu, whose choices are heard.
+fn with_submenu(first: &'static str, letters: bool) -> (Room, crate::room::Heard) {
+    let (heard, says) = notes();
+    let room = Room::sized(900, 700, move || {
+        let item = |words: &str, said: &str| {
+            let (says, said) = (says.clone(), said.to_owned());
+            MenuItem::new(words, move || says(said.clone()))
+        };
+        let within = [item("Upper", "Upper"), item("Lower", "Lower")];
+        let entries = vec![
+            item(first, "outer").into(),
+            MenuItem::new("Case", || {})
+                .submenu(move || within.iter().cloned().map(Into::into).collect())
+                .into(),
+        ];
+        let closes = says.clone();
+        let first_letters = |words: Vec<String>| -> Vec<Option<char>> {
+            words.iter().map(|words| words.chars().next()).collect()
+        };
+        menu_content(entries, move || closes("closed".into()))
+            .letters_optional(letters.then(|| CallbackWith::new(first_letters)));
+    });
+    (room, heard)
+}
+
+#[test]
+fn the_keys_go_into_a_submenu_and_out_again() {
+    let (mut room, heard) = with_submenu("Cut", false);
+    for key in [
+        NamedKey::ArrowDown,
+        NamedKey::ArrowDown,
+        NamedKey::ArrowRight,
+    ] {
+        room.key(key);
+    }
+    assert!(room.says("Upper"));
+    room.key(NamedKey::ArrowLeft);
+    room.wait(16);
+    assert!(!room.says("Upper"));
+    assert!(heard.borrow().is_empty(), "Left leaves the submenu alone");
+    for key in [NamedKey::ArrowRight, NamedKey::ArrowDown, NamedKey::Enter] {
+        room.key(key);
+    }
+    assert_eq!(*heard.borrow(), ["closed", "Lower"]);
+}
+
+/// A row's letter goes into its submenu, whose rows have letters too.
+#[test]
+fn a_menus_letters_go_into_its_submenus() {
+    let (mut room, heard) = with_submenu("Upper", true);
+    room.letter("c");
+    assert!(room.says("Lower"));
+    room.letter("u");
+    assert_eq!(*heard.borrow(), ["closed", "Upper"]);
+}
+
+#[test]
+fn a_long_list_of_choices_keeps_the_lit_one_in_sight() {
+    let kept: Rc<RefCell<Option<State<usize>>>> = Rc::default();
+    let keeps = kept.clone();
+    let mut room = Room::sized(900, 700, move || {
+        let lit = remember(|| 0);
+        *keeps.borrow_mut() = Some(lit);
+        let entries = (0..60).map(|at| MenuItem::new(format!("choice {at}."), || {}).into());
+        menu_choices(entries.collect()).lit(lit.get());
+    });
+    let lit = kept.borrow().expect("it is shown");
+    for at in [59, 30, 0] {
+        lit.set(at);
+        room.wait(100);
+        let [_, y] = room.middle(&format!("choice {at}."));
+        assert!((0.0..700.0).contains(&y), "choice {at} stands at {y}");
+    }
 }

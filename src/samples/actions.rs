@@ -5,7 +5,7 @@ use crate::{
     kit::*,
     loading_mark,
     menu::menu_body,
-    mode_selector, page_button, press_pad, segmented_choice, split_button, state_dot,
+    menu_choices, mode_selector, page_button, press_pad, segmented_choice, split_button, state_dot,
     suggestion_list, switch, time_ruler,
     tooltip::{Explained, rich_tooltip_body, tooltip_body},
     view_switch,
@@ -206,6 +206,28 @@ pub(super) fn samples() -> Vec<Sample> {
             )
             .least(Dp(240.0))
             .lit(0);
+        }),
+        Sample::new("MenuChoices", 210, || {
+            line(|| {
+                let item = |words: &str| MenuEntry::from(MenuItem::new(words, nothing));
+                let entries = vec![
+                    MenuEntry::Heading("Multiple occurrences found".to_owned()),
+                    item("Replace this occurrence only"),
+                    item("Replace all 3 occurrences"),
+                ];
+                menu_choices(entries).lit(1);
+                let said = "Following declarations are used outside of selected code fragment: \
+                            draft";
+                let entries = vec![
+                    MenuEntry::Heading("Problems found".to_owned()),
+                    MenuEntry::Note(said.to_owned()),
+                    item("Extract anyway"),
+                    item("Cancel"),
+                ];
+                menu_choices(entries)
+                    .lit(1)
+                    .modifier(Modifier::new().width(Dp(320.0)));
+            });
         }),
         Sample::new("SuggestionList", 460, || {
             let offer = |name: &str, detail: &str| {

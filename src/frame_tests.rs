@@ -8,8 +8,8 @@ use compost_ui::{
 
 use crate::{
     BarPlace, Crumb, DittoIcons, DocumentTab, History, NavPlace, RecentDocument, Setting,
-    SettingsPage, SettingsSection, SplitPlace, TabSet, TitleWindow, Tool, action_bar, breadcrumbs,
-    first_run,
+    SettingsPage, SettingsSection, SplitPlace, TabPlaces, TabSet, TitleWindow, Tool, action_bar,
+    breadcrumbs, first_run,
     kit::*,
     nav_pages, preferences,
     room::{Heard, Room, notes},
@@ -117,9 +117,7 @@ fn the_title_bar_moves_the_window_and_gives_up_its_name_then_its_search() {
                 let searches = says.clone();
                 let window = remember(|| Rc::new(SaidWindow(says.clone())) as Rc<dyn TitleWindow>);
                 title_bar("ditto")
-                    .mark(|| {
-                        icon(DittoIcons::HOME);
-                    })
+                    .mark(DittoIcons::HOME)
                     .window(window.get())
                     .tabs(three(&says, false))
                     .on_search(move || searches("search".into()));
@@ -149,6 +147,93 @@ fn the_title_bar_moves_the_window_and_gives_up_its_name_then_its_search() {
     width.set(600.0);
     room.ui.frames(3);
     assert!(search(&room) <= 40.0);
+}
+
+/// A program that still opens what the window shows leaves the window its own to move, put away and close.
+#[test]
+fn while_the_program_waits_only_the_windows_buttons_act_and_any_press_moves_it() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (mut room, heard) = shown(move |says| {
+        let waiting = remember(|| true);
+        *keeps.borrow_mut() = Some(waiting);
+        let own = says.clone();
+        let window = remember(|| Rc::new(SaidWindow(own)) as Rc<dyn TitleWindow>);
+        title_bar("ditto")
+            .window(window.get())
+            .menu(Vec::new)
+            .tabs(three(&says, false))
+            .waiting(waiting.get());
+    });
+    room.click_on("Alpha");
+    room.click_on("Beta");
+    assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+    let [x, y] = room.middle("Beta");
+    room.drag([x, y], [x + 60.0, y]);
+    room.click_on("Close");
+    assert_eq!(*heard.borrow(), ["move", "close"]);
+    kept.borrow().expect("a state").set(false);
+    room.ui.frames(3);
+    room.click_on("Beta");
+    assert_eq!(
+        heard.borrow().last().map(String::as_str),
+        Some("front Beta")
+    );
+}
+
+#[test]
+fn a_fixed_tab_keeps_its_place_and_none_is_dragged_past_it() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (mut room, heard) = shown(move |says| {
+        let places = remember(TabPlaces::default).get();
+        *keeps.borrow_mut() = Some(places.clone());
+        let mut all = ["World", "Alpha", "Beta"]
+            .map(|name| DocumentTab::new(name, name, DittoIcons::VIEW_IN_AR));
+        all[0] = all[0].clone().fixed();
+        let set = TabSet::new(all.to_vec(), Some("Alpha"), |_| {});
+        let moves = move |key, to| says(format!("{key} to {to}"));
+        tabs(set.on_move(moves).places(places));
+    });
+    room.drag([30.0, 20.0], [230.0, 20.0]);
+    room.drag([240.0, 20.0], [10.0, 20.0]);
+    assert_eq!(*heard.borrow(), ["Beta to 1"]);
+    let places = kept.borrow().clone().expect("places");
+    assert_eq!([10.0, 60.0, 400.0].map(|x| places.index_at(x)), [0, 1, 3]);
+    let area = places.area().expect("an area");
+    assert_eq!([area.x, area.y, area.height], [0.0, 0.0, 40.0]);
+}
+
+/// A tab that shows its icon alone is still named to a screen reader and in its tooltip, and as narrow whether saved or
+/// not.
+#[test]
+fn a_tab_of_an_icon_alone() {
+    let icon_only = |key, name| DocumentTab::new(key, name, DittoIcons::VIEW_IN_AR).icon_only();
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (mut room, heard) = shown(move |says| {
+        let unsaved = remember(|| false);
+        *keeps.borrow_mut() = Some(unsaved);
+        let (closes, fronts) = (says.clone(), says.clone());
+        let all = vec![
+            icon_only("g", "Game").unsaved(unsaved.get()),
+            icon_only("l", "Level").on_close(move || closes("close".into())),
+        ];
+        tabs(TabSet::new(all, Some("l"), move |key| {
+            fronts(format!("front {key}"));
+        }));
+    });
+    room.click_on("Game");
+    room.click_on("Close Level");
+    assert_eq!(*heard.borrow(), ["front g", "close"]);
+    let at = room.middle("Level");
+    kept.borrow().expect("a state").set(true);
+    room.ui.frames(3);
+    assert_eq!(room.middle("Level"), at);
+    let game = || icon_only("g", "Game");
+    assert_eq!(game().tip(), "Game");
+    assert_eq!(game().path("a/Game.scene").tip(), "a/Game.scene");
+    assert_eq!(game().about("Ctrl+1").tip(), "Game\nCtrl+1");
 }
 
 #[test]

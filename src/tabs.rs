@@ -30,7 +30,7 @@ use crate::{
     middle::middle_pressed,
     nav_rail::place_key,
     press::{DOUBLE_TAP, choosable},
-    tooltip,
+    title_bar_height, tooltip,
 };
 
 /// An open document, or another thing with a tab of its own.
@@ -52,12 +52,18 @@ pub struct DocumentTab {
     pub unsaved: bool,
     /// Opened by a single press in a tree, and replaced by the next one: named in italics until it is kept.
     pub passing: bool,
-    /// Drawn as its icon alone, its name being the tooltip.
+    /// Drawn as its icon alone, its name being the tooltip; with the room of its cross where it closes.
     pub icon_only: bool,
     /// Shows it in the system's own file manager.
     pub on_reveal: Option<Handler>,
+    /// Why it cannot be shown there yet, as before it is first saved: the entry then stands grey, and says so.
+    pub why_no_reveal: String,
     /// The program's own entries, after those every tab has.
     pub menu: Option<Handler<(), Vec<MenuEntry>>>,
+    /// What its tooltip says, its path unless said otherwise.
+    pub about: Option<String>,
+    /// Keeps its place at either end of the row, past which none is dragged.
+    pub fixed: bool,
     /// By its cross, a middle press, or its menu. None of the three where it stays open.
     pub on_close: Option<Handler>,
 }
@@ -76,7 +82,10 @@ impl DocumentTab {
             passing: false,
             icon_only: false,
             on_reveal: None,
+            why_no_reveal: String::new(),
             menu: None,
+            about: None,
+            fixed: false,
             on_close: None,
         }
     }
@@ -123,6 +132,24 @@ impl DocumentTab {
         self
     }
 
+    /// Why it cannot be shown in the system's own file manager yet.
+    pub fn why_no_reveal(mut self, why: impl Into<String>) -> Self {
+        self.why_no_reveal = why.into();
+        self
+    }
+
+    /// What its tooltip says, where that is not its path.
+    pub fn about(mut self, about: impl Into<String>) -> Self {
+        self.about = Some(about.into());
+        self
+    }
+
+    /// Keeps its place at either end of the row.
+    pub fn fixed(mut self) -> Self {
+        self.fixed = true;
+        self
+    }
+
     /// The program's own entries.
     pub fn menu(mut self, menu: impl Fn() -> Vec<MenuEntry> + 'static) -> Self {
         self.menu = Some(Handler::new(move |()| menu()));
@@ -133,6 +160,18 @@ impl DocumentTab {
     pub fn on_close(mut self, closes: impl Fn() + 'static) -> Self {
         self.on_close = Some(Handler::new(move |()| closes()));
         self
+    }
+
+    /// An icon alone is named first, unless what more there is to say names it too.
+    pub(crate) fn tip(&self) -> String {
+        let (name, about) = (&self.name, self.about.as_ref().unwrap_or(&self.path));
+        if !self.icon_only || about.contains(name.as_str()) {
+            about.clone()
+        } else if about.is_empty() {
+            name.clone()
+        } else {
+            format!("{name}\n{about}")
+        }
     }
 }
 
@@ -177,6 +216,10 @@ pub struct TabSet {
     pub look: TabLook,
     /// The colour of what lies under the bar, the window's own unless said otherwise.
     pub ground: Option<Color>,
+    /// The keys that close the one in front, as its menu writes them.
+    pub close_keys: String,
+    /// Told where the tabs lie, for a program that puts a tab torn off another window's bar into this one.
+    pub places: Option<TabPlaces>,
 }
 
 impl TabSet {
@@ -196,6 +239,8 @@ impl TabSet {
             on_add: None,
             look: TabLook::Filled,
             ground: None,
+            close_keys: String::new(),
+            places: None,
         }
     }
 
@@ -235,6 +280,18 @@ impl TabSet {
         self
     }
 
+    /// The keys that close the one in front.
+    pub fn close_keys(mut self, keys: impl Into<String>) -> Self {
+        self.close_keys = keys.into();
+        self
+    }
+
+    /// Told where the tabs lie.
+    pub fn places(mut self, places: TabPlaces) -> Self {
+        self.places = Some(places);
+        self
+    }
+
     /// Where `tab` lies, while another goes by the same name.
     fn placed(&self, tab: &DocumentTab) -> String {
         let shared = (self.tabs.iter()).any(|one| one.key != tab.key && one.name == tab.name);
@@ -247,7 +304,11 @@ impl TabSet {
 
     fn natural_width(&self, tab: &DocumentTab, style: TextStyle, measurer: &TextMeasurer) -> f64 {
         if tab.icon_only {
-            return SIDE * 2.0 + ICON;
+            return if tab.on_close.is_none() {
+                SIDE * 2.0 + ICON
+            } else {
+                SIDE + ICON + 4.0 + END + 6.0
+            };
         }
         // A pixel over, as a layout's width is cut to whole ones.
         let wide = |words: &str, style| {
@@ -343,27 +404,61 @@ struct Pulled {
     to: Option<usize>,
 }
 
-/// Where the row and the tabs in it stand.
+/// Where a [`TabSet`]'s tabs lie in their window, in its pixels.
 #[derive(Clone, Default)]
-struct Stands {
-    placed: Rc<RefCell<HashMap<String, LayoutCoordinates>>>,
+pub struct TabPlaces {
+    pub(crate) bar: Rc<Cell<Option<LayoutCoordinates>>>,
     row: Rc<Cell<Option<LayoutCoordinates>>>,
+    tabs: Rc<RefCell<HashMap<String, LayoutCoordinates>>>,
 }
 
-impl Stands {
+/// The same places, not ones that are alike.
+impl PartialEq for TabPlaces {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.tabs, &other.tabs)
+    }
+}
+
+impl TabPlaces {
+    /// The part of the window where a tab let go joins these: the row, and in a [`title_bar`](crate::title_bar()) what
+    /// they leave of it too.
+    pub fn area(&self) -> Option<FloatRect> {
+        let area = self.bar.get().or(self.row.get())?.bounds_in_window();
+        Some(area).filter(|area| area.width > 0.0 && area.height > 0.0)
+    }
+
+    /// How many of the tabs lie before `x`: where in the row one let go there goes.
+    pub fn index_at(&self, x: f32) -> usize {
+        let middle = |tab: &LayoutCoordinates| {
+            let half = PxPosition::from_f32_xy(tab.local_size.width.to_f32() / 2.0, 0.0);
+            tab.local_to_window.map_point(half).x
+        };
+        let tabs = self.tabs.borrow();
+        tabs.values().filter(|tab| middle(tab) < x).count()
+    }
+
     fn rect_of(&self, key: &str) -> Option<FloatRect> {
         let from = self.row.get()?;
-        let placed = self.placed.borrow();
+        let placed = self.tabs.borrow();
         Some(from.local_bounding_box_of(*placed.get(key)?))
     }
 }
 
 /// Takes the tab out as what draws it goes.
-struct Gone(Stands, String);
+struct Gone(TabPlaces, String);
 
 impl Drop for Gone {
     fn drop(&mut self) {
-        self.0.placed.borrow_mut().remove(&self.1);
+        self.0.tabs.borrow_mut().remove(&self.1);
+    }
+}
+
+/// Forgets where something stood as what draws it goes.
+pub(crate) struct Left(pub Rc<Cell<Option<LayoutCoordinates>>>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.set(None);
     }
 }
 
@@ -381,7 +476,7 @@ impl Drop for Gone {
 /// - `modifier` — layout around it.
 #[compost]
 pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
-    let height = Dp(if Ditto::touch() { 48.0 } else { 40.0 });
+    let height = title_bar_height();
     let measurer = remember(TextMeasurer::default);
     let style = Ditto::types().label;
     let natural: Vec<f64> = measurer.with(|measurer| {
@@ -391,7 +486,9 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
     });
     let now = remember(|| set.clone());
     now.set_if_changed(set.clone());
-    let stands = remember(Stands::default).get();
+    let own = remember(TabPlaces::default).get();
+    let stands = set.places.clone().unwrap_or(own);
+    remember(|| Rc::new(Left(stands.row.clone())));
     let pulled = remember(|| None::<Pulled>);
     // Read by the drag, which may be let go before its last move was drawn.
     let held = remember(|| None::<Pulled>);
@@ -447,7 +544,7 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
                                     remember(|| Rc::new(Gone(stands.clone(), own.clone())));
                                     let up = pulled
                                         .with(|up| up.as_ref().is_some_and(|up| up.key == tab.key));
-                                    let placed = stands.placed.clone();
+                                    let placed = stands.tabs.clone();
                                     let modifier = Modifier::new()
                                         .width(Dp(widths[index]))
                                         .fill_max_height()
@@ -509,7 +606,7 @@ fn carried(
     escapes: Escapes,
     touch: bool,
     now: State<TabSet>,
-    stands: Stands,
+    stands: TabPlaces,
     pulled: State<Option<Pulled>>,
     held: State<Option<Pulled>>,
 ) -> impl Future<Output = ()> {
@@ -521,7 +618,7 @@ fn carried(
             let mut each = set.tabs.iter();
             let hit = each.find(|tab| {
                 let rect = stood.rect_of(&tab.key);
-                rect.is_some_and(|rect| rect.contains(press))
+                !tab.fixed && rect.is_some_and(|rect| rect.contains(press))
             });
             hit.map(|tab| tab.key.clone())
         });
@@ -534,13 +631,16 @@ fn carried(
         let to = if off || set.on_move.is_none() {
             None
         } else {
-            let others = set.tabs.iter().filter(|tab| tab.key != key);
-            let to = others
-                .filter(|other| {
-                    let rect = stood.rect_of(&other.key);
-                    rect.is_some_and(|rect| rect.x + rect.width / 2.0 < at.x)
-                })
+            let others: Vec<_> = set.tabs.iter().filter(|tab| tab.key != key).collect();
+            let first = others.iter().take_while(|tab| tab.fixed).count();
+            let last = (others[first..].iter().rev())
+                .take_while(|tab| tab.fixed)
                 .count();
+            let before = others.iter().filter(|other| {
+                let rect = stood.rect_of(&other.key);
+                rect.is_some_and(|rect| rect.x + rect.width / 2.0 < at.x)
+            });
+            let to = before.count().clamp(first, others.len() - last);
             Some(to).filter(|&to| Some(to) != set.tabs.iter().position(|tab| tab.key == key))
         };
         let before = held.with(|held| held.as_ref().map(|held| held.stood));
@@ -585,7 +685,7 @@ fn carried(
 fn draw_place(
     scope: DrawScope,
     set: &TabSet,
-    stands: &Stands,
+    stands: &TabPlaces,
     pulled: State<Option<Pulled>>,
     line: Color,
 ) {
@@ -624,14 +724,7 @@ fn tab_of(tab: DocumentTab, set: TabSet, modifier: Modifier) {
         (true, false) => colors.accent_text,
     };
     let ground = set.ground.unwrap_or(colors.surface);
-    let tip = if !tab.path.is_empty() {
-        tab.path.clone()
-    } else if tab.icon_only {
-        tab.name.clone()
-    } else {
-        String::new()
-    };
-    tooltip(tip, move || {
+    tooltip(tab.tip(), move || {
         let (entries, tab, set, seen) = (entries.clone(), tab.clone(), set.clone(), seen.clone());
         context_menu(
             move || entries.call(()),
@@ -725,10 +818,13 @@ fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
         let mut entries = Vec::new();
         let closing = |says: String, closes: Vec<Handler>| {
             let item = MenuItem::new(says, move || closes.iter().for_each(|one| one.call(())));
-            MenuEntry::from(item)
+            item
         };
         if let Some(on_close) = &tab.on_close {
-            entries.push(closing(words.close(), vec![on_close.clone()]));
+            let front = set.front.as_ref() == Some(&tab.key);
+            let keys = if front { set.close_keys.as_str() } else { "" };
+            let item = closing(words.close(), vec![on_close.clone()]).keys(keys);
+            entries.push(item.into());
         }
         let at = (set.tabs.iter()).position(|one| one.key == tab.key);
         let others: Vec<_> = (set.tabs.iter())
@@ -736,14 +832,14 @@ fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
             .filter_map(|one| one.on_close.clone())
             .collect();
         if !others.is_empty() {
-            entries.push(closing(words.close_others(), others));
+            entries.push(closing(words.close_others(), others).into());
         }
         let right: Vec<_> = (set.tabs.iter())
             .skip(at.map_or(0, |at| at + 1))
             .filter_map(|one| one.on_close.clone())
             .collect();
         if !right.is_empty() {
-            entries.push(closing(words.close_right(), right));
+            entries.push(closing(words.close_right(), right).into());
         }
         entries.push(MenuEntry::Line);
         if !tab.path.is_empty() {
@@ -753,6 +849,9 @@ fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
         }
         if let Some(on_reveal) = tab.on_reveal.clone() {
             entries.push(MenuItem::new(words.reveal(), move || on_reveal.call(())).into());
+        } else if !tab.why_no_reveal.is_empty() {
+            let item = MenuItem::new(words.reveal(), || {}).enabled(false);
+            entries.push(item.why(tab.why_no_reveal.clone()).into());
         }
         entries.push(MenuEntry::Line);
         if let Some(menu) = &tab.menu {
@@ -765,7 +864,7 @@ fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
 #[compost]
 fn tab_face(tab: DocumentTab, directory: String, ink: Color, end: RenderSlot) {
     let tint = tab.icon_color.unwrap_or(ink);
-    if tab.icon_only {
+    if tab.icon_only && tab.on_close.is_none() {
         boxed()
             .modifier(
                 Modifier::new()
@@ -778,6 +877,15 @@ fn tab_face(tab: DocumentTab, directory: String, ink: Color, end: RenderSlot) {
                     .label(tab.name.clone())
                     .size(Dp(ICON))
                     .tint(tint);
+                if tab.unsaved {
+                    boxed().modifier(
+                        Modifier::new()
+                            .align(Alignment::Center)
+                            .offset(Dp(8.0), Dp(-8.0))
+                            .size(Dp(6.0), Dp(6.0))
+                            .background_with_shape(ink, Shape::CAPSULE),
+                    );
+                }
             });
         return;
     }
@@ -790,28 +898,35 @@ fn tab_face(tab: DocumentTab, directory: String, ink: Color, end: RenderSlot) {
         )))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
-            icon(tab.icon).size(Dp(ICON)).tint(tint);
+            icon(tab.icon)
+                .label_optional(tab.icon_only.then(|| tab.name.clone()))
+                .size(Dp(ICON))
+                .tint(tint);
             let (tab, directory) = (tab.clone(), directory.clone());
-            row()
-                .modifier(Modifier::new().weight(1.0).padding(Padding::new(
-                    Dp(GAP),
-                    Dp::ZERO,
-                    Dp(4.0),
-                    Dp::ZERO,
-                )))
-                .item_spacing(Dp(6.0))
-                .cross_axis_alignment(CrossAxisAlignment::Center)
-                .children(move || {
-                    text(tab.name.clone())
-                        .modifier(Modifier::new().weight_with_fill(1.0, false))
-                        .style(style_of(Ditto::types().label, &tab))
-                        .color(ink);
-                    if !directory.is_empty() {
-                        text(directory.clone())
-                            .style(Ditto::types().caption)
-                            .color(Ditto::colors().on_surface_variant);
-                    }
-                });
+            if tab.icon_only {
+                spacer().modifier(Modifier::new().width(Dp(4.0)));
+            } else {
+                row()
+                    .modifier(Modifier::new().weight(1.0).padding(Padding::new(
+                        Dp(GAP),
+                        Dp::ZERO,
+                        Dp(4.0),
+                        Dp::ZERO,
+                    )))
+                    .item_spacing(Dp(6.0))
+                    .cross_axis_alignment(CrossAxisAlignment::Center)
+                    .children(move || {
+                        text(tab.name.clone())
+                            .modifier(Modifier::new().weight_with_fill(1.0, false))
+                            .style(style_of(Ditto::types().label, &tab))
+                            .color(ink);
+                        if !directory.is_empty() {
+                            text(directory.clone())
+                                .style(Ditto::types().caption)
+                                .color(Ditto::colors().on_surface_variant);
+                        }
+                    });
+            }
             // Its room is kept, so that nothing moves as the pointer comes over it.
             boxed()
                 .modifier(Modifier::new().size(Dp(END), Dp(END)))

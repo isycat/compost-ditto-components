@@ -155,7 +155,9 @@ pub use keycap::{key_sequence, keycap, keycaps};
 pub use kit::{Handler, Key};
 pub use layers::{Layers, with_layers};
 pub use loading_mark::{loading_mark, remember_loading};
-pub use menu::{MenuEntries, MenuEntry, MenuItem, context_menu, menu};
+pub use menu::{
+    MenuEntries, MenuEntry, MenuItem, context_menu, menu, menu_at, menu_choices, menu_content,
+};
 pub use middle_scroll::{MiddleScroll, middle_scroll, middle_scroll_by};
 pub use mode_selector::{Mode, mode_selector};
 pub use nav_rail::{NavPlace, nav_bar, nav_pages, nav_rail};
@@ -200,13 +202,13 @@ pub use sums::{
 };
 pub use switch::{Marked, check_row, checkbox, switch};
 pub use table::{TableColumn, TableState, table};
-pub use tabs::{DocumentTab, TabLook, TabSet, TabTurns, Torn, tab_keys, tabs};
+pub use tabs::{DocumentTab, TabLook, TabPlaces, TabSet, TabTurns, Torn, tab_keys, tabs};
 pub use tag_field::tag_field;
 pub use theme::{Ditto, DittoMotion, DittoSizes, DittoType, Ground, Scheme, ditto_theme, with_ink};
 pub use thing_field::{ThingName, single_reference_field};
 pub use time_ruler::time_ruler;
 pub use timeline::{Moment, TimelineActions, TimelineLook, Track, timeline};
-pub use title_bar::{History, TitleWindow, title_bar};
+pub use title_bar::{History, TitleMenu, TitleWindow, title_bar, title_bar_height};
 pub use tooltip::{rich_tooltip, tooltip, tooltip_of, tooltip_surface, tooltip_words};
 pub use tree::{TreeItem, tree};
 pub use view_cube::{Upright, view_cube};

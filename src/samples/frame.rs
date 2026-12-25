@@ -76,11 +76,7 @@ fn bar(width: f64) {
     let window = remember(|| Rc::new(StillWindow) as Rc<dyn TitleWindow>).get();
     title_bar("dittoCAD")
         .modifier(Modifier::new().width(Dp(width)))
-        .mark(|| {
-            icon(DittoIcons::JOIN_INNER)
-                .size(Dp(20.0))
-                .tint(Color::BLACK);
-        })
+        .mark(DittoIcons::JOIN_INNER)
         .window(window)
         .menu(Vec::new)
         .on_home(nothing)
