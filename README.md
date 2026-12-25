@@ -12,8 +12,8 @@ draws every part as compose-lib's `GalleryTest` does, to compare the two.
 ## Setup
 
 ```sh
-cargo add compost-ditto-components compost-ui
-cargo add compost-ui-components --rename compost-components
+cargo add compost-ditto-components compost-ui@0.3
+cargo add compost-ui-components@0.3 --rename compost-components
 ```
 
 A window's content goes inside one `ditto_theme`. It brings its own fonts, colours and sizes.
