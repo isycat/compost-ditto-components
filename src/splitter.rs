@@ -15,6 +15,16 @@ use crate::{kit::*, press::DOUBLE_TAP};
 /// How long the pointer rests on an edge before it lights, so that crossing it lights nothing.
 const RESTS: Duration = Duration::from_millis(150);
 
+/// Lets the edge go, however its drag ends.
+struct Ends(State<bool>, Callback);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.set(false);
+        self.1.call();
+    }
+}
+
 /// # splitter
 ///
 /// The edge between two docked places: 2 of ground, 8 that take the pointer, lit once the pointer rests on it and while
@@ -26,13 +36,16 @@ const RESTS: Duration = Duration::from_millis(150);
 /// - `on_drag` — hears whether it was just taken hold of, and how far it went from there.
 /// - `on_reset` — a double press.
 /// - `modifier` — layout around it.
+/// - `on_end` — hears that it was let go.
 #[compost]
 pub fn splitter(
     vertical: bool,
     on_drag: CallbackWith<(bool, Dp)>,
     on_reset: Callback,
     modifier: Option<Modifier>,
+    on_end: Option<Callback>,
 ) {
+    let on_end = on_end.unwrap_or_else(|| Callback::new(|| {}));
     let source = remember(InteractionState::new);
     let focus = remember(FocusRequester::new).get();
     let held = remember(|| false);
@@ -83,6 +96,7 @@ pub fn splitter(
                     if event.is_key_down() {
                         on_drag.call((true, Dp::ZERO));
                         on_drag.call((false, by));
+                        on_end.call();
                     }
                     true
                 })
@@ -110,6 +124,7 @@ pub fn splitter(
                                 }
                                 last.set(Some(time));
                                 held.set(true);
+                                let ends = Ends(held, on_end);
                                 on_drag.call((true, Dp::ZERO));
                                 let mut by = 0.0;
                                 scope
@@ -121,7 +136,7 @@ pub fn splitter(
                                         on_drag.call((false, Dp::from_pixels_f32(by)));
                                     })
                                     .await;
-                                held.set(false);
+                                drop(ends);
                             }
                         })
                         .await;

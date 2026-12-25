@@ -99,6 +99,10 @@ impl Drop for Shown {
 /// - `modifier` — layout around it.
 /// - `actions` — up to two small buttons at the right, a plus among them where the program can add to it.
 /// - `summary` — says at the right what it holds while it is folded.
+/// - `open` — whether it is open, for a program that keeps this itself, as where each thing chosen has folds of its own.
+/// - `on_fold` — takes whether it shall be open, where the program keeps it.
+/// - `lead` — stands before its name: the switch that turns on what it holds.
+/// - `heading` — goes on its heading, for a program that hears a right press on it itself.
 #[compost]
 pub fn section(
     #[prop(into)] name: String,
@@ -106,11 +110,19 @@ pub fn section(
     modifier: Option<Modifier>,
     actions: Option<RenderSlot>,
     #[prop(into)] summary: Option<String>,
+    open: Option<bool>,
+    on_fold: Option<CallbackWith<bool>>,
+    lead: Option<RenderSlot>,
+    heading: Option<Modifier>,
 ) {
     foldable(name, move || content.render())
         .modifier(modifier.unwrap_or_default())
         .actions_shared(actions.unwrap_or_else(RenderSlot::empty))
-        .summary_optional(summary);
+        .summary_optional(summary)
+        .kept_optional(open)
+        .on_fold_optional(on_fold)
+        .lead_optional(lead)
+        .heading_optional(heading);
 }
 
 /// # sub_section
@@ -146,13 +158,20 @@ fn foldable(
     actions: Option<RenderSlot>,
     summary: Option<String>,
     symbol: Option<Symbol>,
+    kept: Option<bool>,
+    on_fold: Option<CallbackWith<bool>>,
+    lead: Option<RenderSlot>,
+    heading: Option<Modifier>,
 ) {
     let own = Folds::remember([]);
     let folds = use_context::<Kept>()
         .and_then(|kept| kept.get().0)
         .unwrap_or(own);
-    remember_with_key(name.clone(), || Shown::new(folds.clone(), name.clone()));
-    let open = !folds.holds(&name);
+    let counted = kept.is_none();
+    remember_with_key((name.clone(), counted), || {
+        counted.then(|| Shown::new(folds.clone(), name.clone()))
+    });
+    let open = kept.unwrap_or_else(|| !folds.holds(&name));
     let source = remember(InteractionState::new);
     let over = remember(InteractionState::new);
     let pointed = over.with(InteractionState::is_hovered);
@@ -172,6 +191,7 @@ fn foldable(
         words.unfold(&name)
     };
     let summary = summary.unwrap_or_default();
+    let heading = heading.unwrap_or_default();
     column()
         .modifier(modifier.unwrap_or_default().fill_max_width())
         .children(move || {
@@ -182,10 +202,15 @@ fn foldable(
             let stands = Modifier::new()
                 .fill_max_width()
                 .padding(Padding::new(Dp::ZERO, Dp(above), Dp::ZERO, Dp::ZERO))
+                .then(heading.clone())
                 .hoverable(over, true)
                 .size_in(None, None, Some(least), None);
             let pressed = pressable(stands, look, move || {
-                if keyboard_modifiers().alt_key() {
+                if kept.is_some() {
+                    if let Some(on_fold) = on_fold {
+                        on_fold.call(!open);
+                    }
+                } else if keyboard_modifiers().alt_key() {
                     folds.fold_all(open);
                 } else {
                     folds.fold(&called, open);
@@ -206,6 +231,9 @@ fn foldable(
                     if let Some(symbol) = symbol {
                         fold_arrow(open);
                         icon(symbol).size(Dp(14.0)).tint(quiet);
+                    }
+                    if let Some(lead) = lead {
+                        lead.render();
                     }
                     let (style, color) = if sub {
                         (types.caption, quiet)

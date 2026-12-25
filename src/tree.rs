@@ -1,12 +1,18 @@
 //! The tree of a model, a scene or files.
 
-use std::{cell::RefCell, collections::HashSet, hash::Hash, rc::Rc, time::Duration};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    rc::Rc,
+    time::Duration,
+};
 
 use compost_components::md3::{lazy_list::LazyListState, theme::TextStyle};
 use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
 use compost_ui::{
-    DownRequirement, PointerEventPass, PressKeyEventType, PxPosition,
-    modifier::FocusModifierExt as _, time::Instant,
+    CursorEventContent, DownRequirement, MOUSE_POINTER_ID, PointerEventPass, PressKeyEventType,
+    PxPosition, modifier::FocusModifierExt as _, time::Instant,
 };
 
 use crate::{
@@ -16,7 +22,8 @@ use crate::{
     item_list::{eye, row_arrow},
     kit::*,
     press::DOUBLE_TAP,
-    reorder_list,
+    reorder_list::ordered_rows,
+    reveal,
 };
 
 /// A row of a [`tree`], as it stands now: a program gives only the rows that no folded one hides, from the top.
@@ -46,6 +53,8 @@ pub struct TreeItem<K> {
     pub troubled: bool,
     /// What it is besides, after its name, in this order: linked, locked, imported.
     pub marks: Vec<Symbol>,
+    /// What to call a thing that is only being made, whose row stands where it will be: seen while its name is typed.
+    pub asks: String,
 }
 
 impl<K> TreeItem<K> {
@@ -64,6 +73,7 @@ impl<K> TreeItem<K> {
             wrong: String::new(),
             troubled: false,
             marks: Vec::new(),
+            asks: String::new(),
         }
     }
 
@@ -126,6 +136,12 @@ impl<K> TreeItem<K> {
         self.marks = marks;
         self
     }
+
+    /// What to call a thing that is only being made.
+    pub fn asks(mut self, asks: impl Into<String>) -> Self {
+        self.asks = asks.into();
+        self
+    }
 }
 
 /// What a tree does for its rows.
@@ -135,23 +151,37 @@ struct Does<K: Eq + Hash + 'static> {
     on_open: CallbackWith<(K, bool)>,
     on_enter: CallbackWith<K>,
     on_rename: Option<CallbackWith<(K, String)>>,
+    on_press: Option<CallbackWith<K>>,
     on_preview: Option<CallbackWith<K>>,
     on_hide: CallbackWith<(HashSet<K>, bool)>,
     on_light: CallbackWith<Option<K>>,
     menu: Option<CallbackWith<K, Vec<MenuEntry>>>,
     files: bool,
+    on_naming: Option<CallbackWith<Option<K>>>,
+    naming: Option<K>,
 }
 
 /// Where a tree is now.
-#[derive(Clone, PartialEq)]
-struct Now<K: Eq + Hash> {
+#[derive(Clone)]
+struct Now<K> {
     items: Rc<[TreeItem<K>]>,
     chosen: HashSet<K>,
+    /// Made only as something is chosen or done: drawing a long list's rows needs none.
+    places: Rc<OnceCell<HashMap<K, usize>>>,
+}
+
+impl<K: Eq + Hash> PartialEq for Now<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.items == other.items && self.chosen == other.chosen
+    }
 }
 
 impl<K: Clone + Eq + Hash> Now<K> {
     fn at(&self, key: &K) -> Option<usize> {
-        self.items.iter().position(|item| item.key == *key)
+        let all = || self.items.iter().enumerate();
+        let places =
+            (self.places).get_or_init(|| all().map(|(at, it)| (it.key.clone(), at)).collect());
+        places.get(key).copied()
     }
 
     /// The row the one at `at` lies in.
@@ -173,7 +203,11 @@ struct Walk<K: Eq + Hash + 'static> {
     keys: State<FocusRequester>,
     from: State<Option<K>>,
     cursor: State<Option<K>>,
-    renamed: State<Option<K>>,
+    begun: State<Option<K>>,
+    /// What is chosen, in the order it was, as far as it was chosen here.
+    ordered: State<Rc<RefCell<Vec<K>>>>,
+    /// Whether the pointer chose last: what it is on moves no further than it must, or a second press falls beside it.
+    pointed: State<bool>,
     /// Eyes the pointer goes down over with its button held all become as the first did.
     sweeping: State<Option<bool>>,
     jump: State<Rc<RefCell<Jump>>>,
@@ -198,22 +232,57 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
         self.does.get()
     }
 
+    /// Whose name is being typed.
+    fn renamed(self) -> Option<K> {
+        let (told, naming) =
+            (self.does).with(|does| (does.on_naming.is_some(), does.naming.clone()));
+        if told { naming } else { self.begun.get() }
+    }
+
+    fn name(self, key: Option<K>) {
+        match self.does().on_naming {
+            Some(on_naming) => on_naming.call(key),
+            None => self.begun.set(key),
+        }
+    }
+
+    /// What is chosen, the latest last; from the top where that was not chosen here.
+    fn in_order(self) -> Vec<K> {
+        let ordered = self.ordered.get();
+        let ordered = ordered.borrow();
+        self.now.with(|now| {
+            let held = |key: &K| now.chosen.contains(key);
+            if ordered.len() == now.chosen.len() && ordered.iter().all(held) {
+                return ordered.clone();
+            }
+            let keys = now.items.iter().map(|item| &item.key);
+            keys.filter(|key| held(key)).cloned().collect()
+        })
+    }
+
     fn press(self, key: K, adds: bool, runs: bool) {
         let now = self.now.get();
         self.cursor.set(Some(key.clone()));
-        let mut chosen = HashSet::new();
-        if adds {
-            chosen.clone_from(&now.chosen);
-        }
+        let mut ordered = if adds { self.in_order() } else { Vec::new() };
+        let mut chosen: HashSet<K> = ordered.iter().cloned().collect();
+        let mut add = |key: &K| {
+            if chosen.insert(key.clone()) {
+                ordered.push(key.clone());
+            }
+        };
         if runs {
             let from = self.from.get().unwrap_or_else(|| key.clone());
             let from = now.at(&from).unwrap_or(0);
             let to = now.at(&key).unwrap_or(0);
             let run = &now.items[from.min(to)..=from.max(to)];
-            chosen.extend(run.iter().map(|item| item.key.clone()));
-        } else if !(adds && chosen.remove(&key)) {
-            chosen.insert(key.clone());
+            run.iter().for_each(|item| add(&item.key));
+        } else if adds && now.chosen.contains(&key) {
+            chosen.remove(&key);
+            ordered.retain(|one| *one != key);
+        } else {
+            add(&key);
         }
+        *self.ordered.get().borrow_mut() = ordered;
         self.does().on_choose.call(chosen);
         if !runs {
             self.from.set(Some(key));
@@ -226,13 +295,14 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
             now.items.get(to.min(last)).map(|item| item.key.clone())
         });
         if let Some(key) = key {
+            self.pointed.set(false);
             self.press(key, false, extends);
         }
     }
 
     fn hears(self, event: &KeyEvent) -> bool {
         let now = self.now.get();
-        if !event.is_key_down() || self.renamed.with(Option::is_some) || now.items.is_empty() {
+        if !event.is_key_down() || self.renamed().is_some() || now.items.is_empty() {
             return false;
         }
         let does = self.does();
@@ -269,8 +339,8 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
                         None => {}
                     },
                     Some(NamedKey::Enter) => does.on_enter.call(own),
-                    Some(NamedKey::F2) if does.on_rename.is_some() => {
-                        self.renamed.set(Some(own));
+                    Some(NamedKey::F2) if does.on_rename.is_some() && does.on_naming.is_none() => {
+                        self.name(Some(own));
                     }
                     _ => return self.jumps(event, &now, at),
                 }
@@ -341,6 +411,7 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
 /// - `on_open` — takes which is to be opened or folded.
 /// - `on_enter` — edits a row, on Enter or a double press.
 /// - `on_rename` — takes a row's new name; without it none is renamed.
+/// - `on_press` — hears a press without Ctrl or Shift besides, as in a tree of files, where one opens what it falls on.
 /// - `on_preview` — shows a row in full, on Space.
 /// - `on_hide` — takes which are to be hidden or shown.
 /// - `on_move` — puts rows in another place, by dragging.
@@ -351,6 +422,9 @@ impl<K: Clone + Eq + Hash + 'static> Walk<K> {
 /// - `menu` — what else can be done with a row.
 /// - `files` — whether they are files, which keep their ending when renamed.
 /// - `lazy` — given, the tree scrolls itself, for a long one.
+/// - `on_naming` — given, the program says whose name is being typed, as from a menu or for a thing it is making, and its
+///   own keys begin it, not F2. It is told of the row to name next, or none where there is none.
+/// - `naming` — whose name is being typed, for a program that says so.
 #[compost]
 pub fn tree<K: Clone + Eq + Hash + 'static>(
     items: Vec<TreeItem<K>>,
@@ -360,6 +434,7 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
     on_open: Option<CallbackWith<(K, bool)>>,
     on_enter: Option<CallbackWith<K>>,
     on_rename: Option<CallbackWith<(K, String)>>,
+    on_press: Option<CallbackWith<K>>,
     on_preview: Option<CallbackWith<K>>,
     on_hide: Option<CallbackWith<(HashSet<K>, bool)>>,
     on_move: Option<CallbackWith<Moved<K>>>,
@@ -370,10 +445,13 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
     menu: Option<CallbackWith<K, Vec<MenuEntry>>>,
     files: Option<bool>,
     lazy: Option<LazyListState>,
+    on_naming: Option<CallbackWith<Option<K>>>,
+    naming: Option<Shared<K>>,
 ) {
     let now = Now {
         items: items.into(),
         chosen,
+        places: Rc::default(),
     };
     let on_open = on_open.unwrap_or_else(CallbackWith::default_value);
     let does = Does {
@@ -381,11 +459,14 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
         on_open,
         on_enter: on_enter.unwrap_or_else(CallbackWith::default_value),
         on_rename,
+        on_press,
         on_preview,
         on_hide: on_hide.unwrap_or_else(CallbackWith::default_value),
         on_light: on_light.unwrap_or_else(CallbackWith::default_value),
         menu,
         files: files.unwrap_or(false),
+        on_naming,
+        naming: naming.and_then(Shared::same),
     };
     let walk = Walk {
         now: remember(|| now.clone()),
@@ -393,26 +474,30 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
         keys: remember(FocusRequester::new),
         from: remember(|| None),
         cursor: remember(|| None),
-        renamed: remember(|| None),
+        begun: remember(|| None),
+        ordered: remember(Rc::default),
+        pointed: remember(|| false),
         sweeping: remember(|| None),
         jump: remember(Rc::default),
     };
     walk.now.set_if_changed(now.clone());
     walk.does.set_if_changed(does);
-    // What is chosen elsewhere scrolls into view here.
-    let seen = (now.items.iter()).rposition(|item| now.chosen.contains(&item.key));
-    launch(seen.filter(|_| lazy.is_some()), async move {
-        let (Some(lazy), Some(at)) = (lazy, seen) else {
-            return;
-        };
-        let shown = lazy.visible_items();
-        let whole = shown.iter().any(|it| {
-            it.index == at && it.offset >= 0.0 && it.offset + it.size <= lazy.viewport_end_offset()
+    if let Some(lazy) = lazy {
+        let place = move |key: Option<K>| walk.now.with(|now| key.and_then(|key| now.at(&key)));
+        // What is chosen elsewhere scrolls into view here, and so does the row whose name is asked for.
+        launch(turns_of(&now.chosen), async move {
+            if let Some(at) = place(walk.in_order().pop()) {
+                reveal(lazy, at, !walk.pointed.get());
+            }
         });
-        if !shown.is_empty() && !whole {
-            lazy.animate_scroll_to_item(at.saturating_sub(shown.len() / 2));
-        }
-    });
+        let renamed = walk.renamed();
+        let at = place(renamed.clone());
+        launch((renamed, at), async move {
+            if let Some(at) = at {
+                reveal(lazy, at, true);
+            }
+        });
+    }
     let keys = walk.keys.get();
     let clears = CallbackWith::new(move |_: PxPosition| {
         keys.request_focus();
@@ -448,9 +533,25 @@ pub fn tree<K: Clone + Eq + Hash + 'static>(
     let indent = Ditto::sizes().indent.0;
     boxed().modifier(stands).children(move || {
         let lit = lit.clone();
-        reorder_list(rows.clone(), move |key: K| {
-            let lights = lit.as_ref() == Some(&key);
-            tree_row(walk, key, lights);
+        ordered_rows(rows.clone(), move |(at, key): (usize, K)| {
+            let renaming = walk.renamed().as_ref() == Some(&key);
+            let found = walk.now.with(|now| {
+                let chosen = |at: Option<usize>| {
+                    let item = at.and_then(|at| now.items.get(at));
+                    item.is_some_and(|item| now.chosen.contains(&item.key))
+                };
+                let standing = Standing {
+                    chosen: now.chosen.contains(&key),
+                    joins: [chosen(at.checked_sub(1)), chosen(Some(at + 1))],
+                    lit: lit.as_ref() == Some(&key),
+                    renaming,
+                    carried: on_move.is_some(),
+                };
+                Some((now.items.get(at)?.clone(), standing))
+            });
+            if let Some((item, standing)) = found {
+                tree_row(walk, item, standing);
+            }
         })
         .on_move_optional(on_move)
         .modifier(Modifier::new().fill_max_width())
@@ -523,54 +624,50 @@ impl Jump {
     }
 }
 
+/// How a row stands among the others.
+#[derive(Clone, Copy, PartialEq)]
+struct Standing {
+    chosen: bool,
+    /// Whether the rows above and below are chosen too.
+    joins: [bool; 2],
+    lit: bool,
+    renaming: bool,
+    /// Whether rows can be dragged.
+    carried: bool,
+}
+
 #[compost]
-fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
-    let now = walk.now.get();
-    let Some(at) = now.at(&own) else { return };
-    let source = remember(InteractionState::new);
-    let hovered = source.with(InteractionState::is_hovered);
-    let told = remember(|| false);
-    let row = own.clone();
-    launch(hovered, async move {
-        if hovered || told.get() {
-            walk.does().on_light.call(hovered.then_some(row));
-        }
-        told.set_if_changed(hovered);
-    });
-    let is_chosen = |at: Option<usize>| {
-        let item = at.and_then(|at| now.items.get(at));
-        item.is_some_and(|item| now.chosen.contains(&item.key))
-    };
-    let chosen = is_chosen(Some(at));
+fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, item: TreeItem<K>, standing: Standing) {
+    let Standing {
+        chosen,
+        joins,
+        lit,
+        carried,
+        ..
+    } = standing;
+    let hovered = remember(|| false);
     let round = Ditto::sizes().field_radius;
     // Chosen rows one under another are one block.
-    let end = |joins: bool| if chosen && joins { Dp(2.0) } else { round };
-    let (top, foot) = (
-        end(is_chosen(at.checked_sub(1))),
-        end(is_chosen(Some(at + 1))),
-    );
+    let [top, foot] = joins.map(|joins| if chosen && joins { Dp(2.0) } else { round });
     let colors = Ditto::colors();
-    let ground = if chosen {
-        colors.secondary_container
-    } else if hovered || lit {
-        colors.state_hover
-    } else {
-        Color::TRANSPARENT
-    };
-    let (chooses, enters, menus) = (own.clone(), own.clone(), own.clone());
+    let own = item.key.clone();
+    let (chooses, enters, menus) = (own.clone(), own.clone(), own);
     let look = SemanticsArgs {
         role: Some(Role::Button),
         selected: Some(chosen),
         ..SemanticsArgs::default()
     };
-    let stands = Modifier::new()
-        .fill_max_width()
-        .semantics(look)
-        .hoverable(source, true)
-        .clip_shape(corners([top, top, foot, foot]))
-        .background(ground);
+    let mut stands = Modifier::new().fill_max_width().semantics(look);
+    if chosen || hovered.get() || lit {
+        let ground = if chosen {
+            colors.secondary_container
+        } else {
+            colors.state_hover
+        };
+        stands = stands.background_with_shape(ground, corners([top, top, foot, foot]));
+    }
     let taking = stands
-        .pointer_input_once(move |scope| {
+        .pointer_input(carried, move |scope| {
             let chooses = chooses.clone();
             async move {
                 let mut scope = scope;
@@ -578,16 +675,25 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
                     .await_each_gesture(move |mut scope| {
                         let chooses = chooses.clone();
                         async move {
-                            let (pass, left) =
-                                (PointerEventPass::Main, Some(PressKeyEventType::Left));
+                            let pass = PointerEventPass::Main;
                             let unconsumed = DownRequirement::Unconsumed;
-                            let Some(down) = scope.await_first_down(pass, left, unconsumed).await
+                            let Some(mut down) =
+                                scope.await_first_down(pass, None, unconsumed).await
                             else {
                                 return;
                             };
+                            let mouse = down.change.pointer_id == MOUSE_POINTER_ID;
+                            let left = CursorEventContent::Pressed(PressKeyEventType::Left);
+                            if mouse && down.change.content != left {
+                                return;
+                            }
                             let held = down.key_modifiers;
-                            // Chosen as it is let go, so that dragging one of many takes them all.
-                            loop {
+                            // Chosen as it is let go, so that dragging one of many takes them all, or a finger scrolls;
+                            // at once where a press can become neither.
+                            if mouse && !carried {
+                                down.consume();
+                            }
+                            while carried || !mouse {
                                 let mut event = scope.await_pointer_event(pass).await;
                                 if event.is_cancelled() || event.is_consumed() {
                                     return;
@@ -598,8 +704,14 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
                                 }
                             }
                             walk.keys.get().request_focus();
+                            walk.pointed.set(true);
                             let adds = held.control_key() || held.super_key();
-                            walk.press(chooses.clone(), adds, held.shift_key());
+                            let runs = held.shift_key();
+                            walk.press(chooses.clone(), adds, runs);
+                            let on_press = walk.does().on_press.filter(|_| !adds && !runs);
+                            if let Some(on_press) = on_press {
+                                on_press.call(chooses);
+                            }
                         }
                     })
                     .await
@@ -608,20 +720,29 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
         .pointer_input_once(move |mut scope| {
             let enters = enters.clone();
             async move {
-                // Two presses soon after one another; the first has chosen already.
+                // Whether the pointer is on it, and two presses soon after one another; the first has chosen already.
                 let mut last = None::<Instant>;
                 loop {
                     let event = scope.await_pointer_event(PointerEventPass::Initial).await;
                     if event.is_cancelled() {
                         return;
                     }
+                    if event.is_enter() || event.is_exit() {
+                        hovered.set_if_changed(event.is_enter());
+                        let on = event.is_enter().then(|| enters.clone());
+                        walk.does().on_light.call(on);
+                    }
+                    let Some(press) = event.changes.first() else {
+                        continue;
+                    };
+                    let mouse = press.pointer_id == MOUSE_POINTER_ID;
                     if !event.is_press()
                         || !event.is_pointer_inside()
-                        || event.is_pressed(PressKeyEventType::Right)
+                        || mouse && !event.is_pressed(PressKeyEventType::Left)
                     {
                         continue;
                     }
-                    let time = event.changes[0].timestamp;
+                    let time = press.timestamp;
                     if last.is_some_and(|last| time - last < DOUBLE_TAP) {
                         last = None;
                         walk.does().on_enter.call(enters.clone());
@@ -631,7 +752,6 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
                 }
             }
         });
-    let item = now.items[at].clone();
     context_menu(
         move || {
             // The menu speaks of what is chosen, so a right press outside it chooses first.
@@ -644,7 +764,7 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
         move || {
             let item = item.clone();
             column().modifier(taking.clone()).children(move || {
-                tree_line(walk, item.clone(), chosen, hovered);
+                tree_line(walk, item.clone(), standing, hovered.get());
                 if !item.wrong.is_empty() {
                     let left = 48.0 + Ditto::sizes().indent.0 * item.level as f64;
                     text(item.wrong.clone())
@@ -667,9 +787,10 @@ fn tree_row<K: Clone + Eq + Hash + 'static>(walk: Walk<K>, own: K, lit: bool) {
 fn tree_line<K: Clone + Eq + Hash + 'static>(
     walk: Walk<K>,
     item: TreeItem<K>,
-    chosen: bool,
+    standing: Standing,
     hovered: bool,
 ) {
+    let chosen = standing.chosen;
     let sizes = Ditto::sizes();
     let left = 6.0 + sizes.indent.0 * item.level as f64;
     row()
@@ -710,7 +831,7 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
                     .size(Dp(if Ditto::touch() { 24.0 } else { 16.0 }))
                     .tint(item.color.unwrap_or(plain));
             }
-            tree_name(walk, item.clone(), ink, chosen);
+            tree_name(walk, item.clone(), ink, standing);
             if !item.wrong.is_empty() {
                 icon(DittoIcons::ERROR)
                     .size(sizes.small_icon)
@@ -727,17 +848,15 @@ fn tree_name<K: Clone + Eq + Hash + 'static>(
     walk: Walk<K>,
     item: TreeItem<K>,
     ink: Color,
-    chosen: bool,
+    standing: Standing,
 ) {
     row()
         .modifier(Modifier::new().weight(1.0))
         .item_spacing(Dp(4.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
-            let renaming = walk
-                .renamed
-                .with(|renamed| renamed.as_ref() == Some(&item.key));
-            if renaming {
+            if standing.renaming {
+                let asks = !item.asks.is_empty();
                 let (own, ended) = (item.key.clone(), item.key.clone());
                 inline_edit(
                     item.name.clone(),
@@ -748,18 +867,22 @@ fn tree_name<K: Clone + Eq + Hash + 'static>(
                     },
                     move |next| {
                         let after = walk.now.with(|now| {
-                            let at = now.at(&ended).filter(|_| next)?;
+                            let at = now.at(&ended).filter(|_| next && !asks)?;
                             now.items.get(at + 1).map(|item| item.key.clone())
                         });
-                        walk.renamed.set(after.clone());
-                        match after {
-                            Some(after) => walk.press(after, false, false),
-                            None => walk.keys.get().request_focus(),
+                        if let Some(after) = &after {
+                            walk.press(after.clone(), false, false);
+                        }
+                        let ends = after.is_none();
+                        walk.name(after);
+                        if ends {
+                            walk.keys.get().request_focus();
                         }
                     },
                 )
                 .modifier(Modifier::new().weight(1.0))
-                .file(walk.does.with(|does| does.files));
+                .file(walk.does.with(|does| does.files) && item.open.is_none())
+                .placeholder(item.asks.clone());
                 return;
             }
             // The name takes what it needs before the detail gets any.
@@ -774,20 +897,21 @@ fn tree_name<K: Clone + Eq + Hash + 'static>(
             if item.troubled {
                 dot(Tone::Failed);
             }
-            let detail = item.detail.clone();
+            let (detail, chosen) = (item.detail.clone(), standing.chosen);
+            if detail.is_empty() {
+                return;
+            }
             boxed()
                 .modifier(Modifier::new().weight(1.0))
                 .alignment(Alignment::CenterEnd)
                 .children(move || {
-                    if !detail.is_empty() {
-                        text(detail.clone())
-                            .style(Ditto::types().caption)
-                            .color(if chosen {
-                                ink
-                            } else {
-                                Ditto::colors().on_surface_variant
-                            });
-                    }
+                    text(detail.clone())
+                        .style(Ditto::types().caption)
+                        .color(if chosen {
+                            ink
+                        } else {
+                            Ditto::colors().on_surface_variant
+                        });
                 });
         });
 }

@@ -51,19 +51,7 @@ pub fn panel(
     menu: Option<CallbackWith<(), Vec<MenuEntry>>>,
     scrolls: Option<bool>,
 ) {
-    let heading = move || {
-        if let Some(symbol) = icon {
-            crate::icon(symbol)
-                .modifier(Modifier::new().padding(Padding::new(
-                    Dp::ZERO,
-                    Dp::ZERO,
-                    Dp(6.0),
-                    Dp::ZERO,
-                )))
-                .size(Ditto::sizes().small_icon);
-        }
-        panel_title(title.clone(), Modifier::new().weight(1.0));
-    };
+    let heading = move || heading_words(title.clone(), icon);
     panel_frame(heading, move || content.render())
         .modifier(modifier.unwrap_or_default())
         .docked_optional(docked)
@@ -90,6 +78,64 @@ pub(crate) fn panel_title(title: String, modifier: Modifier, quiet: Option<bool>
 /// How high a panel's heading is.
 pub(crate) fn heading_height() -> Dp {
     Dp(if Ditto::touch() { 48.0 } else { 36.0 })
+}
+
+/// # panel_heading
+///
+/// The heading of a [`panel`] alone, for a place whose program lays out what is under it: a pane, a window of a panel's
+/// own.
+///
+/// ## Parameters
+///
+/// - `title` — what it is.
+/// - `modifier` — layout around it.
+/// - `icon` — a picture before its title.
+/// - `menu` — whatever it can do, on a right press.
+/// - `actions` — at most two small icon buttons.
+#[compost]
+pub fn panel_heading(
+    #[prop(into)] title: String,
+    modifier: Option<Modifier>,
+    icon: Option<Symbol>,
+    menu: Option<CallbackWith<(), Vec<MenuEntry>>>,
+    actions: Option<RenderSlot>,
+) {
+    let entries = move || menu.map_or_else(Vec::new, |menu| menu.call(()));
+    context_menu(entries, move || {
+        let title = title.clone();
+        row()
+            .modifier(
+                Modifier::new()
+                    .fill_max_width()
+                    .height(heading_height())
+                    .padding(Padding::new(
+                        Ditto::sizes().padding,
+                        Dp::ZERO,
+                        Dp(4.0),
+                        Dp::ZERO,
+                    )),
+            )
+            .item_spacing(Dp(2.0))
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .children(move || {
+                heading_words(title.clone(), icon);
+                if let Some(actions) = actions {
+                    actions.render();
+                }
+            });
+    })
+    .modifier(modifier.unwrap_or_default());
+}
+
+/// The picture and the title of a heading.
+fn heading_words(title: String, icon: Option<Symbol>) {
+    if let Some(symbol) = icon {
+        let end = Padding::new(Dp::ZERO, Dp::ZERO, Dp(6.0), Dp::ZERO);
+        crate::icon(symbol)
+            .modifier(Modifier::new().padding(end))
+            .size(Ditto::sizes().small_icon);
+    }
+    panel_title(title, Modifier::new().weight(1.0));
 }
 
 /// A panel, `headed` being the gestures its heading has beyond folding.

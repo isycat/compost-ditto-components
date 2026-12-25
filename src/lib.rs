@@ -167,7 +167,7 @@ pub use notice_bar::{NoticeAction, Progress, notice_bar, progress_bar};
 pub use number_field::{Limits, number_field};
 pub use on_model_field::{OnModelKeys, on_model_field};
 pub use over_view::{Answer, heads_up, prompt, second_view, view_eye};
-pub use panel::{Edge, one_off_panel, panel, popover};
+pub use panel::{Edge, one_off_panel, panel, panel_heading, popover};
 pub use panel_area::{PanelPlaces, PanelSpec, panel_area};
 pub use parameters::{NamedIn, Parameters, with_parameters};
 pub use path_field::{Reference, path_field, reference_field};

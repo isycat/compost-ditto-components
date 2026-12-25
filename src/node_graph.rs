@@ -721,7 +721,7 @@ impl Board {
                 .filter(|(under, other)| *under != fixed && other.is_output() != output)
                 .map(|(under, _)| under);
             let why = (over.as_ref()).and_then(|over| self.refusal(&fixed, output, over));
-            self.held.set(Some(Held::Pulled {
+            self.held.set_if_changed(Some(Held::Pulled {
                 fixed: fixed.clone(),
                 output,
                 off: off.clone(),
@@ -797,7 +797,7 @@ impl Board {
                     && self.actions.get().fits(&node.key, wire)
             };
             let wires = self.wires.get();
-            self.held.set(Some(Held::Moved {
+            self.held.set_if_changed(Some(Held::Moved {
                 nodes: nodes.clone(),
                 by,
                 out,
@@ -843,7 +843,7 @@ impl Board {
     async fn sweep(self, down: Down, escapes: Escapes, cuts: bool, more: bool) {
         let from = down.at;
         let each = |at: PxPosition, _: &PointerEvent| {
-            self.held.set(Some(if cuts {
+            self.held.set_if_changed(Some(if cuts {
                 Held::Cutting(from, at)
             } else {
                 Held::Boxed(from, at)

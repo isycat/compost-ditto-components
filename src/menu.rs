@@ -489,17 +489,10 @@ pub fn menu_choices(
         .collect();
     let at = lit.and_then(|lit| items.get(lit).copied());
     let row = Ditto::sizes().menu_row;
-    let changed = remember(|| (Vec::new(), 0_u32));
-    if !changed.with(|(before, _)| *before == entries) {
-        changed.with_mut(|(before, count)| {
-            before.clone_from(&entries);
-            *count += 1;
-        });
-    }
     // Kept for new entries: one that stands where another did is not told of its place again.
     let places = remember(Places::default).get();
     let stand = places.clone();
-    launch((changed.with(|(_, count)| *count), at), async move {
+    launch((turns_of(&entries), at), async move {
         let Some(at) = at else { return };
         with_frame_time(|_| ()).await;
         let from = stand.0.borrow().get(&at).copied().unwrap_or(0.0);

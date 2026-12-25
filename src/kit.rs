@@ -121,3 +121,16 @@ pub(crate) fn latest<T: Clone + 'static>(now: T) -> Latest<T> {
     *kept.get().borrow_mut() = now;
     Latest(kept)
 }
+
+/// How often `now` has become another, for what starts again as it does.
+pub(crate) fn turns_of<T: Clone + PartialEq + 'static>(now: &T) -> u32 {
+    let given = now.clone();
+    let kept = remember(|| (given, 0_u32));
+    if !kept.with(|(before, _)| before == now) {
+        kept.with_mut(|(before, turns)| {
+            before.clone_from(now);
+            *turns += 1;
+        });
+    }
+    kept.with(|(_, turns)| *turns)
+}

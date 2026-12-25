@@ -224,3 +224,109 @@ fn the_lane_of_a_scrollbar_goes_where_it_is_pressed() {
     let (first, last) = (shown[0].index, shown[shown.len() - 1].index);
     assert!(first > 80 && last == 99, "{first} {last}");
 }
+
+/// A plain press is told besides, at once where nothing can be dragged; one with Ctrl or another button is not.
+#[test]
+fn a_press_is_heard_once_and_only_without_ctrl_or_shift() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let chosen = remember(HashSet::new);
+        let items = [
+            ("a", "Alpha"),
+            ("b", "Beta"),
+            ("c", "Gamma"),
+            ("d", "Delta"),
+        ]
+        .map(|(key, name)| TreeItem::new(key, name));
+        let (presses, chooses) = (says.clone(), says.clone());
+        tree(
+            items.to_vec(),
+            chosen.get(),
+            move |now: HashSet<&'static str>| {
+                let mut names: Vec<_> = now.iter().copied().collect();
+                names.sort_unstable();
+                chooses(format!("chosen {}", names.join(" ")));
+                chosen.set(now);
+            },
+        )
+        .on_press(move |key| presses(format!("press {key}")));
+    });
+    let [x, y] = room.middle("Beta");
+    room.press(x, y);
+    assert_eq!(*heard.borrow(), ["chosen b", "press b"]);
+    room.let_go(x, y);
+    room.key(NamedKey::ArrowDown);
+    room.holding(ModifiersState::CONTROL, |room| room.click_on("Delta"));
+    room.click_with(compost_ui::PressKeyEventType::Middle, x, y);
+    assert_eq!(heard.borrow()[2..], ["chosen c", "chosen c d"]);
+}
+
+#[test]
+fn the_program_says_whose_name_is_typed() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let (chosen, naming) = (remember(HashSet::new), remember(|| None::<&'static str>));
+        *keeps.borrow_mut() = Some(naming);
+        let items = vec![
+            TreeItem::new("a", "Alpha").open(true),
+            TreeItem::new("new", "").level(1).asks("Name it"),
+            TreeItem::new("b", "Beta").level(1),
+        ];
+        let says = says.clone();
+        tree(items, chosen.get(), move |now| chosen.set(now))
+            .on_rename(move |(key, name)| says(format!("{key}={name}")))
+            .on_naming(move |next| naming.set(next))
+            .naming_optional(naming.get().map(Shared::Same))
+            .files(true);
+    });
+    let naming = kept.borrow().expect("a state");
+    let mut names = |naming: State<Option<&'static str>>, room: &mut Room| {
+        naming.set(Some("new"));
+        room.ui.frames(3);
+    };
+    room.click_on("Beta");
+    room.key(NamedKey::F2);
+    assert_eq!(naming.get(), None);
+    names(naming, &mut room);
+    assert!(room.says("Name it"));
+    room.typed("Iota");
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["new=Iota"]);
+    assert_eq!(naming.get(), None);
+    names(naming, &mut room);
+    room.key(NamedKey::Escape);
+    assert_eq!(naming.get(), None);
+    assert_eq!(heard.borrow().len(), 1);
+}
+
+#[test]
+fn a_row_cut_off_at_the_edge_comes_in_by_what_is_missing() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let mut room = Room::of(move || {
+        let list = remember_lazy_list_state();
+        *keeps.borrow_mut() = Some(list);
+        boxed()
+            .modifier(Modifier::new().height(Dp(280.0)))
+            .children(move || {
+                let chosen = remember(HashSet::new);
+                let rows = (0..100).map(|at| TreeItem::new(at, format!("Row {at}")));
+                tree(rows.collect(), chosen.get(), move |now| chosen.set(now)).lazy(list);
+            });
+    });
+    let list = kept.borrow().expect("a list");
+    let scrolled = || {
+        let first = &list.visible_items()[0];
+        first.index as f32 * 29.0 - first.offset
+    };
+    // Ten rows and gaps are 290 high: the tenth lacks its last 9.
+    room.click(100.0, 270.0);
+    room.wait(16);
+    assert_eq!(scrolled(), 9.0);
+    // By the keys the next is 28 and a gap further down, and clear of a fade of 40.
+    room.key(NamedKey::ArrowDown);
+    room.wait(16);
+    assert_eq!(scrolled(), 9.0 + 29.0 + 40.0);
+}

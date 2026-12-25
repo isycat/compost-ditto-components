@@ -205,6 +205,33 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
     on_rest: Option<CallbackWith<K>>,
     lazy: Option<LazyListState>,
 ) {
+    ordered_rows(rows, move |(_, key): (usize, K)| row.call(key))
+        .on_move_optional(on_move)
+        .modifier_optional(modifier)
+        .chosen_optional(chosen)
+        .gap_optional(gap)
+        .indent_optional(indent)
+        .into_rows_optional(into_rows)
+        .refuses_optional(refuses)
+        .on_rest_optional(on_rest)
+        .lazy_optional(lazy);
+}
+
+/// [`reorder_list`], whose `row` is told its place besides, so that a long list's need not be looked for.
+#[compost]
+pub(crate) fn ordered_rows<K: Clone + Eq + Hash + 'static>(
+    rows: Vec<K>,
+    row: CallbackWith<(usize, K)>,
+    on_move: Option<CallbackWith<Moved<K>>>,
+    modifier: Option<Modifier>,
+    chosen: Option<Vec<K>>,
+    gap: Option<Dp>,
+    indent: Option<CallbackWith<K, Dp>>,
+    into_rows: Option<bool>,
+    refuses: Option<CallbackWith<Moved<K>, Option<String>>>,
+    on_rest: Option<CallbackWith<K>>,
+    lazy: Option<LazyListState>,
+) {
     let gap = gap.unwrap_or(Dp(1.0));
     let stands = remember(Stands::<K>::default).get();
     let now = Asked {
@@ -283,9 +310,9 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
     });
     let line = Ditto::colors().primary;
     let (faces, over, here) = (stands.clone(), stands.clone(), stands.clone());
-    let face = CallbackWith::new(move |key: K| {
+    let face = CallbackWith::new(move |(at, key): (usize, K)| {
         row_face(faces.clone(), key.clone(), lifted, move || {
-            row.call(key.clone());
+            row.call((at, key.clone()));
         });
     });
     let modifier = modifier
@@ -307,21 +334,22 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
                 .items_with_key(
                     rows.len(),
                     move |at| keys[at].clone(),
-                    move |at| face.call(rows[at].clone()),
+                    move |at| face.call((at, rows[at].clone())),
                 );
         } else {
             column()
                 .modifier(Modifier::new().fill_max_width())
                 .item_spacing(gap)
                 .children(move || {
-                    for row in &rows {
-                        key(row.clone(), || face.call(row.clone()));
+                    for (at, row) in rows.iter().enumerate() {
+                        key(row.clone(), || face.call((at, row.clone())));
                     }
                 });
         }
         // Above everything, so no panel cuts it.
         if let Some(up) = lifted.get() {
             let offset = PxPosition::from_f32_xy(up.at.x.round(), up.at.y.round());
+            let place = asked.with(|asked| asked.rows.iter().position(|row| *row == up.by));
             popup(AlignedPopup::new(Alignment::TopStart, offset)).child(move || {
                 let (by, stood, count) = (up.by.clone(), up.stood, up.rows.len());
                 let refused = up.refused.clone().unwrap_or_default();
@@ -342,7 +370,9 @@ pub fn reorder_list<K: Clone + Eq + Hash + 'static>(
                                         .background(Ditto::colors().surface_bright),
                                 )
                                 .children(move || {
-                                    row.call(by.clone());
+                                    if let Some(place) = place {
+                                        row.call((place, by.clone()));
+                                    }
                                 });
                             if count > 1 {
                                 count_badge(count).modifier(
