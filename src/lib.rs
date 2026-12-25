@@ -45,6 +45,8 @@ mod jobs;
 mod key_field;
 mod keycap;
 mod kit;
+mod layers;
+mod lines;
 mod lit_word;
 mod loading_mark;
 mod menu;
@@ -121,14 +123,14 @@ pub use date_picker::{Days, DaysShortcut, date_field, date_picker, date_range_pi
 pub use day::Day;
 pub use diagrams::Diagrams;
 pub use dial::{Zero, dial};
-pub use dialog::{DialogWidth, dialog, dialog_frame, dialog_layer};
+pub use dialog::{DialogWidth, behind_popups, dialog, dialog_frame, dialog_layer};
 pub use dimension_text::dimension_text;
 pub use drawing::{DittoModifier, Elevation, Floating, card_content, floating_content, icon, text};
 pub use drop_target::{Dropped, DroppedFile, drop_target, drop_zone};
 pub use empty_state::empty_state;
 pub use escapes::Escapes;
 pub use field::{
-    EnterIn, Shared, field, match_score, matched, read_value, search_field, text_area,
+    EnterIn, Shared, area_frame, field, match_score, matched, read_value, search_field, text_area,
 };
 pub use file_browser::{
     Disk, FileBrowser, FileChoice, FileEntry, FileKind, FileOrder, FilePlace, Looked, Usual,
@@ -136,7 +138,8 @@ pub use file_browser::{
 pub use file_picker::{FileWork, file_picker};
 pub use file_types_bar::file_types_bar;
 pub use first_run::{BarFill, first_run};
-pub use fonts::DittoFonts;
+pub use fonts::{DittoFonts, SignFont, with_signs};
+pub use frame::field_button;
 pub use graph::{
     GraphLook, GraphNode, NodeRow, NodeWork, Socket, SocketKind, SocketLook, SocketShape, Wire,
 };
@@ -150,6 +153,7 @@ pub use jobs::{Job, JobState, jobs_list, jobs_sign};
 pub use key_field::{Shortcut, chord_of, key_field, key_name};
 pub use keycap::{key_sequence, keycap, keycaps};
 pub use kit::{Handler, Key};
+pub use layers::{Layers, with_layers};
 pub use loading_mark::{loading_mark, remember_loading};
 pub use menu::{MenuEntries, MenuEntry, MenuItem, context_menu, menu};
 pub use middle_scroll::{MiddleScroll, middle_scroll, middle_scroll_by};
@@ -163,7 +167,7 @@ pub use on_model_field::{OnModelKeys, on_model_field};
 pub use over_view::{Answer, heads_up, prompt, second_view, view_eye};
 pub use panel::{Edge, one_off_panel, panel, popover};
 pub use panel_area::{PanelPlaces, PanelSpec, panel_area};
-pub use parameters::{Parameters, with_parameters};
+pub use parameters::{NamedIn, Parameters, with_parameters};
 pub use path_field::{Reference, path_field, reference_field};
 pub use pick_field::{Pick, pick_field, picker_grid};
 pub use place::{Along, Side};
@@ -175,7 +179,7 @@ pub use quick_search::{SearchItem, SearchUse, quick_search};
 pub use reorder_list::{DropAt, DropSide, Moved, reorder_list};
 pub use rulers::{Guide, GuideActions, rulers};
 pub use rust_syntax::rust_syntax;
-pub use scroll_hints::{scroll_column, scroll_hints};
+pub use scroll_hints::{Hinted, ScrollKind, reveal, scroll_column, scroll_hints};
 pub use scrollbar::{ScrollMark, Scrolled, scrollbar};
 pub use section::{Folds, section, sub_section, with_folds};
 pub use select_field::{Pickable, select_field};
@@ -188,7 +192,9 @@ pub use start_page::{
 };
 pub use status_bubble::{Status, status_bubble};
 pub use status_line::{Fact, status_line};
-pub use suggestions::{Suggestion, Suggestions, suggestion_popup};
+pub use suggestions::{
+    Suggestion, Suggestions, suggestion_list, suggestion_popup, suggestion_popup_at,
+};
 pub use sums::{
     AnyMaths, Kind, Maths, Measure, Refusal, SumWords, Sums, Worked, with_maths, written_number,
 };
@@ -201,7 +207,7 @@ pub use thing_field::{ThingName, single_reference_field};
 pub use time_ruler::time_ruler;
 pub use timeline::{Moment, TimelineActions, TimelineLook, Track, timeline};
 pub use title_bar::{History, TitleWindow, title_bar};
-pub use tooltip::{rich_tooltip, tooltip};
+pub use tooltip::{rich_tooltip, tooltip, tooltip_of, tooltip_surface, tooltip_words};
 pub use tree::{TreeItem, tree};
 pub use view_cube::{Upright, view_cube};
 pub use words::{DittoWords, English};
@@ -225,6 +231,8 @@ mod gallery;
 mod graph_tests;
 #[cfg(test)]
 mod lists_tests;
+#[cfg(test)]
+mod offers_tests;
 #[cfg(test)]
 mod pads_tests;
 #[cfg(test)]

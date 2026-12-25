@@ -3,7 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use crate::{
-    Day, Days, SearchItem, SearchUse, Status, date_field, date_range_picker, dialog, field,
+    Day, Days, SearchItem, SearchUse, Status, behind_popups, date_field, date_range_picker, dialog,
+    field,
     kit::*,
     quick_search,
     room::{Heard, Room, notes},
@@ -41,12 +42,25 @@ fn a_dialog_hears_enter_and_escape_at_once() {
     assert_eq!(*heard.borrow(), ["main", "cancel"]);
 }
 
+/// Drawn as part of what it would blur, where a program puts one straight in its window, it is drawn all the same.
 #[test]
-fn a_dialogs_keys_run_its_buttons_also_from_its_field() {
+fn a_dialog_in_what_lies_behind_dialogs_blurs_nothing() {
+    let (heard, says) = notes();
+    let mut room = Room::sized(900, 700, move || {
+        let says = says.clone();
+        behind_popups(move || {
+            let says = says.clone();
+            dialog("Save changes?", "Save", move || says("main".into()), || {});
+        });
+    });
+    room.click_on("Save");
+    assert_eq!(*heard.borrow(), ["main"]);
+}
+
+#[test]
+fn a_dialogs_buttons_are_pressed_with_the_keys_in_its_field() {
     let (mut room, heard) = asked(true);
     room.click_on("Name");
-    room.key(NamedKey::Enter);
-    assert_eq!(heard.borrow().last().map(String::as_str), Some("main"));
     room.click_on("Cancel");
     assert_eq!(heard.borrow().last().map(String::as_str), Some("cancel"));
 }

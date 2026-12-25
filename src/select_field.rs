@@ -3,7 +3,6 @@
 use compost_foundation::modifier::ClickableArgs;
 use compost_ui::{
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
-    popup::popup,
     winit::window::CursorIcon,
 };
 
@@ -12,6 +11,7 @@ use crate::{
     field::{match_score, search_field, with_reason},
     frame::{Ring, field_frame},
     kit::*,
+    layers::layer,
     menu::menu_body,
     place::Beside,
 };
@@ -111,6 +111,7 @@ const MOST_UNSEARCHED: usize = 12;
 ///   without a choice.
 /// - `search` — what its search says is searched.
 /// - `actions` — stand last, after a line: New, Load from file….
+/// - `symbol` — stands before what is chosen, whichever it is, to say what it is a choice of.
 #[compost]
 pub fn select_field<T: Clone + PartialEq + 'static>(
     options: Vec<Pickable<T>>,
@@ -124,6 +125,7 @@ pub fn select_field<T: Clone + PartialEq + 'static>(
     on_preview: Option<CallbackWith<Option<T>>>,
     #[prop(into)] search: Option<String>,
     actions: Option<Vec<MenuItem>>,
+    symbol: Option<Symbol>,
 ) {
     let chosen = chosen.same();
     let at = chosen
@@ -169,7 +171,7 @@ pub fn select_field<T: Clone + PartialEq + 'static>(
         .modifier(modifier.unwrap_or_default())
         .enabled(enabled.unwrap_or(true))
         .error_optional(error)
-        .symbol_optional(now.as_ref().and_then(|now| now.icon))
+        .symbol_optional(symbol.or(now.as_ref().and_then(|now| now.icon)))
         .picture_optional(now.as_ref().and_then(|now| now.picture.clone()))
         .font_optional(now.as_ref().and_then(|now| now.font))
         .placeholder(placeholder.unwrap_or_default())
@@ -414,15 +416,14 @@ pub(crate) fn pressed_field(
             });
             if open.get() {
                 let opened = opened.clone();
-                popup(place)
-                    .isolate_keyboard_input(true)
-                    .on_dismiss_request(move || close.call())
-                    .child(move || {
-                        opened.call(Opened {
-                            width: Dp::from_pixels_f32(width.get()),
-                            close,
-                        });
+                layer(place, move || {
+                    opened.call(Opened {
+                        width: Dp::from_pixels_f32(width.get()),
+                        close,
                     });
+                })
+                .on_close(move || close.call())
+                .focusable(true);
             }
         });
     })

@@ -1,11 +1,9 @@
 //! What the program is busy with.
 
-use compost_ui::popup::popup;
-
 use crate::{
     Along, ButtonKind, Handler, IconSize, Progress, Side, Tone, badge::dot, button,
-    floating_content, icon_button, kit::*, place::Beside, progress_bar, scroll_column,
-    theme::SEMI_BOLD,
+    floating_content, icon_button, kit::*, layers::layer, place::Beside, progress_bar,
+    scroll_column, theme::SEMI_BOLD,
 };
 
 /// How a [`Job`] stands.
@@ -165,12 +163,14 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
                 });
             if open.get() {
                 let jobs = jobs.clone();
-                popup(Beside::new(Side::Above, Along::End, Dp(4.0).into()))
-                    .isolate_keyboard_input(true)
-                    .on_dismiss_request(move || open.set(false))
-                    .child(move || {
+                layer(
+                    Beside::new(Side::Above, Along::End, Dp(4.0).into()),
+                    move || {
                         jobs_list(jobs.clone());
-                    });
+                    },
+                )
+                .on_close(move || open.set(false))
+                .focusable(true);
             }
         });
 }

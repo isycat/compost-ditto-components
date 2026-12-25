@@ -3,23 +3,29 @@
 use std::{cell::Cell, rc::Rc};
 
 use compost_components::{
-    canvas::TextMeasurer,
+    canvas::{CanvasPaint, CanvasPath, DrawScope, TextMeasurer},
     md3::text_input::{DisplayTransformText, TextTransformation as _},
 };
 use compost_ui::{
-    CursorEventContent, DownRequirement, PointerEventPass, PressKeyEventType, PxPosition,
-    modifier::CursorModifierExt as _, pointer_input::PointerInputScope, winit::window::CursorIcon,
+    ComputedData, Constraint, CursorEventContent, DownRequirement, FocusState, LayoutModifier,
+    LayoutModifierChild, LayoutModifierInput, LayoutResult, MOUSE_POINTER_ID, MeasurementError,
+    PointerEventPass, PressKeyEventType, Px, PxPosition,
+    modifier::{CursorModifierExt as _, FocusModifierExt as _, ModifierCapabilityExt as _},
+    pointer_input::PointerInputScope,
+    winit::window::{CursorIcon, ImePurpose},
 };
 
 use crate::{
-    AnyMaths, Escapes, Handler, Measure, Shared,
+    AnyMaths, DittoColors, Escapes, Handler, Measure, Shared,
     field::with_reason,
-    frame::{Ring, field_button, field_frame},
+    frame::{FIELD_FILL, Ring, field_button, field_frame},
     kit::*,
+    lines::Lines,
+    press::OFF,
     sums::{Maths as _, Refusal, Worked, settled, written_number},
     theme::SEMI_BOLD,
     tooltip,
-    typed::{Chosen, Typing, UnitDrawn, after_rest, typed_text},
+    typed::{Chosen, Typing, UnitDrawn, after_rest, engages, typed_text, units_in},
 };
 
 /// Where a number stands between a least and a most: the field then fills from the left like a slider.
@@ -31,6 +37,8 @@ pub struct Limits {
     pub max: f64,
     /// Typing past them is allowed: they are where dragging goes, not where the number must stay.
     pub soft: bool,
+    /// Fills the field like a slider; without, the limits only hold the number.
+    pub fills: bool,
 }
 
 impl Limits {
@@ -40,6 +48,7 @@ impl Limits {
             min,
             max,
             soft: false,
+            fills: true,
         }
     }
 
@@ -49,6 +58,25 @@ impl Limits {
             min,
             max,
             soft: true,
+            fills: true,
+        }
+    }
+
+    /// They only hold the number, and the field does not fill.
+    pub const fn unfilled(self) -> Self {
+        Self {
+            fills: false,
+            ..self
+        }
+    }
+
+    /// How far `value` fills it.
+    pub(crate) fn filled(self, value: Option<f64>) -> f32 {
+        match value {
+            Some(value) if self.max > self.min => {
+                ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0) as f32
+            }
+            _ => 0.0,
         }
     }
 
@@ -89,6 +117,13 @@ impl Limits {
 /// - `enabled` — whether it can be changed.
 /// - `error` — what is wrong with the number that stands.
 /// - `on_blank` — takes a field left blank, where a number may be missing; elsewhere the old one comes back.
+/// - `on_back` — hears that a change shown live was thought better of, once the first value is back.
+/// - `on_space` — hears a space typed, which no plain number has: the key is then its surroundings' to use.
+/// - `fill` — how far it is filled, 0 to 1, where that is not straight between its limits, as a frequency's is not.
+/// - `say` — writes the number, where a program has a way of its own, as with a language's decimal mark.
+/// - `typed` — what is put there to type over, where `say` says the number in words.
+/// - `types` — whether it can be typed in; else a press sets it where it lands.
+/// - `on_enter` — Enter, once what is typed is kept: true where it was used.
 /// - `trail` — what stands at its end.
 #[compost]
 pub fn number_field(
@@ -112,6 +147,13 @@ pub fn number_field(
     enabled: Option<bool>,
     #[prop(into)] error: Option<String>,
     on_blank: Option<Callback>,
+    on_back: Option<Callback>,
+    on_space: Option<Callback>,
+    fill: Option<f32>,
+    say: Option<CallbackWith<f64, String>>,
+    #[prop(into)] typed: Option<String>,
+    types: Option<bool>,
+    on_enter: Option<CallbackWith<(), bool>>,
     trail: Option<RenderSlot>,
 ) {
     number_box(Typing::remember(), value, on_set, name)
@@ -132,6 +174,13 @@ pub fn number_field(
         .enabled_optional(enabled)
         .error_optional(error)
         .on_blank_optional(on_blank)
+        .on_back_optional(on_back)
+        .on_space_optional(on_space)
+        .fill_optional(fill)
+        .say_optional(say)
+        .typed_optional(typed)
+        .types_optional(types)
+        .on_enter_optional(on_enter)
         .trail_optional(trail);
 }
 
@@ -144,6 +193,8 @@ struct Now {
     per_pixel: f64,
     /// How much of the field's end belongs to the controls there.
     trailing: f32,
+    limits: Option<Limits>,
+    types: bool,
 }
 
 /// What a drag, the keys and the wheel do to the number.
@@ -199,6 +250,12 @@ pub(crate) fn number_box(
     on_enter: Option<CallbackWith<(), bool>>,
     on_escape: Option<Callback>,
     on_blank: Option<Callback>,
+    on_back: Option<Callback>,
+    on_space: Option<Callback>,
+    fill: Option<f32>,
+    say: Option<CallbackWith<f64, String>>,
+    #[prop(into)] typed: Option<String>,
+    types: Option<bool>,
     trail: Option<RenderSlot>,
 ) {
     let value = value.same();
@@ -213,7 +270,16 @@ pub(crate) fn number_box(
     let word = word.unwrap_or_default();
     let source = remember(InteractionState::new);
     let pointed = source.with(InteractionState::is_hovered);
-    let symbol = unit.as_ref().map_or("", Measure::symbol).to_owned();
+    let types = types.unwrap_or(true);
+    let symbol = unit
+        .as_ref()
+        .filter(|_| !(written || typed.is_some() && !typing.focused()))
+        .map_or("", Measure::symbol)
+        .to_owned();
+    let say = move |number: f64| match say {
+        Some(say) => say.call(number),
+        None => written_number(number, decimals),
+    };
     let behind_symbol = unit.as_ref().map(Measure::behind).unwrap_or_default();
 
     let dragged = remember(|| None::<f64>);
@@ -244,20 +310,32 @@ pub(crate) fn number_box(
     let back = Callback::new(move || {
         draft.set_if_changed(None);
         if let Some(first) = before.get() {
-            before.set(None);
             if let Some(on_live) = on_live {
                 on_live.call(first);
+            }
+            before.set(None);
+            if let Some(on_back) = on_back {
+                on_back.call();
             }
         }
     });
     let set = CallbackWith::new(move |(number, of): (f64, Option<String>)| {
+        // Shown live, the program has it already: it is still told that it is kept, or that it came to nothing.
+        let from = before.get();
         before.set_if_changed(None);
         draft.set_if_changed(None);
         let (latest, sum) = now.with(|now| (now.value, now.sum.clone()));
         if let Some(on_sum) = on_sum.filter(|_| of != sum) {
             on_sum.call(of.clone());
         }
-        if Some(number) != latest || of != sum {
+        if from == Some(number) && of == sum {
+            if let Some(on_live) = on_live {
+                on_live.call(number);
+            }
+            if let Some(on_back) = on_back {
+                on_back.call();
+            }
+        } else if Some(number) != latest || of != sum || from.is_some() {
             on_set.call(number);
         }
     });
@@ -272,9 +350,11 @@ pub(crate) fn number_box(
 
     let shown = dragged.get().or(value);
     let summed = sum.clone().filter(|_| dragged.get().is_none());
-    let text = summed.clone().unwrap_or_else(|| {
+    let put = typed.filter(|_| typing.focused());
+    let words = put.is_some();
+    let text = summed.clone().or(put).unwrap_or_else(|| {
         shown.map_or_else(String::new, |shown| {
-            let number = written_number(shown, decimals);
+            let number = say(shown);
             if written {
                 number + &behind_symbol
             } else {
@@ -295,8 +375,8 @@ pub(crate) fn number_box(
 
     // Dragging: across its own width where it has limits, else 4 dp a step.
     let per_pixel = match limits {
-        Some(limits) => (limits.max - limits.min) / f64::from(width.get()),
-        None => step / f64::from(Dp(4.0).to_pixels_f32()),
+        Some(limits) if limits.fills => (limits.max - limits.min) / f64::from(width.get()),
+        _ => step / f64::from(Dp(4.0).to_pixels_f32()),
     };
     now.set_if_changed(Now {
         value,
@@ -304,6 +384,8 @@ pub(crate) fn number_box(
         step,
         per_pixel,
         trailing: trailing.get(),
+        limits,
+        types,
     });
     let drags =
         enabled && value.is_some() && sum.as_ref().is_none_or(|sum| last_number(sum).is_some());
@@ -317,7 +399,7 @@ pub(crate) fn number_box(
     let result = summed
         .as_ref()
         .and(shown)
-        .map(|shown| written_number(shown, decimals) + &behind_symbol);
+        .map(|shown| say(shown) + &behind_symbol);
     // With no room for the sum and what it comes to, at rest it shows what it comes to alone, behind a small =.
     let room_for = remember(|| f32::INFINITY);
     let measurer = remember(TextMeasurer::default);
@@ -342,25 +424,95 @@ pub(crate) fn number_box(
     let had_sum = sum.is_some();
     let whole_sum = text.clone();
 
-    let draws = move || {
-        let mut sized =
-            Modifier::new()
-                .fill_max_width()
-                .on_layout_size_changed(move |size: PxSize| {
-                    let across = size.width.to_f32();
-                    width.set_if_changed(across.max(1.0));
-                });
-        if drags {
+    let fill = fill.or(limits
+        .filter(|limits| limits.fills)
+        .map(|limits| limits.filled(shown)));
+    let dragged_over = move |modifier: Modifier| {
+        let sized = modifier.on_layout_size_changed(move |size: PxSize| {
+            let across = size.width.to_f32();
+            width.set_if_changed(across.max(1.0));
+        });
+        if !drags {
+            return sized;
+        }
+        let escapes = escapes.clone();
+        sized.pointer_input_once(move |mut scope| {
             let escapes = escapes.clone();
-            sized = sized.pointer_input_once(move |mut scope| {
-                let escapes = escapes.clone();
-                async move {
-                    scope
-                        .await_each_gesture(|scope| drag(scope, typing, moves, escapes.clone()))
-                        .await;
+            async move {
+                scope
+                    .await_each_gesture(|scope| drag(scope, typing, moves, escapes.clone()))
+                    .await;
+            }
+        })
+    };
+    let ranged = move |modifier: Modifier| match (limits.filter(|limits| limits.fills), shown) {
+        (Some(limits), Some(shown)) => modifier.semantics(SemanticsArgs {
+            numeric_value: Some(shown),
+            numeric_range: Some((limits.min, limits.max)),
+            ..SemanticsArgs::default()
+        }),
+        _ => modifier,
+    };
+    let plain = types && !had_sum && trail.is_none() && !steppers && word.is_empty();
+    if !typing.engaged() && plain && !wrong {
+        let look = Resting {
+            typing,
+            name,
+            enabled,
+            ground,
+            axis,
+            fill,
+            side,
+            source: enabled.then_some(source),
+            pointed: pointed || dragged.get().is_some(),
+        };
+        let mut pressed = dragged_over(Modifier::new().fill_max_width());
+        if drags {
+            pressed = pressed.hover_cursor_icon(CursorIcon::Pointer);
+        }
+        let quietly = text.is_empty();
+        let words = if quietly { placeholder } else { text };
+        resting_number(
+            words,
+            quietly,
+            symbol,
+            written,
+            style,
+            look,
+            ranged(pressed),
+        )
+        .modifier(modifier.unwrap_or_default());
+        return;
+    }
+
+    let whole = words.then(|| CallbackWith::new(|text: String| 0..text.len()));
+    let draws = move || {
+        let mut sized = Modifier::new().fill_max_width();
+        if !types {
+            sized = sized.on_key_event(move |event| {
+                let by = if event.is_shift_pressed() { 10.0 } else { 1.0 };
+                let does: &dyn Fn() = match event.named() {
+                    Some(NamedKey::ArrowUp | NamedKey::ArrowRight) => &|| moves.nudge(typing, by),
+                    Some(NamedKey::ArrowDown | NamedKey::ArrowLeft) => &|| moves.nudge(typing, -by),
+                    Some(NamedKey::Home) => &|| {
+                        if let Some(limits) = limits {
+                            set.call((limits.min, None));
+                        }
+                    },
+                    Some(NamedKey::End) => &|| {
+                        if let Some(limits) = limits {
+                            set.call((limits.max, None));
+                        }
+                    },
+                    _ => return false,
+                };
+                if event.is_key_down() {
+                    does();
                 }
+                true
             });
         }
+        sized = dragged_over(sized);
         // The wheel steps the field that has the keyboard, and scrolls the panel over any other.
         sized = sized.pointer_input_once(move |mut scope| async move {
             loop {
@@ -392,20 +544,8 @@ pub(crate) fn number_box(
         if drags && !typing.focused() {
             sized = sized.hover_cursor_icon(CursorIcon::Pointer);
         }
-        if let (Some(limits), Some(shown)) = (limits, shown) {
-            sized = sized.semantics(SemanticsArgs {
-                numeric_value: Some(shown),
-                numeric_range: Some((limits.min, limits.max)),
-                ..SemanticsArgs::default()
-            });
-        }
+        sized = ranged(sized);
         let ring = Ring::of(wrong, typing.focused(), pointed || dragged.get().is_some());
-        let fill = limits.map(|limits| match shown {
-            Some(shown) if limits.max > limits.min => {
-                ((shown - limits.min) / (limits.max - limits.min)).clamp(0.0, 1.0) as f32
-            }
-            _ => 0.0,
-        });
         let (text, name, placeholder, result) = (
             text.clone(),
             name.clone(),
@@ -422,6 +562,21 @@ pub(crate) fn number_box(
                 result.clone(),
             );
             let (unit, maths, symbol) = (unit.clone(), maths.clone(), symbol.clone());
+            if !types {
+                let held = Modifier::new().weight(1.0).hoverable(source, enabled);
+                let held = if enabled {
+                    held.on_focus_changed(move |now: FocusState| {
+                        source.with_mut(|source| source.set_focused(now.is_focused()));
+                    })
+                    .focusable()
+                } else {
+                    held
+                };
+                crate::text(text)
+                    .modifier(held.semantics(SemanticsArgs::labelled(name)))
+                    .style(style);
+                return;
+            }
             row()
                 .modifier(Modifier::new().weight(1.0).on_layout_size_changed(
                     move |size: PxSize| {
@@ -514,7 +669,11 @@ pub(crate) fn number_box(
                                 }
                                 true
                             })
-                            .source(source);
+                            .source(source)
+                            .rests(true)
+                            .purpose(ImePurpose::Number)
+                            .on_space_optional(on_space)
+                            .selection_optional(whole);
                             if let Some(result) = rested.clone() {
                                 let drawn = drawn_value(&result);
                                 crate::text(drawn.text().to_owned())
@@ -602,6 +761,198 @@ pub(crate) fn number_box(
     .modifier(modifier.unwrap_or_default());
 }
 
+/// What a [`resting_number`] is drawn by.
+#[derive(Clone, PartialEq)]
+struct Resting {
+    typing: Typing,
+    name: String,
+    enabled: bool,
+    ground: Color,
+    axis: Option<Color>,
+    fill: Option<f32>,
+    side: Dp,
+    source: Option<State<InteractionState>>,
+    pointed: bool,
+}
+
+/// A number's field while the keyboard is elsewhere, as one element that draws all of it the way
+/// [`field_frame`] would: a panel shows hundreds of them, and every one changes as time or a drag goes on. Cut short, it
+/// says its number whole in a tooltip.
+#[compost]
+fn resting_number(
+    words: String,
+    quietly: bool,
+    unit: String,
+    written: bool,
+    style: TextStyle,
+    look: Resting,
+    pressed: Modifier,
+    modifier: Option<Modifier>,
+) {
+    let quiet = Ditto::colors().on_surface_variant;
+    let ink = if quietly { quiet } else { Ditto::ink() };
+    let lines = Lines::current();
+    // Drawn as the text field would, so that nothing moves as the keyboard comes.
+    let drawn = UnitDrawn {
+        suffix: if quietly { String::new() } else { unit.clone() },
+        quiet,
+        size: style.font_size * 0.9,
+        written,
+    }
+    .filter(&words);
+    let unit_at = units_in(&words)
+        .into_iter()
+        .next()
+        .filter(|at| written && at.end == words.len());
+    let number = words[..unit_at.map_or(words.len(), |at| at.start)]
+        .trim_end()
+        .to_owned();
+    let cut = remember(|| false);
+    let start = if look.axis.is_some() {
+        look.side + Dp(3.0)
+    } else {
+        look.side
+    };
+    let whole = words + &unit;
+    let mut place = pressed;
+    if let Some(source) = look.source {
+        place = place.hoverable(source, true);
+    }
+    let strength = if look.enabled { 1.0 } else { OFF };
+    let (colors, radius) = (Ditto::colors(), Ditto::sizes().field_radius);
+    let framed = look.clone();
+    let says_width = SaysWidth {
+        lines: lines.clone(),
+        drawn: drawn.clone(),
+        style,
+        cut,
+    };
+    let place = engages(place, look.typing, look.name, look.enabled)
+        .semantics(SemanticsArgs {
+            value: Some(whole.clone()),
+            ..SemanticsArgs::default()
+        })
+        .alpha(strength)
+        .height(Ditto::sizes().control)
+        .draw_behind(move |scope: DrawScope| draw_frame(&scope, &framed, &colors, radius))
+        .padding(Padding::new(start, Dp::ZERO, look.side, Dp::ZERO))
+        .push_layout(says_width)
+        .draw_behind(move |scope: DrawScope| {
+            let room = scope.width.trunc();
+            if room <= 0.0 || scope.height <= 0.0 {
+                return;
+            }
+            // Without room for both, the unit goes first: cut short, the number has all of it.
+            let line = lines.of(drawn.text(), drawn.spans(), style, None);
+            let line = if line.metrics().size[0] as f32 <= room {
+                line
+            } else {
+                lines.of(&number, &[], style, Some(room))
+            };
+            let down = ((scope.height - line.metrics().size[1] as f32) / 2.0).round();
+            scope.draw_text(&line, [0.0, down], ink);
+        });
+    let outside = modifier.unwrap_or_default();
+    if cut.get() {
+        tooltip(whole, move || {
+            spacer().modifier(place.clone());
+        })
+        .modifier(outside);
+    } else {
+        spacer().modifier(outside.then(place));
+    }
+}
+
+/// Asked how wide it would be, as beside others that share a row, it says its text's width; where it has less, it is
+/// `cut`.
+#[derive(Clone)]
+struct SaysWidth {
+    lines: Lines,
+    drawn: DisplayTransformText,
+    style: TextStyle,
+    cut: State<bool>,
+}
+
+impl PartialEq for SaysWidth {
+    fn eq(&self, other: &Self) -> bool {
+        self.lines == other.lines
+            && self.drawn.text() == other.drawn.text()
+            && self.drawn.spans() == other.drawn.spans()
+            && self.style == other.style
+    }
+}
+
+impl LayoutModifier for SaysWidth {
+    fn measure(
+        &self,
+        input: &LayoutModifierInput<'_>,
+        child: &mut dyn LayoutModifierChild,
+    ) -> Result<LayoutResult, MeasurementError> {
+        let (words, spans) = (self.drawn.text(), self.drawn.spans());
+        let line = self.lines.of(words, spans, self.style, None);
+        let wide = Px(line.metrics().size[0] as i32);
+        let given = input.layout_input.parent_constraint();
+        let bounded = given.width().max.is_some();
+        let placed = child.measure(&Constraint::new(given.width(), given.height()))?;
+        let width = if bounded {
+            self.cut.set_if_changed(wide > placed.width);
+            placed.width
+        } else {
+            placed.width.max(wide)
+        };
+        child.place(PxPosition::ZERO);
+        Ok(LayoutResult::new(ComputedData {
+            width,
+            height: placed.height,
+        }))
+    }
+}
+
+fn draw_frame(scope: &DrawScope, look: &Resting, colors: &DittoColors, radius: Dp) {
+    let px = |dp: f64| Dp(dp).to_pixels_f32();
+    let (wide, tall) = (scope.width, scope.height);
+    let round = radius.to_pixels_f32();
+    scope.draw_round_rect([0.0; 2], [wide, tall], round, look.ground);
+    let fill = look.fill.filter(|fill| *fill > 0.0);
+    if fill.is_some() || look.axis.is_some() {
+        let inset = px(2.0);
+        let high = tall - 2.0 * inset;
+        let mut inside = CanvasPath::new();
+        inside.add_round_rect(
+            [inset; 2],
+            [wide - 2.0 * inset, high],
+            [px(radius.0 - 2.0); 4],
+        );
+        scope.clipped(&inside, |scope| {
+            if let Some(fill) = fill {
+                let across = (wide - 2.0 * inset) * fill.min(1.0);
+                let ground = colors.primary_container.with_alpha(FIELD_FILL);
+                scope.draw_rect([inset; 2], [across, high], ground);
+                let start = px(4.0);
+                if across > start {
+                    let at = [inset + start, tall - 2.0 * inset];
+                    scope.draw_rect(at, [across - start, inset], colors.primary);
+                }
+            }
+            if let Some(axis) = look.axis {
+                scope.draw_rect([inset; 2], [px(3.0), high], axis);
+            }
+        });
+    }
+    let line = px(1.0);
+    let edge = if look.pointed {
+        colors.outline
+    } else {
+        colors.edge
+    };
+    scope.draw_round_rect(
+        [line / 2.0; 2],
+        [wide - line, tall - line],
+        round - line / 2.0,
+        CanvasPaint::stroke(edge, line),
+    );
+}
+
 /// `words`, the units in them dimmed.
 pub(crate) fn drawn_value(words: &str) -> DisplayTransformText {
     let drawn = UnitDrawn {
@@ -659,7 +1010,13 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         move |()| escaped.set(true)
     });
     let _held = Held(escapes.clone(), escape.clone(), moves.dragged);
-    let slop = Dp(3.0).to_pixels_f32();
+    // How far a press goes and is still one: a finger rolls as it taps.
+    let slop = Dp(if pointer == MOUSE_POINTER_ID {
+        3.0
+    } else {
+        18.0
+    })
+    .to_pixels_f32();
     let mut at = start.x;
     let mut gone = 0.0;
     let mut now = from;
@@ -699,6 +1056,13 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
                 moves
                     .set
                     .call((now, sum.map(|sum| last_number_changed(&sum, now - from))));
+            } else if !moves.now.with(|now| now.types) {
+                if let Some(limits) = moves.now.with(|now| now.limits) {
+                    let here = event.cursor_position.unwrap_or(start);
+                    let share = f64::from(here.x / down.size.width.to_f32()).clamp(0.0, 1.0);
+                    let to = limits.min + (limits.max - limits.min) * share;
+                    moves.set.call((moves.held.call(to), None));
+                }
             } else {
                 typing.requester.request_focus();
                 typing.select(Chosen::All);
@@ -711,9 +1075,11 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         let moved = here.x - at;
         at = here.x;
         gone += f64::from(if fine { moved / 10.0 } else { moved });
-        if !on && (here.x - start.x).abs() > slop {
+        let across = here.x - start.x;
+        if !on && across.abs() > slop {
             on = true;
-            gone = 0.0;
+            // It counts from where it began to be a drag.
+            gone = f64::from(across - across.signum() * slop);
             escapes.add(escape.clone());
         }
         if on {

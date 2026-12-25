@@ -11,7 +11,7 @@ use compost_ui::{
 
 use crate::{
     CONTRAST_COLORS, DARK_COLORS, DittoColors, DittoFonts, DittoWords, English, Escapes,
-    LIGHT_COLORS, fonts,
+    LIGHT_COLORS, fonts, lines::Lines,
 };
 
 /// The text styles, by what they are for.
@@ -413,6 +413,7 @@ pub fn ditto_theme(
     let scheme = scheme.unwrap_or_default();
     let own: Rc<dyn DittoWords> = remember(|| Rc::new(English) as Rc<dyn DittoWords>).get();
     let escapes = remember(Escapes::default).get();
+    let lines = remember(Lines::new).get();
     let fonts = fonts.unwrap_or(DittoFonts::CARRIED);
     remember(fonts::carry);
     let touch = touch.unwrap_or(false);
@@ -437,10 +438,12 @@ pub fn ditto_theme(
         with_ground(Ground::Window, move || {
             with_ink(None, move || {
                 provide_context(escapes, move || {
-                    boxed()
-                        .modifier(root)
-                        .propagate_min_constraints(true)
-                        .children_shared(content);
+                    provide_context(lines, move || {
+                        boxed()
+                            .modifier(root)
+                            .propagate_min_constraints(true)
+                            .children_shared(content);
+                    });
                 });
             });
         });

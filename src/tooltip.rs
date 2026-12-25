@@ -3,16 +3,17 @@
 use std::{cell::Cell, time::Duration};
 
 use compost_ui::{
-    PointerEventPass, modifier::FocusModifierExt as _, popup::popup, runtime_resource,
-    time::Instant,
+    FloatRect, PointerEventPass, modifier::FocusModifierExt as _, runtime_resource, time::Instant,
 };
 
-use crate::{Along, DittoMotion, Side, floating_content, keycaps, kit::*, place::Beside};
+use crate::{
+    Along, DittoMotion, Side, floating_content, keycaps, kit::*, layers::layer, place::Beside,
+};
 
 /// # tooltip
 ///
 /// Names its content while the pointer rests on it or the keys are on it, in at most six words. No words show none. Any
-/// press or key hides it, and the pointer never lands on it.
+/// press or key hides it, and the pointer never lands on it. A long value that a control cuts short breaks into lines.
 ///
 /// ## Parameters
 ///
@@ -41,6 +42,78 @@ pub fn tooltip(
     .modifier(modifier.unwrap_or_default());
 }
 
+/// # tooltip_of
+///
+/// A [`tooltip`] whose surface holds `tip`, as words with a picture beside them.
+///
+/// ## Parameters
+///
+/// - `tip` — what it says.
+/// - `content` — what it is about.
+/// - `modifier` — layout around the content.
+/// - `side` — where it opens, below unless said otherwise.
+/// - `shows` — false shows none.
+/// - `wait` — how long the pointer rests first, in milliseconds, [`DittoMotion::TIP`] unless said otherwise.
+#[compost]
+pub fn tooltip_of(
+    tip: RenderSlot,
+    content: RenderSlot,
+    modifier: Option<Modifier>,
+    side: Option<Side>,
+    shows: Option<bool>,
+    wait: Option<u64>,
+) {
+    let wait = wait.unwrap_or(DittoMotion::TIP);
+    tipped(
+        side.unwrap_or_default(),
+        shows.unwrap_or(true),
+        move || {
+            tooltip_surface(move || tip.render());
+        },
+        move || content.render(),
+    )
+    .warmed(wait == DittoMotion::TIP)
+    .wait(wait)
+    .modifier(modifier.unwrap_or_default());
+}
+
+/// # tooltip_surface
+///
+/// The surface a tooltip stands on, for words a view shows in its own place, as over a line of code.
+///
+/// ## Parameters
+///
+/// - `tip` — what stands on it.
+/// - `modifier` — layout around it.
+#[compost]
+pub fn tooltip_surface(tip: RenderSlot, modifier: Option<Modifier>) {
+    boxed()
+        .modifier(
+            modifier
+                .unwrap_or_default()
+                .floating(Floating::Tooltip)
+                .padding_symmetric(Dp(8.0), Dp(5.0)),
+        )
+        .children(move || {
+            floating_content(move || tip.render());
+        });
+}
+
+/// # tooltip_words
+///
+/// A tooltip's words on their surface, broken into lines where they are long.
+///
+/// ## Parameters
+///
+/// - `words` — what it says.
+#[compost]
+pub fn tooltip_words(#[prop(into)] words: String) {
+    tooltip_body(words, Vec::new());
+}
+
+/// How wide a tooltip's words run before they break.
+const WIDEST: Dp = Dp(480.0);
+
 /// What a [`tooltip`] draws.
 #[compost]
 pub(crate) fn tooltip_body(words: String, keys: Vec<String>) {
@@ -55,7 +128,10 @@ pub(crate) fn tooltip_body(words: String, keys: Vec<String>) {
         .children(move || {
             let (words, keys) = (words.clone(), keys.clone());
             floating_content(move || {
-                text(words.clone()).style(Ditto::types().small);
+                text(words.clone())
+                    .modifier(Modifier::new().size_in(None, Some(WIDEST), None, None))
+                    .style(Ditto::types().small)
+                    .lines(usize::MAX);
                 if !keys.is_empty() {
                     keycaps(keys.clone());
                 }
@@ -193,13 +269,20 @@ pub(crate) fn tipped(
     tip: RenderSlot,
     content: RenderSlot,
     modifier: Option<Modifier>,
+    /// Whether it comes sooner where another closed a moment ago.
+    warmed: Option<bool>,
+    wait: Option<u64>,
 ) {
+    let warmed = warmed.unwrap_or(true);
+    let wait = wait.unwrap_or(DittoMotion::TIP);
     let source = remember(InteractionState::new);
     let focus = remember(FocusRequester::new).get();
     let put = remember(|| false);
     let open = remember(|| false);
+    // No longer placed, as in a document behind another: it then hears nothing of the pointer going.
+    let gone = remember(|| false);
     let hovered = source.with(InteractionState::is_hovered);
-    let wanted = shows && !put.get() && (hovered || focus.is_focus_visible_within());
+    let wanted = shows && !put.get() && !gone.get() && (hovered || focus.is_focus_visible_within());
     launch(hovered, async move {
         if !hovered {
             put.set_if_changed(false);
@@ -210,22 +293,24 @@ pub(crate) fn tipped(
             open.set_if_changed(false);
             return;
         }
-        let warm = runtime_resource::<LastClosed>()
-            .0
-            .get()
-            .is_some_and(|closed| {
-                closed.elapsed() < Duration::from_millis(DittoMotion::TIP_WARM_FOR)
-            });
-        let wait = if warm {
-            DittoMotion::TIP_WARM
-        } else {
-            DittoMotion::TIP
-        };
+        let warm = warmed
+            && runtime_resource::<LastClosed>()
+                .0
+                .get()
+                .is_some_and(|closed| {
+                    closed.elapsed() < Duration::from_millis(DittoMotion::TIP_WARM_FOR)
+                });
+        let wait = if warm { DittoMotion::TIP_WARM } else { wait };
         delay(Duration::from_millis(wait)).await;
         open.set(true);
     });
     let heard = modifier
         .unwrap_or_default()
+        .on_visible_window_bounds(move |seen: Option<FloatRect>| {
+            if seen.is_none() {
+                gone.set_if_changed(true);
+            }
+        })
         .hoverable(source, true)
         .focus_requester(focus)
         .focus_group(None)
@@ -241,6 +326,8 @@ pub(crate) fn tipped(
                 }
                 if event.is_press() && event.is_pointer_inside() {
                     put.set_if_changed(true);
+                } else if event.is_pointer_inside() {
+                    gone.set_if_changed(false);
                 }
             }
         });
@@ -258,5 +345,6 @@ pub(crate) fn tipped(
 #[compost]
 fn standing_tip(side: Side, tip: RenderSlot) {
     remember(|| Standing);
-    popup(Beside::new(side, Along::Middle, Dp(8.0).into()).margin(Dp(8.0).into())).child(tip);
+    let place = Beside::new(side, Along::Middle, Dp(8.0).into()).margin(Dp(8.0).into());
+    layer(place, move || tip.render());
 }

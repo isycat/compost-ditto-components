@@ -6,13 +6,14 @@ use compost_components::md3::{modifier::ModifierExt as _, scrollable::remember_s
 use compost_ui::{
     PointerEventPass, PressKeyEventType, Px, PxPosition, PxRect, RenderSlotWith,
     modifier::FocusModifierExt as _,
-    popup::{PopupPositionPolicy, PopupPositionProvider, popup},
+    popup::{PopupPositionPolicy, PopupPositionProvider},
     with_frame_time,
 };
 
 use crate::{
     Along, Handler, Side, floating_content,
     kit::*,
+    layers::layer,
     place::{Beside, within},
     press::OFF,
     scroll_hints,
@@ -330,19 +331,18 @@ pub(crate) fn menu_popup<P: PopupPositionPolicy + Copy>(
     most: Option<usize>,
     through: Option<bool>,
 ) {
-    popup(place)
-        .isolate_keyboard_input(true)
-        .on_dismiss_request(move || on_close.call())
-        .child(move || {
-            let focus = remember(FocusRequester::new).get();
-            launch((), async move { focus.request_focus() });
-            menu_body(entries.call(()), on_done)
-                .modifier(Modifier::new().focus_requester(focus))
-                .least_optional(least)
-                .most_optional(most)
-                .through(through.unwrap_or(false))
-                .on_leave_shared(on_close);
-        });
+    layer(place, move || {
+        let focus = remember(FocusRequester::new).get();
+        launch((), async move { focus.request_focus() });
+        menu_body(entries.call(()), on_done)
+            .modifier(Modifier::new().focus_requester(focus))
+            .least_optional(least)
+            .most_optional(most)
+            .through(through.unwrap_or(false))
+            .on_leave_shared(on_close);
+    })
+    .on_close(move || on_close.call())
+    .focusable(true);
 }
 
 const PADDING: Dp = Dp(4.0);
@@ -640,11 +640,10 @@ fn menu_row(
         boxed().children(move || {
             menu_row_face(item.clone(), lit, on_light, on_run);
             if let Some(submenu) = item.submenu.clone().filter(|_| open) {
-                popup(BesideRow(PADDING.into()))
-                    .on_dismiss_request(move || on_fold.call())
-                    .child(move || {
-                        menu_body(submenu.call(()), on_done).on_leave_shared(on_fold);
-                    });
+                layer(BesideRow(PADDING.into()), move || {
+                    menu_body(submenu.call(()), on_done).on_leave_shared(on_fold);
+                })
+                .on_close(move || on_fold.call());
             }
         });
     })

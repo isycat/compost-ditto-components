@@ -3,7 +3,8 @@
 use std::{ops::Range, time::Duration};
 
 use compost_components::md3::{
-    text::{TextSpan, TextSpanStyle},
+    self,
+    text::{TextOverflow, TextSpan, TextSpanStyle},
     text_input::{
         DisplayTransformText, TextFieldLayout, TextInputValue, TextTransformation,
         VisualTransformation, basic_text_field,
@@ -12,14 +13,15 @@ use compost_components::md3::{
 use compost_ui::{
     FocusState, PointerEventPass, Px, PxPosition, PxRect, PxSize,
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
-    popup::{PopupPositionProvider, popup},
-    winit::window::CursorIcon,
+    popup::PopupPositionProvider,
+    winit::window::{CursorIcon, ImePurpose},
 };
 
 use crate::{
     Along, Side, Suggestion, Suggestions, floating_content,
     kit::*,
-    parameters::{Parameters, names_in},
+    layers::layer,
+    parameters::{NamedIn, Parameters, around},
     place::Beside,
     sums::Refusal,
 };
@@ -42,6 +44,8 @@ pub(crate) struct Typing {
     focused: State<bool>,
     typed: State<bool>,
     wrong: State<Option<String>>,
+    /// Whether the text field itself stands, for one that rests as its text until the keyboard comes.
+    engaged: State<bool>,
     given: State<String>,
     check: State<CallbackWith<String, Option<Refusal>>>,
     keep: State<CallbackWith<String>>,
@@ -56,6 +60,7 @@ impl Typing {
             focused: remember(|| false),
             typed: remember(|| false),
             wrong: remember(|| None),
+            engaged: remember(|| false),
             given: remember(String::new),
             check: remember(CallbackWith::default_value),
             keep: remember(CallbackWith::default_value),
@@ -80,6 +85,10 @@ impl Typing {
     /// Why it cannot be kept as it stands, said once Enter was pressed on it or it can no longer come right.
     pub(crate) fn wrong(self) -> Option<String> {
         self.wrong.get()
+    }
+
+    pub(crate) fn engaged(self) -> bool {
+        self.engaged.get()
     }
 
     /// Keeps what is typed, if it can be: then true.
@@ -164,14 +173,32 @@ pub(crate) fn typed_text(
     enabled: Option<bool>,
     style: Option<TextStyle>,
     chosen: Option<Chosen>,
+    /// What of a text is chosen as it is entered, or set anew from outside, in place of `chosen`.
+    selection: Option<CallbackWith<String, Range<usize>>>,
     /// Everything is chosen by a press too, as a number's is; a second press puts the caret down.
     chosen_by_press: Option<bool>,
     single_line: Option<bool>,
+    /// Kept at each letter: there is then nothing to put back, and a value set from outside takes the place of what is
+    /// typed.
+    live: Option<bool>,
+    /// Drawn as its text until the keyboard comes, for one a press does not enter by itself: so a panel of many costs
+    /// little.
+    rests: Option<bool>,
+    /// Hears a space typed, for a text that has none: the key is then its surroundings' to use. However it is typed, as a
+    /// key or from a phone's keyboard.
+    on_space: Option<Callback>,
+    /// Escape, with nothing typed, in place of leaving: false where it is still to be heard outside.
+    on_escape: Option<CallbackWith<(), bool>>,
+    /// Kept from screen readers, as a password is.
+    secret: Option<bool>,
+    /// What is typed, for the keyboard of a phone.
+    purpose: Option<ImePurpose>,
     #[prop(into)] draw: Option<VisualTransformation>,
     /// Enter in one line, once kept: true where it was used, so nothing outside hears it.
     on_enter: Option<CallbackWith<(), bool>>,
     on_key: Option<CallbackWith<KeyEvent, bool>>,
     source: Option<State<InteractionState>>,
+    on_layout: Option<CallbackWith<TextFieldLayout>>,
 ) {
     let placeholder = placeholder.unwrap_or_default();
     let enabled = enabled.unwrap_or(true);
@@ -179,6 +206,8 @@ pub(crate) fn typed_text(
     let chosen = chosen.unwrap_or_default();
     let chosen_by_press = chosen_by_press.unwrap_or(false);
     let single_line = single_line.unwrap_or(true);
+    let live = live.unwrap_or(false);
+    let rests = rests.unwrap_or(false);
     let draw = draw.unwrap_or_default();
     let draft = on_draft.unwrap_or_else(CallbackWith::default_value);
     let check = check.unwrap_or_else(CallbackWith::default_value);
@@ -187,24 +216,55 @@ pub(crate) fn typed_text(
     typing.draft.set_if_changed(draft);
     if !(typing.focused() && typing.typed()) && typing.given.with(|given| *given != value) {
         typing.given.set(value.clone());
-        let caret = if typing.focused() { value.len() } else { 0 };
-        typing.field.set(TextInputValue::new(value, caret..caret));
+        // What a live field kept comes back as its value: its caret stays where the typing left it.
+        if typing.text() != value {
+            let chosen = match selection.filter(|_| typing.focused()) {
+                Some(selection) => selection.call(value.clone()),
+                None if typing.focused() => value.len()..value.len(),
+                None => 0..0,
+            };
+            typing.field.set(TextInputValue::new(value.clone(), chosen));
+        }
     }
     let parameters = Parameters::current();
-    let layout = remember(|| None::<TextFieldLayout>);
-    let lit = remember(|| None::<Range<usize>>);
     let ink = Ditto::ink();
+    // A name in it is a link to be pressed, which only the text field itself has.
+    let linked = rests
+        && parameters
+            .as_ref()
+            .is_some_and(|parameters| !parameters.find(&value).is_empty());
+    if rests && !linked && !typing.engaged() {
+        resting_text(typing, name, draw, style, placeholder, enabled)
+            .modifier(modifier.unwrap_or_default());
+        return;
+    }
+    launch((), async move {
+        if rests && typing.engaged() {
+            typing.requester.request_focus();
+        }
+    });
+    let layout = remember(|| None::<TextFieldLayout>);
+    let lit = remember(|| None::<NamedIn>);
     let links = match &parameters {
         None => draw,
         Some(parameters) => VisualTransformation::from(Links {
-            names: parameters.names.clone(),
+            parameters: parameters.clone(),
             color: Ditto::colors().primary,
-            lit: lit.get(),
+            lit: lit.get().map(|named| named.range),
             under: draw,
         }),
     };
     // The press that enters it chooses all as it ends: the text's own caret comes down before that.
     let entering = remember(|| false);
+    let pressing = remember(|| false);
+    let enter = move || match selection {
+        Some(selection) => {
+            let text = typing.text();
+            let chosen = selection.call(text.clone());
+            typing.field.set(TextInputValue::new(text, chosen));
+        }
+        None => typing.select(chosen),
+    };
     let named = parameters.clone();
     let name_at = move |at: PxPosition| {
         let drawn = layout.get()?;
@@ -213,9 +273,7 @@ pub(crate) fn typed_text(
             return None;
         }
         let letter = drawn.offset_for_position(at);
-        names_in(&typing.text(), &parameters.names)
-            .into_iter()
-            .find(|name| (name.start..=name.end).contains(&letter))
+        around(parameters.find(&typing.text()), letter)
     };
 
     let (keyed, pointed) = (parameters.clone(), parameters.clone());
@@ -229,12 +287,18 @@ pub(crate) fn typed_text(
             }
             typing.focused.set(now.is_focused());
             if now.is_focused() {
-                if typing.requester.is_focus_visible() {
-                    typing.select(chosen);
+                if rests {
+                    typing.engaged.set(true);
+                }
+                if !pressing.get() || typing.requester.is_focus_visible() {
+                    enter();
                 } else {
                     entering.set(chosen_by_press);
                 }
             } else {
+                if rests {
+                    typing.engaged.set(false);
+                }
                 if !typing.commit() {
                     typing.revert();
                 }
@@ -258,11 +322,8 @@ pub(crate) fn typed_text(
                     {
                         let text = typing.text();
                         let caret = typing.field.with(TextInputValue::selection).start;
-                        let here = names_in(&text, &parameters.names)
-                            .into_iter()
-                            .find(|name| (name.start..=name.end).contains(&caret));
-                        if let Some(here) = here {
-                            parameters.go_to.call(text[here].to_owned());
+                        if let Some(here) = around(parameters.find(&text), caret) {
+                            parameters.go_to.call(here.name);
                             return true;
                         }
                     }
@@ -282,6 +343,8 @@ pub(crate) fn typed_text(
                 Some(NamedKey::Escape) => {
                     if typing.typed() && single_line {
                         typing.revert();
+                    } else if let Some(on_escape) = on_escape {
+                        return on_escape.call(());
                     } else {
                         typing.leave();
                     }
@@ -298,6 +361,12 @@ pub(crate) fn typed_text(
                     if event.is_cancelled() {
                         return;
                     }
+                    if event.is_press() && event.is_pointer_inside() {
+                        pressing.set_if_changed(true);
+                    }
+                    if event.is_release() {
+                        pressing.set_if_changed(false);
+                    }
                     let held = event.key_modifiers.control_key() || event.key_modifiers.super_key();
                     let under = event
                         .cursor_position
@@ -308,13 +377,13 @@ pub(crate) fn typed_text(
                         && let (Some(under), Some(parameters)) = (under, &parameters)
                     {
                         event.consume();
-                        parameters.go_to.call(typing.text()[under].to_owned());
+                        parameters.go_to.call(under.name);
                     }
                     if event.is_release() && entering.get() {
                         entering.set(false);
                         // After the text has put its caret down.
                         scope.await_pointer_event(PointerEventPass::Final).await;
-                        typing.select(chosen);
+                        enter();
                     }
                 }
             }
@@ -322,13 +391,23 @@ pub(crate) fn typed_text(
     if lit.with(Option::is_some) {
         typed = typed.hover_cursor_icon(CursorIcon::Pointer);
     }
-    basic_text_field(
+    let field = basic_text_field(
         typing.field.get(),
         CallbackWith::new(move |now: TextInputValue| {
             let changed = typing.field.with(|field| field.text != now.text);
+            if let Some(on_space) = on_space
+                && now.text.contains(' ')
+                && !typing.field.with(|field| field.text.contains(' '))
+            {
+                on_space.call();
+                return;
+            }
             typing.field.set(now.clone());
             if changed {
-                typing.typed.set(true);
+                typing.typed.set(!live);
+                if live {
+                    keep.call(now.text.clone());
+                }
                 // Nothing is judged while a letter is still being put together from its parts.
                 if now.composition.is_none() {
                     let refused = check.call(now.text.clone());
@@ -348,7 +427,14 @@ pub(crate) fn typed_text(
     .interaction_source_optional(source)
     .cursor_color(Ditto::colors().primary)
     .selection_color(Ditto::colors().primary.with_alpha(0.4))
-    .on_text_layout(move |now| layout.set(Some(now)))
+    .secure(secret.unwrap_or(false))
+    .ime_purpose_optional(purpose)
+    .on_text_layout(move |now| {
+        layout.set(Some(now));
+        if let Some(on_layout) = on_layout {
+            on_layout.call(now);
+        }
+    })
     .decoration(move |inner: RenderSlot| {
         let (placeholder, parameters) = (placeholder.clone(), parameters.clone());
         boxed().children(move || {
@@ -365,11 +451,69 @@ pub(crate) fn typed_text(
             }
         });
     });
+    if single_line {
+        // Done on a phone's or a browser's keyboard is Enter, though no key is pressed.
+        field.on_done(move || {
+            if typing.commit()
+                && let Some(on_enter) = on_enter
+            {
+                on_enter.call(());
+            }
+        });
+    } else {
+        drop(field);
+    }
     launch(typing.focused(), async move {
         if !typing.focused() {
             lit.set_if_changed(None);
         }
     });
+}
+
+/// A field's text while the keyboard is elsewhere: takes it as the text field would, by Tab or [`Typing::requester`],
+/// which then stands in its place.
+#[compost]
+fn resting_text(
+    typing: Typing,
+    name: String,
+    draw: VisualTransformation,
+    style: TextStyle,
+    placeholder: String,
+    enabled: bool,
+    modifier: Option<Modifier>,
+) {
+    let words = typing.text();
+    let ink = if words.is_empty() {
+        Ditto::colors().on_surface_variant
+    } else {
+        Ditto::ink()
+    };
+    let drawn = if words.is_empty() && !placeholder.is_empty() {
+        md3::text::text(placeholder)
+    } else {
+        let drawn = draw.filter(&words);
+        md3::text::text(drawn.text()).spans(drawn.spans().to_vec())
+    };
+    drawn
+        .modifier(engages(modifier.unwrap_or_default(), typing, name, enabled))
+        .style(style)
+        .color(ink)
+        .overflow(TextOverflow::Ellipsis)
+        .single_line(true);
+}
+
+/// Takes the keyboard for the text field of `typing`, which then stands.
+pub(crate) fn engages(modifier: Modifier, typing: Typing, name: String, enabled: bool) -> Modifier {
+    let taking =
+        modifier
+            .focus_requester(typing.requester)
+            .on_focus_changed(move |now: FocusState| {
+                if now.is_focused() {
+                    typing.engaged.set(true);
+                }
+            });
+    let taking = if enabled { taking.focusable() } else { taking };
+    taking.semantics(SemanticsArgs::labelled(name))
 }
 
 /// The small pill right above a parameter's name that is chosen: goes to where it is set.
@@ -379,12 +523,15 @@ fn go_to(typing: Typing, layout: Option<TextFieldLayout>, parameters: Parameters
     else {
         return;
     };
-    let name = typing.text()[chosen.clone()].to_owned();
-    if !parameters.names.contains(&name) {
+    let found = parameters.find(&typing.text());
+    let Some(NamedIn { name, .. }) = found.into_iter().find(|named| named.range == chosen) else {
         return;
-    }
+    };
     let bounds = layout.bounding_box(chosen.start);
-    let last = name.chars().next_back().map_or(0, char::len_utf8);
+    let last = typing.text()[chosen.clone()]
+        .chars()
+        .next_back()
+        .map_or(0, char::len_utf8);
     let end = layout.bounding_box(chosen.end - last);
     let at = PxRect::new(
         bounds.x,
@@ -392,24 +539,22 @@ fn go_to(typing: Typing, layout: Option<TextFieldLayout>, parameters: Parameters
         end.x + end.width - bounds.x,
         end.y + end.height - bounds.y,
     );
-    popup(AboveName(at, Dp(10.0).into()))
-        .preserve_focus_on_pointer_press(true)
-        .child(move || {
+    layer(AboveName(at, Dp(10.0).into()), move || {
+        let (name, parameters) = (name.clone(), parameters.clone());
+        floating_content(move || {
             let (name, parameters) = (name.clone(), parameters.clone());
-            floating_content(move || {
-                let (name, parameters) = (name.clone(), parameters.clone());
-                text(Ditto::words().go_to())
-                    .modifier(
-                        pressable(
-                            Modifier::new().floating_in(Floating::Tooltip, Shape::CAPSULE),
-                            Pressable::new(Shape::CAPSULE),
-                            move || parameters.go_to.call(name.clone()),
-                        )
-                        .padding_symmetric(Dp(10.0), Dp(4.0)),
+            text(Ditto::words().go_to())
+                .modifier(
+                    pressable(
+                        Modifier::new().floating_in(Floating::Tooltip, Shape::CAPSULE),
+                        Pressable::new(Shape::CAPSULE),
+                        move || parameters.go_to.call(name.clone()),
                     )
-                    .style(Ditto::types().small);
-            });
+                    .padding_symmetric(Dp(10.0), Dp(4.0)),
+                )
+                .style(Ditto::types().small);
         });
+    });
 }
 
 /// A gap above a name, which stands this far into the text it is called in.
@@ -432,10 +577,10 @@ impl PopupPositionProvider for AboveName {
     }
 }
 
-/// Draws `names` as links over what `under` draws, the `lit` one brighter.
+/// Draws the names of `parameters` as links over what `under` draws, the `lit` one brighter.
 #[derive(PartialEq)]
 struct Links {
-    names: std::collections::BTreeSet<String>,
+    parameters: Parameters,
     color: Color,
     lit: Option<Range<usize>>,
     under: VisualTransformation,
@@ -445,7 +590,7 @@ impl TextTransformation for Links {
     fn filter(&self, text: &str) -> DisplayTransformText {
         let drawn = self.under.filter(text);
         let mut spans = drawn.spans().to_vec();
-        for range in names_in(text, &self.names) {
+        for NamedIn { range, .. } in self.parameters.find(text) {
             let lit = self.lit.as_ref() == Some(&range);
             let from = drawn.original_to_transformed(range.start);
             let to = drawn.original_to_transformed(range.end);
@@ -477,7 +622,7 @@ const UNITS: [&str; 20] = [
 ];
 
 /// Where units stand behind the numbers in `text`.
-fn units_in(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn units_in(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut after = 0;
     for (at, here) in text.char_indices() {

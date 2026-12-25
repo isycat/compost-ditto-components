@@ -9,7 +9,6 @@ use compost_ui::{
     LayoutResult, MeasurementError, PointerEventPass, PressKeyEventType, Px, PxPosition,
     layout::{MeasureScope, layout},
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
-    popup::popup,
     winit::window::CursorIcon,
 };
 
@@ -18,6 +17,7 @@ use crate::{
     carry::carries,
     floating_content, icon_button,
     kit::*,
+    layers::layer,
     menu::{menu, menu_body},
     place::Beside,
     tooltip,
@@ -563,10 +563,9 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
             .tip_side(side);
         if open.get() {
             let tool = tool.clone();
-            popup(Beside::new(side, Along::Start, Dp(10.0).into()))
-                .isolate_keyboard_input(true)
-                .on_dismiss_request(move || open.set(false))
-                .child(move || {
+            layer(
+                Beside::new(side, Along::Start, Dp(10.0).into()),
+                move || {
                     let seen =
                         Modifier::new().on_layout_coordinates(move |here: LayoutCoordinates| {
                             list.set(Some(here));
@@ -574,7 +573,10 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
                     hold_menu(tool.clone(), move || open.set(false))
                         .modifier(seen)
                         .under_optional(under.get());
-                });
+                },
+            )
+            .on_close(move || open.set(false))
+            .focusable(true);
         }
     });
 }

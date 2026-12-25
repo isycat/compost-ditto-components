@@ -3,8 +3,9 @@
 use compost_ui::winit::keyboard::ModifiersState;
 
 use crate::{
-    Anchor, Limits, Measure, Pick, Pickable, Refusal, anchor_picker, dial, field, inline_edit,
-    key_field, kit::*, number_field, picker_grid, room::Room, room::notes, select_field, tag_field,
+    Anchor, AnyMaths, Limits, Measure, Parameters, Pick, Pickable, Refusal, Sums, anchor_picker,
+    dial, field, inline_edit, key_field, kit::*, number_field, picker_grid, room::Room,
+    room::notes, search_field, select_field, tag_field, with_maths, with_parameters,
 };
 
 fn wide(width: f64) -> Modifier {
@@ -57,6 +58,7 @@ fn a_number_is_held_to_its_limits() {
         min: 0.0,
         max: 30.0,
         soft: false,
+        fills: true,
     };
     let (mut room, heard) = number(None, Some(limits));
     room.click_on("Width");
@@ -246,4 +248,68 @@ fn a_dial_turns_to_where_it_is_pressed() {
     let [x, _] = room.middle("Angle");
     room.click(x, 2.0);
     assert_eq!(*heard.borrow(), ["90"]);
+}
+
+#[test]
+fn a_search_is_emptied_by_its_cross_and_by_escape_while_it_is_typed_in() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let words = remember(String::new);
+        let says = says.clone();
+        search_field(
+            words.get(),
+            move |to: String| {
+                words.set(to.clone());
+                says(to);
+            },
+            "Find",
+        )
+        .modifier(wide(200.0))
+        .focused(true);
+    });
+    room.typed("oak");
+    room.press_button("Clear");
+    room.wait(300);
+    assert_eq!(heard.borrow().last().map(String::as_str), Some(""));
+    room.typed("ash");
+    assert_eq!(heard.borrow().last().map(String::as_str), Some("ash"));
+    room.key(NamedKey::Escape);
+    room.typed("elm");
+    assert_eq!(heard.borrow().last().map(String::as_str), Some("elm"));
+}
+
+/// Those that share a row ask each how wide its number is: at rest it is still that of its text.
+#[test]
+fn a_number_at_rest_is_as_wide_as_its_text() {
+    let room = Room::of(|| {
+        row()
+            .modifier(Modifier::new().max_intrinsic_width())
+            .children(|| {
+                number_field(-1200.5, |_| {}, "Width").unit(Measure::CENTIMETRES);
+            });
+    });
+    let bounds = room.labelled("Width").and_then(|node| node.bounds());
+    let wide = bounds.map(|at| at.x1 - at.x0).expect("a place");
+    assert!(wide > 40.0, "its number has no room: {wide}");
+}
+
+#[test]
+fn a_parameters_name_is_pressed_without_entering_the_field() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let maths = AnyMaths::new(Sums::new(|name, _| (name == "seat").then_some(96.0)));
+        let parameters = Parameters::new(["seat"], says.clone());
+        with_maths(maths, || {
+            with_parameters(parameters, || {
+                number_field(48.0, |_| {}, "Width")
+                    .modifier(wide(230.0))
+                    .sum("seat / 2")
+                    .on_sum(|_| {});
+            });
+        });
+    });
+    room.holding(ModifiersState::CONTROL, |room| {
+        room.click_in("Width", 8.0, 16.0)
+    });
+    assert_eq!(*heard.borrow(), ["seat"]);
 }

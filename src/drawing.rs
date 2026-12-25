@@ -13,10 +13,10 @@ use compost_foundation::{
     modifier::ModifierExt as _,
     shape_def::{RoundedCorner, Shape},
 };
-use compost_ui::{CallbackWith, Color, Dp, Modifier, RenderSlot, compost};
+use compost_ui::{CallbackWith, Color, Dp, Modifier, RenderSlot, compost, popup::popup_depth};
 
 use crate::{
-    Ditto, Ground, Scheme, Symbol,
+    Ditto, Ground, Scheme, SignFont, Symbol,
     theme::{with_ground, with_ink},
 };
 
@@ -78,6 +78,12 @@ pub fn text(
     on_layout: Option<CallbackWith<TextLayoutResult>>,
 ) {
     let lines = lines.unwrap_or(1);
+    let spans = match SignFont::current().map(|signs| signs.drawn(content.as_str())) {
+        Some(signs) if !signs.is_empty() => {
+            Some(spans.into_iter().flatten().chain(signs).collect())
+        }
+        _ => spans,
+    };
     let mut drawn = md3::text::text(content)
         .modifier(modifier.unwrap_or_default())
         .style(style.unwrap_or_else(|| Ditto::types().body))
@@ -299,13 +305,23 @@ impl DittoModifier for Modifier {
     }
 }
 
-/// Said to what lies in a [`dialog_layer`](crate::dialog_layer()).
+/// What lies behind a window's dialogs, kept as drawn so that a dialog can blur it.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct Backdrop;
+pub(crate) struct Backdrop {
+    /// How many popups what is kept lies in, where a dialog may be part of it.
+    pub within: Option<usize>,
+}
+
+impl Backdrop {
+    /// Whether what is called here is in what is kept: a dialog there cannot blur it, being part of it.
+    fn holds_this(self) -> bool {
+        self.within.is_some_and(|depth| popup_depth() <= depth)
+    }
+}
 
 /// Whether a dialog called here blurs what it lies on.
 pub(crate) fn blurs() -> bool {
-    compost_ui::use_context::<Backdrop>().is_some()
+    compost_ui::use_context::<Backdrop>().is_some_and(|backdrop| !backdrop.get().holds_this())
         && Ditto::blur_dialogs()
         && Ditto::colors().dialog.a < 1.0
 }

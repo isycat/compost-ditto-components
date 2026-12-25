@@ -1,11 +1,11 @@
 //! Picking days.
 
 use compost_components::{canvas::DrawScope, flow_row::flow_row, modifier::ModifierExt as _};
-use compost_ui::popup::popup;
 
 use crate::{
     Along, ButtonKind, Day, IconSize, MenuEntry, MenuItem, Refusal, Shared, Side, button, chip,
-    field, floating_content, icon_button, kit::*, menu, place::Beside, theme::SEMI_BOLD,
+    field, floating_content, icon_button, kit::*, layers::layer, menu, place::Beside,
+    theme::SEMI_BOLD,
 };
 
 /// The days from the first to the last, both of them in it.
@@ -98,10 +98,9 @@ pub fn date_field(
                 .enabled(enabled);
             });
             if open.get() {
-                popup(Beside::new(Side::Below, Along::Start, Dp(4.0).into()))
-                    .isolate_keyboard_input(true)
-                    .on_dismiss_request(move || open.set(false))
-                    .child(move || {
+                layer(
+                    Beside::new(Side::Below, Along::Start, Dp(4.0).into()),
+                    move || {
                         let from = typed.get().or(value);
                         date_picker(
                             from.map_or(Shared::Mixed, Shared::Same),
@@ -113,7 +112,10 @@ pub fn date_field(
                             move || open.set(false),
                         )
                         .optional(optional);
-                    });
+                    },
+                )
+                .on_close(move || open.set(false))
+                .focusable(true);
             }
         });
 }

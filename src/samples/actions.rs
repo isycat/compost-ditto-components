@@ -1,12 +1,12 @@
 use super::{Sample, heard, line, nothing, rows, words};
 use crate::{
-    ButtonKind, Choice, IconSize, Marked, MenuEntry, MenuItem, Mode, Tone, badge, button,
-    button_group, check_row, chip, count_badge, icon_button, key_sequence, keycaps,
+    ButtonKind, Choice, IconSize, Marked, MenuEntry, MenuItem, Mode, Suggestion, Tone, badge,
+    button, button_group, check_row, chip, count_badge, icon_button, key_sequence, keycaps,
     kit::*,
     loading_mark,
     menu::menu_body,
-    mode_selector, page_button, press_pad, segmented_choice, split_button, state_dot, switch,
-    time_ruler,
+    mode_selector, page_button, press_pad, segmented_choice, split_button, state_dot,
+    suggestion_list, switch, time_ruler,
     tooltip::{Explained, rich_tooltip_body, tooltip_body},
     view_switch,
 };
@@ -206,6 +206,30 @@ pub(super) fn samples() -> Vec<Sample> {
             )
             .least(Dp(240.0))
             .lit(0);
+        }),
+        Sample::new("SuggestionList", 460, || {
+            let offer = |name: &str, detail: &str| {
+                Suggestion::new(name)
+                    .detail(detail)
+                    .icon_color(Color::from_srgba8(0xE8, 0xC4, 0x6A, 0xFF))
+                    .mark("p")
+            };
+            let long = "a detail far longer than the room that is left beside its name";
+            let mut offers = vec![
+                offer("onSurface", "Color"),
+                offer("onSurfaceVariant", "Color"),
+                offer("onPrimary", "Color"),
+                offer("onPrimaryContainer", "Color"),
+                offer("onError", long),
+            ];
+            offers.extend((0..20).map(|at| offer(&format!("onMore{at}"), "Color")));
+            suggestion_list(offers, heard)
+                .lit(1)
+                .width(Dp(460.0))
+                .most(12)
+                .typed("on")
+                .code(true)
+                .foot("2 of 25");
         }),
     ]
 }

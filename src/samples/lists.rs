@@ -208,6 +208,27 @@ pub(super) fn samples() -> Vec<Sample> {
         Sample::new("ItemList", 270, || {
             item_lists();
         }),
+        Sample::new("ScrollHints", 290, || {
+            row()
+                .item_spacing(Dp(16.0))
+                .cross_axis_alignment(CrossAxisAlignment::Center)
+                .children(|| {
+                    for (name, count) in [("Ends soon", 12), ("Long", 60)] {
+                        let size = Modifier::new().width(Dp(260.0)).height(Dp(250.0));
+                        panel(name, move || {
+                            let items = (0..count)
+                                .map(|at| {
+                                    TreeItem::new(at, format!("Part {}", at + 1))
+                                        .icon(DittoIcons::CROP_SQUARE)
+                                        .hidden(at == 1)
+                                })
+                                .collect();
+                            tree(items, HashSet::from([2]), heard);
+                        })
+                        .modifier(size);
+                    }
+                });
+        }),
         Sample::new("ReorderList", 180, || {
             popover(|| {
                 let layers = vec!["Whiskers", "Fur shadows", "Cheeks", "Base orange"];

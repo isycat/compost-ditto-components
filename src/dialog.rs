@@ -5,7 +5,7 @@ use compost_foundation::pointer_gestures::{
 };
 use compost_ui::{
     FocusProperties, FocusTraversalPolicy, Px, PxPosition, modifier::FocusModifierExt as _,
-    provide_context,
+    popup::popup_depth, provide_context,
 };
 
 use crate::{answer_row, drawing::Backdrop, floating_content, icon_button, kit::*, scroll_column};
@@ -39,8 +39,28 @@ pub fn dialog_layer(dialogs: RenderSlot, content: RenderSlot, modifier: Option<M
             boxed()
                 .modifier(Modifier::new().match_parent_size().keep_backdrop())
                 .children_shared(content);
-            provide_context(Backdrop, || dialogs.render());
+            provide_context(Backdrop { within: None }, || dialogs.render());
         });
+}
+
+/// # behind_popups
+///
+/// Holds a window's `content` where its dialogs are popups that the same surface draws: opened from anywhere in it, they
+/// blur it as those of a [`dialog_layer`] do. A dialog that is no popup would lie behind itself, and blurs nothing.
+///
+/// ## Parameters
+///
+/// - `content` — the window's, which draws its own ground.
+/// - `modifier` — layout around it.
+#[compost]
+pub fn behind_popups(content: RenderSlot, modifier: Option<Modifier>) {
+    let backdrop = Backdrop {
+        within: Some(popup_depth()),
+    };
+    boxed()
+        .modifier(modifier.unwrap_or_default().keep_backdrop())
+        .propagate_min_constraints(true)
+        .children(move || provide_context(backdrop, || content.render()));
 }
 
 /// # dialog
@@ -155,6 +175,7 @@ pub fn dialog(
 /// - `closes` — puts a cross in the heading, where the foot has no Cancel.
 /// - `on_enter` — what Enter does, where what has the keys doesn't use it.
 /// - `heading` — what stands at the right of its title.
+/// - `mark` — stands before the title, as the mark of what failed.
 /// - `foot` — its answers.
 #[compost]
 pub fn dialog_frame(
@@ -166,6 +187,7 @@ pub fn dialog_frame(
     closes: Option<bool>,
     on_enter: Option<Callback>,
     heading: Option<RenderSlot>,
+    mark: Option<RenderSlot>,
     foot: Option<RenderSlot>,
 ) {
     let touch = Ditto::touch();
@@ -254,6 +276,24 @@ pub fn dialog_frame(
                 let (title, under) = (title.clone(), under.clone());
                 floating_content(move || {
                     let (title, under) = (title.clone(), under.clone());
+                    // With no title, what it holds begins at its top, under the cross.
+                    if title.is_empty() {
+                        boxed().children(move || {
+                            column().children_shared(content);
+                            if closes {
+                                let corner = Modifier::new().align(Alignment::TopEnd);
+                                boxed().modifier(corner.padding_all(Dp(14.0))).children(
+                                    move || {
+                                        let close = Ditto::words().close();
+                                        icon_button(DittoIcons::CLOSE, close, move || {
+                                            on_close.call()
+                                        });
+                                    },
+                                );
+                            }
+                        });
+                        return;
+                    }
                     column().children(move || {
                         let (title, under) = (title.clone(), under.clone());
                         let mut head = Modifier::new().fill_max_width().size_in(
@@ -297,6 +337,13 @@ pub fn dialog_frame(
                             .cross_axis_alignment(CrossAxisAlignment::Center)
                             .children(move || {
                                 let (title, under) = (title.clone(), under.clone());
+                                if let Some(mark) = mark {
+                                    let beside =
+                                        Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO);
+                                    boxed()
+                                        .modifier(Modifier::new().padding(beside))
+                                        .children_shared(mark);
+                                }
                                 column().modifier(Modifier::new().weight(1.0)).children(
                                     move || {
                                         text(title.clone())

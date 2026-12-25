@@ -43,6 +43,7 @@ pub fn inline_edit(
     height: Option<Dp>,
     check: Option<CallbackWith<String, Option<Refusal>>>,
     #[prop(into)] begun: Option<String>,
+    #[prop(into)] placeholder: Option<String>,
 ) {
     let typing = Typing::remember();
     let height = height.unwrap_or_else(|| Dp(Ditto::sizes().row.0 - 4.0));
@@ -75,9 +76,14 @@ pub fn inline_edit(
     } else {
         Ditto::colors().primary
     };
-    let name = name.clone();
+    let placeholder = placeholder.unwrap_or_default();
+    let called = if name.is_empty() {
+        placeholder.clone()
+    } else {
+        name.clone()
+    };
     with_reason(move || {
-        let name = name.clone();
+        let (name, called, placeholder) = (name.clone(), called.clone(), placeholder.clone());
         boxed()
             .modifier(
                 Modifier::new()
@@ -89,17 +95,23 @@ pub fn inline_edit(
             )
             .alignment(Alignment::CenterStart)
             .children(move || {
-                typed_text(typing, name.clone(), name.clone(), move |typed: String| {
-                    if !typed.trim().is_empty() {
-                        on_name.call(typed.trim().to_owned());
-                    }
-                })
+                typed_text(
+                    typing,
+                    name.clone(),
+                    called.clone(),
+                    move |typed: String| {
+                        if !typed.trim().is_empty() {
+                            on_name.call(typed.trim().to_owned());
+                        }
+                    },
+                )
                 .check(move |typed: String| -> Option<Refusal> {
                     let typed = typed.trim();
                     check
                         .filter(|_| !typed.is_empty())
                         .and_then(|check| check.call(typed.to_owned()))
                 })
+                .placeholder(placeholder.clone())
                 .style(style)
                 .on_enter(move || {
                     typing.leave();

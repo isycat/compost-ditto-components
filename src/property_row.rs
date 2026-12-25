@@ -10,7 +10,7 @@ use compost_ui::{
 };
 
 use crate::{
-    MenuEntry,
+    MenuEntry, context_menu,
     frame::{changed_dot, field_button},
     kit::*,
     press::switchable,
@@ -22,12 +22,14 @@ use crate::{
 #[derive(Clone)]
 pub struct LabelColumn {
     width: State<Dp>,
+    range: (Dp, Dp),
+    on_width: Option<Handler<Dp>>,
     names: Rc<RefCell<BTreeMap<u64, String>>>,
 }
 
 impl PartialEq for LabelColumn {
     fn eq(&self, other: &Self) -> bool {
-        self.width == other.width
+        self.width == other.width && self.range == other.range && self.on_width == other.on_width
     }
 }
 
@@ -36,7 +38,30 @@ impl LabelColumn {
     pub fn remember(standard: Dp) -> Self {
         Self {
             width: remember_with_key(standard.0.to_bits(), || standard),
+            range: (Dp(48.0), Dp(280.0)),
+            on_width: None,
             names: remember(Rc::default).get(),
+        }
+    }
+
+    /// Dragged no narrower than `least` and no wider than `most`; from a width to the same one, not at all.
+    pub fn within(mut self, least: Dp, most: Dp) -> Self {
+        self.range = (least, most);
+        self
+    }
+
+    /// Hears each width it is given by hand, for a program that keeps it.
+    pub fn on_width(mut self, hears: impl Fn(Dp) + 'static) -> Self {
+        self.on_width = Some(Handler::new(hears));
+        self
+    }
+
+    fn drag(&self, to: Dp) {
+        let (least, most) = self.range;
+        let width = Dp(to.0.clamp(least.0, most.0));
+        self.set_width(width);
+        if let Some(on_width) = &self.on_width {
+            on_width.call(width);
         }
     }
 
@@ -140,6 +165,10 @@ fn back_button(changed: String, on_back: Option<Callback>) {
 /// - `on_back` — goes back to it.
 /// - `about` — explains it on a second line, on pages.
 /// - `menu` — what a right press on the name offers.
+/// - `label` — goes on the name, where a program hears that press itself.
+/// - `tip` — explains the name in a tooltip.
+/// - `wraps` — its values make the row taller, the name beside their first line.
+/// - `on_page` — on a page of settings a name is as bright as other text and takes a second line where it is long.
 #[compost]
 pub fn property_row(
     #[prop(into)] name: String,
@@ -149,17 +178,37 @@ pub fn property_row(
     on_back: Option<Callback>,
     #[prop(into)] about: Option<String>,
     menu: Option<CallbackWith<(), Vec<MenuEntry>>>,
+    label: Option<Modifier>,
+    #[prop(into)] tip: Option<String>,
+    wraps: Option<bool>,
+    on_page: Option<bool>,
 ) {
+    let label = label.unwrap_or_default();
+    let tip = tip.unwrap_or_default();
+    let wraps = wraps.unwrap_or(false);
+    let on_page = on_page.unwrap_or(false);
     column()
         .modifier(modifier.unwrap_or_default().fill_max_width())
         .children(move || {
             let set = changed.is_some();
-            let called = name.clone();
-            let label = move |place: Modifier| {
-                let called = called.clone();
-                crate::context_menu(
-                    move || menu.map_or_else(Vec::new, |menu| menu.call(())),
-                    move || row_name(called.clone(), set),
+            let (called, label, tip) = (name.clone(), label.clone(), tip.clone());
+            let named = move |place: Modifier| {
+                let (called, tip) = (called.clone(), tip.clone());
+                let place = place.then(label.clone());
+                let Some(menu) = menu else {
+                    row_name(called, set)
+                        .tip(tip)
+                        .modifier(place)
+                        .on_page(on_page);
+                    return;
+                };
+                context_menu(
+                    move || menu.call(()),
+                    move || {
+                        row_name(called.clone(), set)
+                            .tip(tip.clone())
+                            .on_page(on_page)
+                    },
                 )
                 .modifier(place);
             };
@@ -171,7 +220,7 @@ pub fn property_row(
                 }
             };
             if Ditto::touch() {
-                label(Modifier::new().padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(4.0))));
+                named(Modifier::new().padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(4.0))));
                 row()
                     .modifier(standing(Modifier::new()))
                     .item_spacing(Dp(6.0))
@@ -181,10 +230,21 @@ pub fn property_row(
                 let name = name.clone();
                 row()
                     .modifier(standing(Modifier::new()))
-                    .cross_axis_alignment(CrossAxisAlignment::Center)
+                    .cross_axis_alignment(if wraps {
+                        CrossAxisAlignment::Start
+                    } else {
+                        CrossAxisAlignment::Center
+                    })
                     .children(move || {
-                        let label = label.clone();
-                        name_cell(name.clone(), move || label(Modifier::new()));
+                        let named = named.clone();
+                        let place = if wraps {
+                            Modifier::new()
+                                .height(Ditto::sizes().control)
+                                .wrap_content_height(Alignment::CenterStart, false)
+                        } else {
+                            Modifier::new()
+                        };
+                        name_cell(name.clone(), move || named(place.clone()));
                         row()
                             .modifier(Modifier::new().weight(1.0))
                             .item_spacing(Dp(6.0))
@@ -281,12 +341,19 @@ pub fn switch_row(
 
 /// A row's name: cut where its column ends, with all of it in a tooltip then.
 #[compost]
-pub(crate) fn row_name(name: String, changed: bool) {
+pub(crate) fn row_name(
+    name: String,
+    changed: bool,
+    #[prop(into)] tip: Option<String>,
+    modifier: Option<Modifier>,
+    on_page: Option<bool>,
+) {
+    let on_page = on_page.unwrap_or(false);
     let cut = remember(|| false);
-    let tip = if cut.get() {
-        name.clone()
-    } else {
-        String::new()
+    let tip = match tip.unwrap_or_default() {
+        tip if !cut.get() => tip,
+        tip if tip.is_empty() => name.clone(),
+        tip => format!("{name}: {tip}"),
     };
     tooltip(tip, move || {
         let name = name.clone();
@@ -294,16 +361,23 @@ pub(crate) fn row_name(name: String, changed: bool) {
             .item_spacing(Dp(6.0))
             .cross_axis_alignment(CrossAxisAlignment::Center)
             .children(move || {
-                if changed {
+                // On a page the button back after its value says so alone.
+                if changed && !on_page {
                     changed_dot();
                 }
                 text(name.clone())
-                    .color(Ditto::colors().on_surface_variant)
+                    .color(if on_page {
+                        Ditto::colors().on_surface
+                    } else {
+                        Ditto::colors().on_surface_variant
+                    })
+                    .lines(if on_page { 2 } else { 1 })
                     .on_layout(move |laid: TextLayoutResult| {
                         cut.set_if_changed(laid.has_visual_overflow);
                     });
             });
-    });
+    })
+    .modifier(modifier.unwrap_or_default());
 }
 
 /// The column a row's `name` stands in. The line at its end is dragged to make it wider; a double press there fits the
@@ -335,6 +409,9 @@ pub(crate) fn name_cell(name: String, content: RenderSlot) {
                 )))
                 .children_shared(content);
             let names = names.clone();
+            if names.range.0 >= names.range.1 {
+                return;
+            }
             boxed()
                 .modifier(Modifier::new().match_parent_size())
                 .alignment(Alignment::CenterEnd)
@@ -346,7 +423,7 @@ pub(crate) fn name_cell(name: String, content: RenderSlot) {
                             .map(|name| measurer.measure_style(name, style).metrics().size[0])
                             .max()
                             .unwrap_or(0);
-                        fitted.set_width(Dp::from_pixels_f32(widest as f32) + Dp(12.0));
+                        fitted.drag(Dp::from_pixels_f32(widest as f32) + Dp(12.0));
                     });
                     spacer().modifier(
                         Modifier::new()
@@ -387,10 +464,7 @@ pub(crate) fn name_cell(name: String, content: RenderSlot) {
                                                         let by = Dp::from_pixels_f32(
                                                             change.position_change.x,
                                                         );
-                                                        let width = names.width() + by;
-                                                        names.set_width(Dp(width
-                                                            .0
-                                                            .clamp(48.0, 280.0)));
+                                                        names.drag(names.width() + by);
                                                         change.consume();
                                                     })
                                                     .await;

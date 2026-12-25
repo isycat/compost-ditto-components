@@ -2,9 +2,9 @@
 
 use std::{rc::Rc, time::Duration};
 
-use compost_ui::{accesskit::Live, popup::popup, spawn_local};
+use compost_ui::{accesskit::Live, spawn_local};
 
-use crate::{Along, Side, floating_content, kit::*, place::Beside};
+use crate::{Along, Side, floating_content, kit::*, layers::layer, place::Beside};
 
 /// What a [`status_bubble`] says: [`say`](Self::say) it as the thing happens.
 #[derive(Clone, Copy, PartialEq)]
@@ -62,12 +62,15 @@ pub fn status_bubble(status: Status, content: RenderSlot, modifier: Option<Modif
             let Some(word) = status.word.get() else {
                 return;
             };
-            popup(Beside::new(Side::Above, Along::Middle, Dp(8.0).into())).child(move || {
-                let word = word.clone();
-                key(Rc::as_ptr(&word.0).addr(), || {
-                    passing_word(status, word);
-                });
-            });
+            layer(
+                Beside::new(Side::Above, Along::Middle, Dp(8.0).into()),
+                move || {
+                    let word = word.clone();
+                    key(Rc::as_ptr(&word.0).addr(), || {
+                        passing_word(status, word);
+                    });
+                },
+            );
         });
 }
 

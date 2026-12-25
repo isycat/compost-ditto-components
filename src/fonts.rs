@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use compost_components::md3::text::{read_font_system, write_font_system};
+use compost_components::md3::text::{TextSpan, TextSpanStyle, read_font_system, write_font_system};
+use compost_ui::{provide_context, use_context};
 
 /// The families the parts write in. Roboto Flex is variable: titles are set wider, not bigger, so each width it is
 /// drawn at is a family of its own here.
@@ -38,6 +39,52 @@ impl DittoFonts {
         mono: Some("monospace"),
         code: Some("monospace"),
     };
+}
+
+/// A font of a program's own for the signs its words hold, such as the arrows and ⌘: whatever font the words are in, their
+/// signs are drawn from it, so no system draws them its own way or lacks them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignFont {
+    /// The font's family.
+    pub family: &'static str,
+    /// The signs it draws.
+    pub signs: String,
+}
+
+impl SignFont {
+    /// `signs` drawn from `family`.
+    pub fn new(family: &'static str, signs: impl Into<String>) -> Self {
+        Self {
+            family,
+            signs: signs.into(),
+        }
+    }
+
+    pub(crate) fn current() -> Option<Self> {
+        use_context::<Self>().map(|signs| signs.get())
+    }
+
+    /// The runs of its signs in `text`.
+    pub(crate) fn drawn(&self, text: &str) -> Vec<TextSpan> {
+        let style = TextSpanStyle {
+            font_family: Some(self.family),
+            ..TextSpanStyle::default()
+        };
+        let mut found: Vec<TextSpan> = Vec::new();
+        for (at, sign) in text.match_indices(|letter| self.signs.contains(letter)) {
+            let end = at + sign.len();
+            match found.last_mut() {
+                Some(last) if last.range.end == at => last.range.end = end,
+                _ => found.push(TextSpan::new(at..end, style)),
+            }
+        }
+        found
+    }
+}
+
+/// Has the words in `content` draw their signs from `signs`.
+pub fn with_signs(signs: SignFont, content: impl FnOnce()) {
+    provide_context(signs, content);
 }
 
 const FLEX: &[u8] = include_bytes!("../fonts/roboto-flex.ttf");

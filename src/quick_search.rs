@@ -511,7 +511,7 @@ fn search_row(
                 icon(symbol).size(Ditto::sizes().small_icon).tint(quiet);
             }
             text(item.name.clone())
-                .spans(found(&item.name, &query))
+                .spans(found(&item.name, &query, Ditto::colors().primary))
                 .modifier(Modifier::new().weight(1.0))
                 .color(ink);
             for more in [&item.kind, &item.keys] {

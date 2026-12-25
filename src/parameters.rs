@@ -13,8 +13,25 @@ use crate::kit::*;
 pub struct Parameters {
     /// The names.
     pub names: BTreeSet<String>,
+    find: Option<Handler<String, Vec<NamedIn>>>,
     /// Goes to where the one named is set.
     pub go_to: Handler<String>,
+}
+
+/// A name standing at a range of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedIn {
+    /// Where it stands, with whatever it is written in, as UTF-8 byte offsets.
+    pub range: Range<usize>,
+    /// The name.
+    pub name: String,
+}
+
+/// The one of `found` that `at` lies in, or at an end of.
+pub(crate) fn around(found: Vec<NamedIn>, at: usize) -> Option<NamedIn> {
+    found
+        .into_iter()
+        .find(|named| (named.range.start..=named.range.end).contains(&at))
 }
 
 impl Parameters {
@@ -25,7 +42,21 @@ impl Parameters {
     ) -> Self {
         Self {
             names: names.into_iter().map(Into::into).collect(),
+            find: None,
             go_to: Handler::new(go_to),
+        }
+    }
+
+    /// Finds the names in a text, where a program writes them its own way, as in quotes.
+    pub fn found_by(mut self, find: impl Fn(String) -> Vec<NamedIn> + 'static) -> Self {
+        self.find = Some(Handler::new(find));
+        self
+    }
+
+    pub(crate) fn find(&self, text: &str) -> Vec<NamedIn> {
+        match &self.find {
+            Some(find) => find.call(text.to_owned()),
+            None => names_in(text, &self.names),
         }
     }
 
@@ -40,7 +71,7 @@ pub fn with_parameters(parameters: Parameters, content: impl FnOnce()) {
 }
 
 /// Where each of `names` stands in `text`.
-pub(crate) fn names_in(text: &str, names: &BTreeSet<String>) -> Vec<Range<usize>> {
+fn names_in(text: &str, names: &BTreeSet<String>) -> Vec<NamedIn> {
     let mut found = Vec::new();
     let mut from = None;
     for (at, here) in text.char_indices().chain([(text.len(), ' ')]) {
@@ -50,7 +81,10 @@ pub(crate) fn names_in(text: &str, names: &BTreeSet<String>) -> Vec<Range<usize>
                 continue;
             }
             if names.contains(&text[start..at]) {
-                found.push(start..at);
+                found.push(NamedIn {
+                    range: start..at,
+                    name: text[start..at].to_owned(),
+                });
             }
             from = None;
         } else if starts {

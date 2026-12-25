@@ -5,9 +5,7 @@ use compost_components::md3::{
     text::{TextLayoutResult, TextOverflow},
 };
 use compost_foundation::modifier::ClickableArgs;
-use compost_ui::{
-    PointerEventPass, modifier::CursorModifierExt as _, popup::popup, winit::window::CursorIcon,
-};
+use compost_ui::{PointerEventPass, modifier::CursorModifierExt as _, winit::window::CursorIcon};
 
 use crate::{
     Along, MenuEntry, Side, Suggestion, context_menu,
@@ -15,6 +13,7 @@ use crate::{
     floating_content,
     frame::{Ring, field_button, field_frame},
     kit::*,
+    layers::layer,
     place::Beside,
     scroll_column, suggestion_popup, tooltip,
     typed::{Chosen, Typing, remember_suggestions, typed_text},
@@ -311,10 +310,9 @@ fn things_popup(
     on_remove: CallbackWith<usize>,
     on_go_to: Option<CallbackWith<usize>>,
 ) {
-    popup(Beside::new(Side::Below, Along::End, Dp(8.0).into()))
-        .isolate_keyboard_input(true)
-        .on_dismiss_request(move || on_close.call())
-        .child(move || {
+    layer(
+        Beside::new(Side::Below, Along::End, Dp(8.0).into()),
+        move || {
             let things = things.clone();
             floating_content(move || {
                 let things = things.clone();
@@ -363,5 +361,8 @@ fn things_popup(
                 })
                 .modifier(list);
             });
-        });
+        },
+    )
+    .on_close(move || on_close.call())
+    .focusable(true);
 }

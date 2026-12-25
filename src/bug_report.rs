@@ -1,12 +1,11 @@
 //! Feedback on a program.
 
 use compost_components::flow_row::flow_row;
-use compost_ui::popup::popup;
 
 use crate::{
     Along, ButtonKind, Choice, Handler, IconSize, Side, button, button_group, check_row,
-    dialog_frame, field, icon_button, kit::*, place::Beside, popover, press::choosable, text_area,
-    tooltip,
+    dialog_frame, field, icon_button, kit::*, layers::layer, place::Beside, popover,
+    press::choosable, text_area, tooltip,
 };
 
 /// A file that goes with feedback.
@@ -375,10 +374,9 @@ fn another_emoji(feedback: Feedback, own: String) {
         });
         if open.get() {
             let own = own.clone();
-            popup(Beside::new(Side::Below, Along::End, Dp(4.0).into()))
-                .isolate_keyboard_input(true)
-                .on_dismiss_request(move || open.set(false))
-                .child(move || {
+            layer(
+                Beside::new(Side::Below, Along::End, Dp(4.0).into()),
+                move || {
                     let own = own.clone();
                     popover(move || {
                         let says = Ditto::words().another_emoji();
@@ -393,7 +391,10 @@ fn another_emoji(feedback: Feedback, own: String) {
                         .modifier(Modifier::new().width(Dp(140.0)))
                         .placeholder(says);
                     });
-                });
+                },
+            )
+            .on_close(move || open.set(false))
+            .focusable(true);
         }
     });
 }

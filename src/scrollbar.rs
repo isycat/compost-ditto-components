@@ -2,7 +2,7 @@
 
 use compost_components::{
     canvas::DrawScope,
-    md3::{lazy_list::LazyListState, scrollable::ScrollState},
+    md3::{lazy_grid::LazyGridState, lazy_list::LazyListState, scrollable::ScrollState},
     popup_alignment::AlignedPopup,
 };
 use compost_ui::{
@@ -86,6 +86,45 @@ impl Scrolled for LazyListState {
         let size = each(*self);
         let index = (offset / size).max(0.0) as usize;
         self.scroll_to_item_offset(index, (offset - index as f32 * size).round().max(0.0));
+    }
+}
+
+/// How high each row of a grid is taken to be: as those seen.
+fn each_row(state: LazyGridState) -> f32 {
+    let seen = state.visible_items();
+    if seen.is_empty() {
+        1.0
+    } else {
+        seen.iter().map(|item| item.size).sum::<f32>() / seen.len() as f32 + state.line_spacing()
+    }
+}
+
+/// In how many rows a grid's items stand.
+pub(crate) fn rows(state: LazyGridState) -> usize {
+    state.total_items_count().div_ceil(state.items_per_line())
+}
+
+/// Its unseen rows are taken to be as high as those seen.
+impl Scrolled for LazyGridState {
+    fn offset(&self) -> f32 {
+        self.visible_items().first().map_or(0.0, |first| {
+            (first.index / self.items_per_line()) as f32 * each_row(*self) - first.offset
+        })
+    }
+
+    fn viewport(&self) -> f32 {
+        self.viewport_end_offset()
+    }
+
+    fn content(&self) -> f32 {
+        rows(*self) as f32 * each_row(*self)
+    }
+
+    fn to(&self, offset: f32) {
+        let size = each_row(*self);
+        let row = (offset / size).max(0.0) as usize;
+        let into = (offset - row as f32 * size).round().max(0.0);
+        self.scroll_to_item_offset(row * self.items_per_line(), into);
     }
 }
 

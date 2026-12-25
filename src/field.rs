@@ -2,25 +2,27 @@
 
 use std::ops::Range;
 
-use compost_components::md3::{
-    modifier::ModifierExt as _,
-    scrollable::remember_scroll_state,
-    text::{TextSpan, TextSpanStyle},
-    text_input::TextTransformation as _,
-};
-use compost_ui::popup::popup;
-
 use crate::{
     Along, Side, Suggestion, floating_content,
     frame::{Ring, field_button, field_frame},
     kit::*,
+    layers::layer,
     loading_mark,
     place::Beside,
     scroll_hints,
     suggestions::suggestion_popup,
     sums::Refusal,
     theme::BOLD,
+    tooltip,
     typed::{Chosen, Typing, UnitDrawn, remember_suggestions, typed_text},
+};
+use compost_components::md3::{
+    modifier::ModifierExt as _,
+    scrollable::remember_scroll_state,
+    text::{TextSpan, TextSpanStyle},
+    text_input::{
+        PasswordTransformation, TextFieldLayout, TextTransformation as _, VisualTransformation,
+    },
 };
 
 /// A value as several chosen things have it.
@@ -67,7 +69,7 @@ impl From<&str> for Shared<String> {
 
 /// # field
 ///
-/// One line of text.
+/// One line of text. One too long for it ends in an ellipsis at rest, with all of it in a tooltip.
 ///
 /// ## Parameters
 ///
@@ -84,6 +86,18 @@ impl From<&str> for Shared<String> {
 /// - `code` — sets it in the face of code.
 /// - `suggest` — what could finish the text as typed, best first: shown under it, and never in the way of typing.
 /// - `on_draft` — hears each letter before it is kept, and none where the old text comes back.
+/// - `live` — each letter is kept, for a name that shows elsewhere as it is typed.
+/// - `secret` — shown as dots, never in the clear, as a password is.
+/// - `selection` — what of its text is chosen as it is entered; else all of it by the keys, and a press puts the caret
+///   down.
+/// - `chosen_by_press` — a press chooses that too, as in a value mostly typed over; a second press puts the caret down.
+/// - `draw` — draws what is typed, as code in its colours.
+/// - `style` — where its text has a size or a face of its own.
+/// - `on_space` — hears a space typed, for a text that has none: the key is then its surroundings' to use.
+/// - `on_enter` — Enter, once what is typed is kept: true where it was used.
+/// - `on_escape` — Escape with nothing typed, in place of leaving: false where it is still to be heard outside, as by a
+///   dialog.
+/// - `lead` — what stands before its text.
 /// - `trail` — what stands at its end.
 #[compost]
 pub fn field(
@@ -100,6 +114,16 @@ pub fn field(
     code: Option<bool>,
     suggest: Option<CallbackWith<String, Vec<Suggestion>>>,
     on_draft: Option<CallbackWith<Option<String>>>,
+    live: Option<bool>,
+    secret: Option<bool>,
+    selection: Option<CallbackWith<String, Range<usize>>>,
+    chosen_by_press: Option<bool>,
+    #[prop(into)] draw: Option<VisualTransformation>,
+    style: Option<TextStyle>,
+    on_space: Option<Callback>,
+    on_enter: Option<CallbackWith<(), bool>>,
+    on_escape: Option<CallbackWith<(), bool>>,
+    lead: Option<RenderSlot>,
     trail: Option<RenderSlot>,
 ) {
     let typing = Typing::remember();
@@ -117,28 +141,76 @@ pub fn field(
     let enabled = enabled.unwrap_or(true);
     let wrong = typing.wrong().or(error);
     let reason = wrong.clone();
-    let style = if code.unwrap_or(false) {
-        Ditto::types().code
+    let style = style.unwrap_or_else(|| {
+        if code.unwrap_or(false) {
+            Ditto::types().code
+        } else {
+            Ditto::types().body
+        }
+    });
+    let secret = secret.unwrap_or(false);
+    let live = live.unwrap_or(false);
+    let chosen_by_press = chosen_by_press.unwrap_or(false);
+    let draw = if secret {
+        PasswordTransformation::default().into()
     } else {
-        Ditto::types().body
+        draw.unwrap_or_default()
     };
     with_reason(move || {
         let (value, name, placeholder) = (value.clone(), name.clone(), placeholder.clone());
+        let draw = draw.clone();
         let ring = Ring::of(
             wrong.is_some(),
             typing.focused(),
             source.with(InteractionState::is_hovered),
         );
         field_frame(ring, move || {
-            typed_text(typing, value.clone(), name.clone(), on_set)
-                .modifier(Modifier::new().weight(1.0))
-                .check_optional(check)
-                .on_draft_optional(on_draft)
-                .placeholder(placeholder.clone())
-                .enabled(enabled)
-                .style(style)
-                .source(source)
-                .on_key(move |event: KeyEvent| offered.keyed(&event));
+            let width = remember(|| 0.0_f32);
+            let layout = remember(|| None::<TextFieldLayout>);
+            let cut = !secret
+                && !typing.focused()
+                && width.get() > 0.0
+                && layout
+                    .get()
+                    .is_some_and(|layout| layout.width().ceil() > width.get());
+            let whole = if cut { typing.text() } else { String::new() };
+            let (value, name, placeholder) = (value.clone(), name.clone(), placeholder.clone());
+            let draw = draw.clone();
+            tooltip(whole, move || {
+                typed_text(typing, value.clone(), name.clone(), on_set)
+                    .modifier(
+                        Modifier::new()
+                            .fill_max_width()
+                            .alpha(if cut { 0.0 } else { 1.0 }),
+                    )
+                    .check_optional(check)
+                    .on_draft_optional(on_draft)
+                    .placeholder(placeholder.clone())
+                    .enabled(enabled)
+                    .style(style)
+                    .selection_optional(selection)
+                    .chosen_by_press(chosen_by_press)
+                    .live(live)
+                    .on_space_optional(on_space)
+                    .on_escape_optional(on_escape)
+                    .draw(draw.clone())
+                    .secret(secret)
+                    .source(source)
+                    .on_key(move |event: KeyEvent| offered.keyed(&event))
+                    .on_enter_optional(on_enter)
+                    .on_layout(move |now: TextFieldLayout| layout.set(Some(now)));
+                if cut {
+                    let drawn = draw.filter(&typing.text());
+                    text(drawn.text().to_owned())
+                        .spans(drawn.spans().to_vec())
+                        .style(style);
+                }
+            })
+            .modifier(Modifier::new().weight(1.0).on_layout_size_changed(
+                move |size: PxSize| {
+                    width.set_if_changed(size.width.to_f32());
+                },
+            ));
         })
         .modifier(Modifier::new().fill_max_width())
         .enabled(enabled)
@@ -147,6 +219,9 @@ pub fn field(
                 crate::icon(symbol)
                     .size(Ditto::sizes().small_icon)
                     .tint(Ditto::colors().on_surface_variant);
+            }
+            if let Some(lead) = lead {
+                lead.render();
             }
         })
         .trail(move || {
@@ -235,9 +310,9 @@ pub(crate) fn with_reason(
 
 #[compost]
 fn reason_popup(reason: String) {
-    popup(Beside::new(Side::Below, Along::Start, Dp(4.0).into()))
-        .preserve_focus_on_pointer_press(true)
-        .child(move || {
+    layer(
+        Beside::new(Side::Below, Along::Start, Dp(4.0).into()),
+        move || {
             let reason = reason.clone();
             floating_content(move || {
                 text(reason.clone())
@@ -250,7 +325,8 @@ fn reason_popup(reason: String) {
                     .color(Ditto::colors().error)
                     .lines(3);
             });
-        });
+        },
+    );
 }
 
 /// What Enter does in a [`text_area`].
@@ -366,6 +442,38 @@ pub fn text_area(
     .modifier(modifier.unwrap_or_default());
 }
 
+/// # area_frame
+///
+/// The ground and ring of a [`text_area`], round text a program edits in its own way, as one that checks spelling.
+///
+/// ## Parameters
+///
+/// - `focused` — whether what is in it has the keyboard.
+/// - `content` — the text.
+/// - `modifier` — layout and drawing around it.
+/// - `least` — how many lines it has room for at least, 3 unless said otherwise.
+#[compost]
+pub fn area_frame(
+    focused: bool,
+    content: RenderSlot,
+    modifier: Option<Modifier>,
+    least: Option<usize>,
+) {
+    let line = Ditto::types().body.line_height.unwrap_or(Dp::ZERO).0;
+    field_frame(Ring::of(false, focused, false), move || {
+        boxed()
+            .modifier(
+                Modifier::new()
+                    .weight(1.0)
+                    .padding_symmetric(Dp::ZERO, Dp(6.0)),
+            )
+            .children_shared(content);
+    })
+    .modifier(modifier.unwrap_or_default())
+    .height(Dp(line * least.unwrap_or(3) as f64 + 12.0))
+    .lines(true);
+}
+
 /// # search_field
 ///
 /// Narrows what is under it, on every letter. Escape clears it and then leaves.
@@ -381,6 +489,8 @@ pub fn text_area(
 /// - `on_key` — hears each key first, as the list it stands over takes the arrows.
 /// - `focused` — takes the keyboard as it appears.
 /// - `working` — whether it is still looking.
+/// - `on_escape` — Escape with nothing in it, in place of leaving: false where it is still to be heard outside, as by a
+///   dialog.
 /// - `trail` — what stands at its end.
 #[compost]
 pub fn search_field(
@@ -393,6 +503,7 @@ pub fn search_field(
     on_key: Option<CallbackWith<KeyEvent, bool>>,
     focused: Option<bool>,
     working: Option<bool>,
+    on_escape: Option<CallbackWith<(), bool>>,
     trail: Option<RenderSlot>,
 ) {
     let typing = Typing::remember();
@@ -421,6 +532,7 @@ pub fn search_field(
             })
             .placeholder(placeholder.clone())
             .source(source)
+            .on_escape_optional(on_escape)
             .on_key(move |event: KeyEvent| {
                 if on_key
                     .as_ref()
@@ -439,7 +551,7 @@ pub fn search_field(
                             on_enter.call();
                         }
                     }
-                    Some(NamedKey::Escape) if !empty => on_text.call(String::new()),
+                    Some(NamedKey::Escape) if !empty => typing.replace(""),
                     _ => return false,
                 }
                 true
@@ -461,25 +573,31 @@ pub fn search_field(
             loading_mark().size(Dp(14.0)).at_once(true);
         }
         if !empty {
+            // The press took the keyboard to the cross, which goes with the text.
             field_button(DittoIcons::CLOSE, Ditto::words().clear(), move || {
-                on_text.call(String::new());
+                typing.requester.request_focus();
+                typing.replace("");
             });
         }
     });
 }
 
-/// The letters of `query` found in `text`, bold and in the accent.
-pub(crate) fn found(text: &str, query: &str) -> Vec<TextSpan> {
+/// The letters of `query` found in `text`, bold and in `color`, the accent as a rule.
+pub(crate) fn found(text: &str, query: &str, color: Color) -> Vec<TextSpan> {
     let style = TextSpanStyle {
-        color: Some(Ditto::colors().primary),
+        color: Some(color),
         font_weight: Some(BOLD),
         ..TextSpanStyle::default()
     };
-    matched(text, query)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|letter| TextSpan::new(letter, style.clone()))
-        .collect()
+    // Letters side by side in one style: one for each would have the text set in as many pieces.
+    let mut runs: Vec<TextSpan> = Vec::new();
+    for letter in matched(text, query).unwrap_or_default() {
+        match runs.last_mut() {
+            Some(last) if last.range.end == letter.start => last.range.end = letter.end,
+            _ => runs.push(TextSpan::new(letter, style)),
+        }
+    }
+    runs
 }
 
 fn alike(one: char, other: char) -> bool {

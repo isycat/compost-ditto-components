@@ -42,7 +42,7 @@ impl Ring {
     }
 }
 
-const FILL: f32 = 0.52;
+pub(crate) const FIELD_FILL: f32 = 0.52;
 
 /// The frame every value sits in: its ground, its ring drawn inside so that nothing moves, and its slots from left to
 /// right: the axis's edge, `lead`, `content`, `trail`. `fill` is where the value stands in its range, 0 to 1, always
@@ -139,7 +139,7 @@ fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
                         Modifier::new()
                             .fill_max_height()
                             .fill_max_width_fraction(fill.clamp(0.0, 1.0))
-                            .background(colors.primary_container.with_alpha(FILL)),
+                            .background(colors.primary_container.with_alpha(FIELD_FILL)),
                     )
                     .children(move || {
                         if ring != Ring::Focused && ring != Ring::Wrong {
@@ -165,11 +165,22 @@ fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
         });
 }
 
+/// # field_button
+///
 /// A control within a field, at its end: 20 square, or 40 by touch.
+///
+/// ## Parameters
+///
+/// - `symbol` — its picture.
+/// - `name` — what it does, in a tooltip.
+/// - `on_click` — does it.
+/// - `modifier` — layout and drawing around it.
+/// - `tint` — the picture's colour.
+/// - `size` — how large the picture is, 14 dp unless said otherwise.
 #[compost]
-pub(crate) fn field_button(
+pub fn field_button(
     symbol: Symbol,
-    name: String,
+    #[prop(into)] name: String,
     on_click: Callback,
     modifier: Option<Modifier>,
     tint: Option<Color>,
