@@ -6,7 +6,9 @@ use compost_components::{
 };
 use compost_ui::accesskit::Live;
 
-use crate::{ButtonKind, Handler, Tone, badge, button, floating_content, icon_button, kit::*};
+use crate::{
+    ButtonKind, Handler, Tone, badge, button, floating_content, icon_button, kit::*, loading_mark,
+};
 
 /// What a [`notice_bar`] offers: the fix, named as what it does.
 #[derive(Clone, PartialEq)]
@@ -158,11 +160,15 @@ fn notice_body(
                         Tone::Good => DittoIcons::CHECK,
                         _ => DittoIcons::INFO,
                     });
-                    icon(mark).size(Dp(16.0)).tint(if said.tone == Tone::Quiet {
-                        Ditto::colors().primary
+                    if said.progress.is_some() && said.icon.is_none() {
+                        loading_mark().size(Dp(16.0)).at_once(true);
                     } else {
-                        said.tone.ink()
-                    });
+                        icon(mark).size(Dp(16.0)).tint(if said.tone == Tone::Quiet {
+                            Ditto::colors().primary
+                        } else {
+                            said.tone.ink()
+                        });
+                    }
                     let mut stands = shares.clone();
                     if let Some(on_text) = on_text {
                         let look = Pressable::new(rounded(Dp(4.0)));

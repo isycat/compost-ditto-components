@@ -29,6 +29,8 @@ pub struct Choice<T> {
     pub color: Option<Color>,
     /// Whether it can be chosen now.
     pub enabled: bool,
+    /// What choosing it does, in a tooltip.
+    pub tip: String,
 }
 
 impl<T> Choice<T> {
@@ -41,7 +43,14 @@ impl<T> Choice<T> {
             icon_only: false,
             color: None,
             enabled: true,
+            tip: String::new(),
         }
+    }
+
+    /// What choosing it does, in a tooltip.
+    pub fn tip(mut self, tip: impl Into<String>) -> Self {
+        self.tip = tip.into();
+        self
     }
 
     /// A picture beside its name.
@@ -203,6 +212,7 @@ struct Named {
     icon: Option<Symbol>,
     icon_only: bool,
     color: Option<Color>,
+    tip: String,
 }
 
 impl Named {
@@ -212,6 +222,7 @@ impl Named {
             icon: choice.icon,
             icon_only: choice.icon_only,
             color: choice.color,
+            tip: choice.tip.clone(),
         }
     }
 }
@@ -223,7 +234,9 @@ fn choice_face(choice: Named, on: bool, modifier: Modifier) {
     } else {
         Ditto::colors().on_surface_variant
     });
-    let tip = if choice.icon_only {
+    let tip = if !choice.tip.is_empty() {
+        choice.tip.clone()
+    } else if choice.icon_only {
         choice.name.clone()
     } else {
         String::new()
@@ -454,23 +467,27 @@ pub fn view_switch<T: Clone + PartialEq + 'static>(
                             move || on_show.call(value.clone()),
                         );
                         let name = view.name.clone();
-                        boxed()
-                            .modifier(
-                                pressed
-                                    .padding_symmetric(Dp(10.0), Dp::ZERO)
-                                    .max_intrinsic_width(),
-                            )
-                            .alignment(Alignment::Center)
-                            .children(move || {
-                                lit_word(name.clone(), on);
-                                if on {
-                                    spacer().modifier(line_under(
-                                        Modifier::new().align(Alignment::BottomCenter),
-                                        Ditto::colors().primary,
-                                        Dp(2.0),
-                                    ));
-                                }
-                            });
+                        tooltip(view.tip.clone(), move || {
+                            let name = name.clone();
+                            boxed()
+                                .modifier(
+                                    pressed
+                                        .clone()
+                                        .padding_symmetric(Dp(10.0), Dp::ZERO)
+                                        .max_intrinsic_width(),
+                                )
+                                .alignment(Alignment::Center)
+                                .children(move || {
+                                    lit_word(name.clone(), on);
+                                    if on {
+                                        spacer().modifier(line_under(
+                                            Modifier::new().align(Alignment::BottomCenter),
+                                            Ditto::colors().primary,
+                                            Dp(2.0),
+                                        ));
+                                    }
+                                });
+                        });
                     });
                 }
             });

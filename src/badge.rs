@@ -35,6 +35,19 @@ impl Tone {
             Self::Outside => colors.tertiary,
         }
     }
+
+    /// The ground of what is filled in this tone, and the colour of what stands on it.
+    pub(crate) fn fill(self) -> (Color, Color) {
+        let colors = Ditto::colors();
+        match self {
+            Self::Quiet => (Ditto::tile(), colors.on_surface_variant),
+            Self::Chosen => (colors.primary_container, colors.on_primary_container),
+            Self::Good => (colors.success_container, colors.success),
+            Self::Warning => (colors.warning_container, colors.on_warning_container),
+            Self::Failed => (colors.error_container, colors.on_error_container),
+            Self::Outside => (colors.tertiary_container, colors.on_tertiary_container),
+        }
+    }
 }
 
 /// # badge
@@ -54,15 +67,7 @@ pub fn badge(
     tone: Option<Tone>,
     icon: Option<Symbol>,
 ) {
-    let colors = Ditto::colors();
-    let (ground, ink) = match tone.unwrap_or_default() {
-        Tone::Quiet => (Ditto::tile(), colors.on_surface_variant),
-        Tone::Chosen => (colors.primary_container, colors.on_primary_container),
-        Tone::Good => (colors.success_container, colors.success),
-        Tone::Warning => (colors.warning_container, colors.on_warning_container),
-        Tone::Failed => (colors.error_container, colors.on_error_container),
-        Tone::Outside => (colors.tertiary_container, colors.on_tertiary_container),
-    };
+    let (ground, ink) = tone.unwrap_or_default().fill();
     let style = TextStyle {
         font_weight: SEMI_BOLD,
         ..Ditto::types().caption

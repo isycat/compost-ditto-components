@@ -15,7 +15,7 @@ use crate::{
     Choice, Handler, Limits, Side, field, floating_content, icon_button,
     kit::*,
     number_field,
-    press::focus_ring,
+    press::{choosable, focus_ring},
     segmented_choice,
     select_field::{Opened, pressed_field},
     sums::Refusal,
@@ -194,6 +194,44 @@ pub(crate) fn swatch(size: Dp, modifier: Modifier, color: Option<Color>) {
             .size(size, size)
             .inside_line(Dp(1.0), edge, rounded(Dp(4.0))),
     );
+}
+
+/// # swatch_button
+///
+/// One colour among others to choose, with a line round the one chosen.
+///
+/// ## Parameters
+///
+/// - `color` — the colour.
+/// - `chosen` — whether it is the one.
+/// - `on_choose` — makes it so.
+/// - `name` — what it is called.
+/// - `modifier` — layout around it.
+#[compost]
+pub fn swatch_button(
+    color: Color,
+    chosen: bool,
+    on_choose: Callback,
+    #[prop(into)] name: String,
+    modifier: Option<Modifier>,
+) {
+    let shape = rounded(Dp(6.0));
+    tooltip(name.clone(), move || {
+        let mut under = Modifier::new()
+            .size(Dp(24.0), Dp(24.0))
+            .semantics(SemanticsArgs::labelled(name.clone()));
+        if chosen {
+            under = under.inside_line(Dp(2.0), Ditto::colors().primary, shape);
+        }
+        let look = Pressable::new(shape).role(Role::RadioButton);
+        boxed()
+            .modifier(choosable(under, look, chosen, on_choose))
+            .alignment(Alignment::Center)
+            .children(move || {
+                swatch(Dp(16.0), Modifier::new()).color(color);
+            });
+    })
+    .modifier(modifier.unwrap_or_default());
 }
 
 fn checker(scope: &DrawScope, cell: f32) {

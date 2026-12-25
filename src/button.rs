@@ -159,59 +159,77 @@ pub fn page_button(
 }
 
 #[derive(Clone, PartialEq)]
-struct Label {
-    words: String,
-    icon: Option<Symbol>,
-    kind: ButtonKind,
-    busy: bool,
-    large: bool,
+pub(crate) struct Label {
+    pub(crate) words: String,
+    pub(crate) icon: Option<Symbol>,
+    pub(crate) kind: ButtonKind,
+    pub(crate) busy: bool,
+    pub(crate) large: bool,
 }
 
 #[compost]
 fn sized_button(label: Label, on_click: Callback, modifier: Modifier, enabled: bool, tip: String) {
-    let source = remember(InteractionState::new);
     tooltip(tip, move || {
-        let kind = label.kind;
-        let large = label.large;
-        let height = if large {
-            Dp(40.0)
-        } else {
-            Ditto::sizes().button
-        };
-        // The pill squares its corners while pressed, on the spring.
-        let round = kind.filled() && !source.with(InteractionState::is_pressed);
-        let radius = if round { height / 2.0 } else { Dp(8.0) };
-        let shape = rounded(animate_dp_as_state(radius, settle()).value());
-        let line = if kind == ButtonKind::Danger {
-            Ditto::colors().error
-        } else {
-            Color::TRANSPARENT
-        };
-        let side = if large {
-            Dp(16.0)
-        } else {
-            Ditto::sizes().button_padding
-        };
-        let label = label.clone();
-        boxed()
-            .modifier(
-                pressable(
-                    Modifier::new().height(height),
-                    Pressable::new(shape)
-                        .enabled(enabled)
-                        .source(source)
-                        .ground(kind.ground()),
-                    on_click,
-                )
-                .inside_line(Dp(1.0), line, shape)
-                .padding_symmetric(side, Dp::ZERO),
-            )
-            .alignment(Alignment::Center)
-            .children(move || {
-                button_label(label.clone());
-            });
+        button_face(label.clone(), move |face: Face| {
+            let look = Pressable::new(face.shape)
+                .enabled(enabled)
+                .source(face.source)
+                .ground(face.ground);
+            pressable(face.under, look, on_click)
+        });
     })
     .modifier(modifier);
+}
+
+/// What makes a button of what is drawn as one: the shape it has now, what it is to tell of its presses, and its ground.
+pub(crate) struct Face {
+    pub(crate) under: Modifier,
+    pub(crate) shape: Shape,
+    pub(crate) source: State<InteractionState>,
+    pub(crate) ground: Color,
+}
+
+/// A button as it is drawn, `press` making it one.
+#[compost]
+pub(crate) fn button_face(label: Label, press: CallbackWith<Face, Modifier>) {
+    let source = remember(InteractionState::new);
+    let kind = label.kind;
+    let large = label.large;
+    let height = if large {
+        Dp(40.0)
+    } else {
+        Ditto::sizes().button
+    };
+    // The pill squares its corners while pressed, on the spring.
+    let round = kind.filled() && !source.with(InteractionState::is_pressed);
+    let radius = if round { height / 2.0 } else { Dp(8.0) };
+    let shape = rounded(animate_dp_as_state(radius, settle()).value());
+    let line = if kind == ButtonKind::Danger {
+        Ditto::colors().error
+    } else {
+        Color::TRANSPARENT
+    };
+    let side = if large {
+        Dp(16.0)
+    } else {
+        Ditto::sizes().button_padding
+    };
+    let pressed = press.call(Face {
+        under: Modifier::new().height(height),
+        shape,
+        source,
+        ground: kind.ground(),
+    });
+    boxed()
+        .modifier(
+            pressed
+                .inside_line(Dp(1.0), line, shape)
+                .padding_symmetric(side, Dp::ZERO),
+        )
+        .alignment(Alignment::Center)
+        .children(move || {
+            button_label(label.clone());
+        });
 }
 
 #[compost]

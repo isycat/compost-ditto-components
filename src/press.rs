@@ -1,6 +1,6 @@
 //! Whatever can be pressed.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use compost_components::modifier::{ModifierExt as _, Outline};
 use compost_foundation::{
@@ -81,7 +81,11 @@ enum Take {
     Press(Callback),
     Choose(bool, Callback),
     Switch(bool, CallbackWith<bool>),
+    Own(Rc<Taken>),
 }
+
+/// How something hears its presses itself: over its ground, told of in this source, the keys on it asked for by this.
+type Taken = dyn Fn(Modifier, State<InteractionState>, FocusRequester) -> Modifier;
 
 /// Something pressed: its ground in its shape, the hand, the theme's step of tone under the pointer, a ring while the
 /// keys are on it, and all of it dimmed where it cannot be pressed now.
@@ -118,6 +122,18 @@ pub(crate) fn switchable(
     })
 }
 
+/// [`pressable`] for what `takes` its presses itself.
+pub(crate) fn pressed(
+    under: Modifier,
+    look: Pressable,
+    takes: impl Fn(Modifier, State<InteractionState>, FocusRequester) -> Modifier + 'static,
+) -> Modifier {
+    under.push_build(Pressed {
+        look,
+        take: Take::Own(Rc::new(takes)),
+    })
+}
+
 struct Pressed {
     look: Pressable,
     take: Take,
@@ -139,6 +155,7 @@ impl BuildModifierNode for Pressed {
         let ground = standing.clip_shape(look.shape).background(look.ground);
         let role = Some(look.role);
         let taking = match self.take.clone() {
+            Take::Own(takes) => return Some(takes(ground, source, focus)),
             Take::Press(on_click) => ground.clickable(ClickableArgs {
                 on_click,
                 enabled,

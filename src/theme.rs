@@ -203,6 +203,17 @@ pub enum Scheme {
     Contrast,
 }
 
+impl Scheme {
+    /// Its colours.
+    pub fn colors(self) -> DittoColors {
+        match self {
+            Self::Dark => *DARK_COLORS,
+            Self::Light => *LIGHT_COLORS,
+            Self::Contrast => *CONTRAST_COLORS,
+        }
+    }
+}
+
 /// What a part lies on. The same fill reads as a grey slab on see-through glass and as nothing on the window, so
 /// resting fills are fainter on glass, and never two tiers above it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -219,6 +230,7 @@ pub enum Ground {
 #[derive(Clone)]
 struct Theme {
     scheme: Scheme,
+    colors: DittoColors,
     touch: bool,
     types: DittoType,
     motion: DittoMotion,
@@ -229,6 +241,7 @@ struct Theme {
 impl PartialEq for Theme {
     fn eq(&self, other: &Self) -> bool {
         self.scheme == other.scheme
+            && self.colors == other.colors
             && self.touch == other.touch
             && self.types == other.types
             && self.motion == other.motion
@@ -258,12 +271,8 @@ impl Ditto {
     }
 
     /// The colours.
-    pub fn colors() -> &'static DittoColors {
-        match Self::scheme() {
-            Scheme::Dark => &DARK_COLORS,
-            Scheme::Light => &LIGHT_COLORS,
-            Scheme::Contrast => &CONTRAST_COLORS,
-        }
+    pub fn colors() -> DittoColors {
+        read(|theme| theme.colors, || Scheme::default().colors())
     }
 
     /// The text styles.
@@ -375,6 +384,7 @@ pub(crate) fn with_ground<R>(ground: Ground, content: impl FnOnce() -> R) -> R {
 /// - `reduce_motion` — everything that moves does so at once.
 /// - `blur_dialogs` — Preferences' "Blur dialog backgrounds": off, dialogs take the panels' ground.
 /// - `words` — what the parts themselves say, for a program that is translated.
+/// - `colors` — the scheme's, but in a program that still has some of its own.
 ///
 /// ## Examples
 ///
@@ -398,14 +408,17 @@ pub fn ditto_theme(
     reduce_motion: Option<bool>,
     blur_dialogs: Option<bool>,
     #[prop(skip_eq)] words: Option<Rc<dyn DittoWords>>,
+    colors: Option<DittoColors>,
 ) {
+    let scheme = scheme.unwrap_or_default();
     let own: Rc<dyn DittoWords> = remember(|| Rc::new(English) as Rc<dyn DittoWords>).get();
     let escapes = remember(Escapes::default).get();
     let fonts = fonts.unwrap_or(DittoFonts::CARRIED);
     remember(fonts::carry);
     let touch = touch.unwrap_or(false);
     let theme = Theme {
-        scheme: scheme.unwrap_or_default(),
+        scheme,
+        colors: colors.unwrap_or_else(|| scheme.colors()),
         touch,
         types: DittoType::new(fonts, touch),
         motion: DittoMotion {

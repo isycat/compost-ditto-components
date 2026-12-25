@@ -6,7 +6,7 @@ use crate::kit::*;
 
 mod actions;
 pub(crate) mod canvas;
-mod fields;
+pub(crate) mod fields;
 mod files;
 mod frame;
 mod lists;

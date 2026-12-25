@@ -158,6 +158,18 @@ pub trait DittoWords {
     fn earlier(&self) -> String {
         "Earlier".into()
     }
+    fn dismiss(&self) -> String {
+        "Dismiss".into()
+    }
+    fn dismiss_ended(&self) -> String {
+        "Dismiss ended".into()
+    }
+    fn version(&self) -> String {
+        "Version".into()
+    }
+    fn copy_about(&self) -> String {
+        "Copy the name and version".into()
+    }
     fn nothing_running(&self) -> String {
         "Nothing is running".into()
     }
@@ -212,6 +224,9 @@ pub trait DittoWords {
     fn feedback_kind(&self) -> String {
         "Type".into()
     }
+    fn choose_kind(&self) -> String {
+        "Choose a type first".into()
+    }
     /// A bug, a feature request, a question, anything else.
     fn feedback_kinds(&self) -> Vec<String> {
         ["Bug", "Feature request", "Question", "General"]
@@ -247,6 +262,10 @@ pub trait DittoWords {
     }
     fn another_emoji(&self) -> String {
         "Another emoji".into()
+    }
+    /// Over the files of a report.
+    fn files_title(&self) -> String {
+        "Files".into()
     }
     fn attach_files(&self) -> String {
         "Attach files".into()

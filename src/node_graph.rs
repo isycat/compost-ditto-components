@@ -240,7 +240,7 @@ pub fn node_graph(
         actions: latest(actions),
         held: remember(|| None),
     };
-    let colors = *Ditto::colors();
+    let colors = Ditto::colors();
     let escapes = Escapes::current();
     let asked = remember(|| None::<(PxPosition, Vec<MenuEntry>)>);
     let paper = Paper {

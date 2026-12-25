@@ -1,6 +1,6 @@
 //! Small toggles, filters and tags.
 
-use crate::{kit::*, press::switchable};
+use crate::{Tone, kit::*, press::switchable, tooltip};
 
 pub(crate) const CHIP: Shape = rounded(Dp(8.0));
 
@@ -19,6 +19,10 @@ pub(crate) const CHIP: Shape = rounded(Dp(8.0));
 /// - `opens_menu` — gives it an arrow.
 /// - `enabled` — whether it can be pressed now.
 /// - `on_remove` — gives it a cross at its end, which does this.
+/// - `on_dot` — makes the dot press by itself, to choose another colour.
+/// - `dot_name` — what that dot is called.
+/// - `tone` — what it is filled in while on: where being on is worth a warning or has cut something off, as a muted
+///   microphone has, it says so.
 #[compost]
 pub fn chip(
     #[prop(into)] words: String,
@@ -30,14 +34,18 @@ pub fn chip(
     opens_menu: Option<bool>,
     enabled: Option<bool>,
     on_remove: Option<Callback>,
+    on_dot: Option<Callback>,
+    #[prop(into)] dot_name: Option<String>,
+    tone: Option<Tone>,
 ) {
+    let tone = tone.unwrap_or(Tone::Chosen);
     let height = if Ditto::touch() {
         Dp(40.0)
     } else {
         Ditto::sizes().control
     };
     let ground = if on {
-        Ditto::colors().secondary_container
+        tone.fill().0
     } else {
         Color::TRANSPARENT
     };
@@ -54,7 +62,10 @@ pub fn chip(
         .icon_optional(icon)
         .dot_optional(dot)
         .opens_menu(opens_menu.unwrap_or(false))
-        .on_remove_optional(on_remove);
+        .on_remove_optional(on_remove)
+        .on_dot_optional(on_dot)
+        .dot_name(dot_name.unwrap_or_else(|| Ditto::words().colour()))
+        .tone(tone);
 }
 
 /// A chip's looks in `pressed`, its height and what makes it one.
@@ -68,12 +79,16 @@ pub(crate) fn chip_face(
     opens_menu: Option<bool>,
     on_remove: Option<Callback>,
     side: Option<Dp>,
+    on_dot: Option<Callback>,
+    dot_name: Option<String>,
+    tone: Option<Tone>,
 ) {
+    let dot_name = dot_name.unwrap_or_default();
     let symbol = icon;
     let side = side.unwrap_or(Dp(if Ditto::touch() { 16.0 } else { 10.0 }));
     let colors = Ditto::colors();
     let ink = if on {
-        colors.on_secondary_container
+        tone.unwrap_or(Tone::Chosen).fill().1
     } else {
         Ditto::ink()
     };
@@ -92,7 +107,27 @@ pub(crate) fn chip_face(
         .item_spacing(Dp(6.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
-            if let Some(dot) = dot {
+            if let (Some(dot), Some(on_dot)) = (dot, on_dot) {
+                let named = dot_name.clone();
+                tooltip(dot_name.clone(), move || {
+                    boxed()
+                        .modifier(pressable(
+                            Modifier::new()
+                                .size(Dp(20.0), Dp(20.0))
+                                .semantics(SemanticsArgs::labelled(named.clone())),
+                            Pressable::new(Shape::Ellipse),
+                            on_dot,
+                        ))
+                        .alignment(Alignment::Center)
+                        .children(move || {
+                            spacer().modifier(
+                                Modifier::new()
+                                    .size(Dp(12.0), Dp(12.0))
+                                    .background_with_shape(dot, Shape::Ellipse),
+                            );
+                        });
+                });
+            } else if let Some(dot) = dot {
                 spacer().modifier(
                     Modifier::new()
                         .size(Dp(8.0), Dp(8.0))

@@ -234,7 +234,7 @@ pub fn timeline(
 ) {
     let own = TimelineLook::remember(0.0, 0.0);
     let look = look.unwrap_or(own);
-    let colors = *Ditto::colors();
+    let colors = Ditto::colors();
     let measurer = remember(|| Rc::new(TextMeasurer::keeping(64))).get();
     let (small, caption) = (Ditto::types().small, Ditto::types().caption);
     let tracks = Rc::new(tracks);

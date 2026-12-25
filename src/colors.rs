@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use compost_ui::Color;
 
-/// Every colour the parts are drawn in, by what it is for.
+/// Every colour the parts are drawn in, by what it is for. A program that has not moved to a
+/// [`Scheme`](crate::Scheme) yet gives its own, as a copy of one with what differs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DittoColors {
     /// The one main action, the chosen option, focus rings, links and panel headings. Text or icons on any surface token.

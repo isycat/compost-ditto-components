@@ -130,7 +130,7 @@ fn bar_picture(bar: RenderSlot) {
                 .modifier(
                     Modifier::new()
                         .align(Alignment::BottomStart)
-                        .padding_all(Dp(14.0)),
+                        .padding(Padding::new(Dp(14.0), Dp::ZERO, Dp::ZERO, Dp(14.0))),
                 )
                 .children_shared(bar);
             // Lies over the bar and hears nothing itself, so that a press goes to the card.
