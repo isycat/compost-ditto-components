@@ -13,6 +13,7 @@ use compost_ui::{
 
 use crate::{
     MenuEntry, Turn, Vec3, context_menu,
+    handle_drag::holds,
     handles::{length, point},
     kit::*,
 };
@@ -244,7 +245,7 @@ impl Held {
             if carried {
                 last = at;
             }
-            if moved.is_pressed(PressKeyEventType::Left) {
+            if holds(&moved) {
                 continue;
             }
             let now = self.turn.call(());

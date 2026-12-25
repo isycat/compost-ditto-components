@@ -273,7 +273,7 @@ impl View {
             let Some(at) = next.cursor_position else {
                 return;
             };
-            let pressed = next.is_pressed(PressKeyEventType::Left);
+            let pressed = holds(&next);
             let far = length(at - press) > DEAD_ZONE.to_pixels_f32();
             let over = taken.over.get();
             if !taken.dragged && far && !over {
