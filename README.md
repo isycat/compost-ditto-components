@@ -5,6 +5,11 @@ The components of the ditto design standard, for [Compost](https://github.com/is
 Every part is the same part `compose-lib-ditto` has for Compose: the same names, sizes, colours and behaviour. Where a
 part misbehaves, the fault is most likely Compost's, and is mended there.
 
+This version follows compose-lib commit
+[`97afc44`](https://github.com/isycat/compose-lib/commit/97afc44) with the code editor, press pad, time ruler and chip
+tones of [pull request 4](https://github.com/isycat/compose-lib/pull/4). `DITTO_PICTURES=<directory> cargo test gallery`
+draws every part as compose-lib's `GalleryTest` does, to compare the two.
+
 ## Setup
 
 ```sh
@@ -41,11 +46,11 @@ EntryPoint::new(app).package(ComponentsPackage)
 
 | For | Parts |
 | :-- | :-- |
-| Pressing and choosing | `button`, `icon_button`, `split_button`, `switch`, `checkbox`, `mode_selector`, `segmented_choice`, `menu`, `context_menu` |
-| Typing | `field`, `number_field`, `axis_field`, `select_field`, `pick_field`, `colour_field`, `key_field`, `search_field`, `date_field` |
+| Pressing and choosing | `press_pad`, `button`, `icon_button`, `split_button`, `switch`, `checkbox`, `mode_selector`, `segmented_choice`, `menu`, `context_menu` |
+| Typing | `field`, `number_field`, `axis_field`, `select_field`, `pick_field`, `colour_field`, `key_field`, `search_field`, `date_field`, `code_editor` |
 | Lists | `item_list`, `nested_list`, `reorder_list`, `tree`, `table` |
 | A window | `title_bar`, `tabs`, `split`, `nav_rail`, `status_line`, `panel_area`, `action_bar`, `preferences`, `start_page` |
-| Over a view | `handles`, `view_cube`, `dimension_text`, `rulers`, `timeline`, `node_graph` |
+| Over a view | `handles`, `view_cube`, `dimension_text`, `rulers`, `timeline`, `time_ruler`, `node_graph` |
 | Saying something | `dialog`, `popover`, `tooltip`, `notice_bar`, `status_bubble`, `jobs_list`, `loading_mark`, `empty_state` |
 | Files | `file_picker`, `drop_target`, `drop_zone` |
 
