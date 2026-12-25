@@ -1,0 +1,57 @@
+# compost-ditto-components
+
+The components of the ditto design standard, for [Compost](https://github.com/isycat/compost).
+
+Every part is the same part `compose-lib-ditto` has for Compose: the same names, sizes, colours and behaviour. Where a
+part misbehaves, the fault is most likely Compost's, and is mended there.
+
+## Setup
+
+```sh
+cargo add compost-ditto-components compost-ui
+cargo add compost-ui-components --rename compost-components
+```
+
+A window's content goes inside one `ditto_theme`. It brings its own fonts, colours and sizes.
+
+```rust
+use compost_components::ComponentsPackage;
+use compost_ditto_components::{button, ditto_theme, field, panel};
+use compost_ui::{EntryPoint, compost, remember};
+
+#[compost]
+fn app() {
+    ditto_theme(|| {
+        panel("Part", || {
+            let name = remember(|| "bearing-block".to_owned());
+            field(name.get(), move |typed| name.set(typed), "Name");
+            button("Save", || {});
+        });
+    });
+}
+
+# fn run() -> EntryPoint {
+EntryPoint::new(app).package(ComponentsPackage)
+# }
+```
+
+`scheme`, `touch`, `fonts`, `reduce_motion`, `blur_dialogs` and `words` on `ditto_theme` change all parts at once.
+
+## What is in it
+
+| For | Parts |
+| :-- | :-- |
+| Pressing and choosing | `button`, `icon_button`, `split_button`, `switch`, `checkbox`, `mode_selector`, `segmented_choice`, `menu`, `context_menu` |
+| Typing | `field`, `number_field`, `axis_field`, `select_field`, `pick_field`, `colour_field`, `key_field`, `search_field`, `date_field` |
+| Lists | `item_list`, `nested_list`, `reorder_list`, `tree`, `table` |
+| A window | `title_bar`, `tabs`, `split`, `nav_rail`, `status_line`, `panel_area`, `action_bar`, `preferences`, `start_page` |
+| Over a view | `handles`, `view_cube`, `dimension_text`, `rulers`, `timeline`, `node_graph` |
+| Saying something | `dialog`, `popover`, `tooltip`, `notice_bar`, `status_bubble`, `jobs_list`, `loading_mark`, `empty_state` |
+| Files | `file_picker`, `drop_target`, `drop_zone` |
+
+Each is documented with what it takes. The `samples` feature adds every part with everything it takes, for a program's
+own gallery of them.
+
+## Licence
+
+AGPL-3.0-only. The fonts in `fonts` have licences of their own beside them.

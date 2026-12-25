@@ -196,6 +196,11 @@ pub use tree::{TreeItem, tree};
 pub use view_cube::{Upright, view_cube};
 pub use words::{DittoWords, English};
 
+/// Keeps the example of the README working.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct Readme;
+
 #[cfg(test)]
 mod along_tests;
 #[cfg(test)]
