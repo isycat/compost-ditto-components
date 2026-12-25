@@ -4,7 +4,7 @@ use compost_ui::{
     AxisConstraint, ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px,
     PxPosition,
     layout::{MeasureScope, layout},
-    retain_with_key,
+    remember_saveable_with_key,
 };
 
 use crate::{
@@ -168,7 +168,7 @@ pub fn axis_field(
         )
         .axis([colors.axis_x, colors.axis_y, colors.axis_z][at]);
     };
-    let open = retain_with_key(name.clone(), || false);
+    let open = remember_saveable_with_key(name.clone(), || false);
     let names = LabelColumn::current().map_or(Ditto::sizes().label, |column| column.width());
     let modifier = modifier.unwrap_or_default().fill_max_width();
     if open.get() {

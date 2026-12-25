@@ -2,7 +2,9 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use compost_ui::{PressKeyEventType, winit::keyboard::ModifiersState};
+use compost_ui::{
+    MOUSE_POINTER_ID, PressKeyEventType, PxPosition, winit::keyboard::ModifiersState,
+};
 
 use crate::{
     BarPlace, Crumb, DittoIcons, DocumentTab, History, NavPlace, RecentDocument, Setting,
@@ -11,7 +13,7 @@ use crate::{
     kit::*,
     nav_pages, preferences,
     room::{Heard, Room, notes},
-    split, start_page, tabs, title_bar,
+    scroll_column, split, start_page, tabs, title_bar,
 };
 
 fn shown(content: impl Fn(Says) + 'static) -> (Room, Heard) {
@@ -221,6 +223,41 @@ fn places_are_reached_by_their_numbers() {
     room.holding(ModifiersState::CONTROL, |room| room.letter("2"));
     room.ui.frames(3);
     assert!(room.says("page b"));
+}
+
+#[test]
+fn a_place_keeps_its_scroll_while_another_shows() {
+    let (mut room, _) = shown(|_| {
+        let at = remember(|| "a");
+        let places = vec![
+            NavPlace::new("a", "Keymap", DittoIcons::KEYBOARD),
+            NavPlace::new("b", "Lighting", DittoIcons::TUNE),
+        ];
+        nav_pages(
+            places,
+            at.get(),
+            move |to| at.set(to),
+            |page: &'static str| {
+                scroll_column(move || {
+                    text(format!("page {page}"));
+                    spacer().modifier(Modifier::new().size(Dp(600.0), Dp(2000.0)));
+                });
+            },
+        );
+    });
+    let top = room.middle("page a")[1];
+    let at = PxPosition::from_f32_xy(400.0, 300.0);
+    room.move_to(400.0, 300.0);
+    room.ui.pointer_scroll(MOUSE_POINTER_ID, at, 0.0, -100.0);
+    (0..10).for_each(|_| room.wait(100));
+    let scrolled = room.middle("page a")[1];
+    assert!(scrolled < top);
+    room.click_on("Lighting");
+    room.ui.frames(3);
+    assert!(!room.says("page a"));
+    room.click_on("Keymap");
+    room.ui.frames(3);
+    assert_eq!(room.middle("page a")[1], scrolled);
 }
 
 #[test]

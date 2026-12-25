@@ -1,10 +1,11 @@
 //! The places of a program of pages.
 
-use compost_components::{boxed::box_with_constraints, kept_content::kept_content};
+use compost_components::boxed::box_with_constraints;
 use compost_foundation::modifier::SelectableArgs;
 use compost_ui::{
     Constraint, RenderSlotWith,
     modifier::CursorModifierExt as _,
+    remember_saveable_state_holder,
     winit::{
         keyboard::{KeyCode, PhysicalKey},
         window::CursorIcon,
@@ -160,6 +161,7 @@ pub fn nav_pages<T: Clone + PartialEq + std::hash::Hash + 'static>(
     last: Option<NavPlace<T>>,
     top: Option<RenderSlot>,
 ) {
+    let kept = remember_saveable_state_holder();
     let goes: Vec<T> = places.iter().map(|place| place.key.clone()).collect();
     let keyed = modifier
         .unwrap_or_default()
@@ -183,8 +185,10 @@ pub fn nav_pages<T: Clone + PartialEq + std::hash::Hash + 'static>(
         let (places, at, last) = (places.clone(), at.clone(), last.clone());
         if narrow {
             column().children(move || {
-                kept_content(at.clone(), move |at| page.render(at))
-                    .modifier(Modifier::new().weight(1.0).fill_max_width());
+                let key = at.clone();
+                boxed()
+                    .modifier(Modifier::new().weight(1.0).fill_max_width())
+                    .children(move || kept.provide(key.clone(), || page.render(key.clone())));
                 nav_bar(places.clone(), at.clone(), on_go);
             });
         } else {
@@ -192,8 +196,10 @@ pub fn nav_pages<T: Clone + PartialEq + std::hash::Hash + 'static>(
                 nav_rail(places.clone(), at.clone(), on_go)
                     .last_optional(last.clone())
                     .top_shared(top.unwrap_or_else(RenderSlot::empty));
-                kept_content(at.clone(), move |at| page.render(at))
-                    .modifier(Modifier::new().weight(1.0).fill_max_height());
+                let key = at.clone();
+                boxed()
+                    .modifier(Modifier::new().weight(1.0).fill_max_height())
+                    .children(move || kept.provide(key.clone(), || page.render(key.clone())));
             });
         }
     })
