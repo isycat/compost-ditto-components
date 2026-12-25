@@ -255,7 +255,7 @@ pub fn dialog_frame(
                     true
                 })
                 // Tab goes round in it, and a field that lets go of the keyboard leaves it to the dialog.
-                .focus_properties(FocusProperties::new().exit(keys))
+                .focus_properties(FocusProperties::new().exit(keys).keeps_focus(true))
                 .focus_traversal_policy(
                     FocusTraversalPolicy::linear()
                         .wrap(true)
