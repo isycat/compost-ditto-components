@@ -56,6 +56,11 @@ EntryPoint::new(app).package(ComponentsPackage)
 Each is documented with what it takes. The `samples` feature adds every part with everything it takes, for a program's
 own gallery of them.
 
+## Releasing
+
+Set the version in `Cargo.toml`, commit it, and push the tag `v<version>`. The release workflow waits until crates.io has
+the Compost crates it needs, then publishes the crate with the Actions secret `ISYCAT_CRATES_TOKEN`.
+
 ## Licence
 
 AGPL-3.0-only. The fonts in `fonts` have licences of their own beside them.
