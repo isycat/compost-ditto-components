@@ -65,7 +65,7 @@ pub fn chip(
         .on_remove_optional(on_remove)
         .on_dot_optional(on_dot)
         .dot_name(dot_name.unwrap_or_else(|| Ditto::words().colour()))
-        .tone(tone);
+        .ink(if on { tone.fill().1 } else { Ditto::ink() });
 }
 
 /// # coloured_chip
@@ -148,7 +148,6 @@ pub(crate) fn chip_face(
     side: Option<Dp>,
     on_dot: Option<Callback>,
     dot_name: Option<String>,
-    tone: Option<Tone>,
     ink: Option<Color>,
     line: Option<Color>,
 ) {
@@ -157,7 +156,7 @@ pub(crate) fn chip_face(
     let side = side.unwrap_or(Dp(if Ditto::touch() { 16.0 } else { 10.0 }));
     let ink = ink.unwrap_or_else(|| {
         if on {
-            tone.unwrap_or(Tone::Chosen).fill().1
+            Ditto::colors().on_secondary_container
         } else {
             Ditto::ink()
         }
