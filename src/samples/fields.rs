@@ -235,7 +235,7 @@ pub(super) fn samples() -> Vec<Sample> {
                 path_field(long, heard, || {}, "File").modifier(Modifier::new().width(Dp(260.0)));
             });
         }),
-        Sample::new("ReferenceField", 290, || {
+        Sample::new("ReferenceField", 320, || {
             rows(|| {
                 said("Holds two edges", 240.0, || {
                     let edges = vec![
@@ -253,16 +253,16 @@ pub(super) fn samples() -> Vec<Sample> {
                     reference_field(seat, false, heard, heard, "Element", "Pick an element");
                 });
                 said("One thing, from the program’s own picker", 240.0, || {
-                    single_reference_field("Alt+F23", || {}, "Tap");
+                    single_reference_field("Oak, oiled", || {}, "Finish");
                 });
             });
         }),
         Sample::new("CodeEditor", 602, || {
             rows(|| {
-                code_editor(GAME_MODE, heard, "game_mode.rs")
+                code_editor(RUST, heard, "lamp.rs")
                     .modifier(Modifier::new().height(Dp(430.0)))
                     .syntax(rust_syntax);
-                code_editor(GAME_MODE, heard, "Longer than its room")
+                code_editor(RUST, heard, "Longer than its room")
                     .modifier(Modifier::new().height(Dp(120.0)))
                     .syntax(rust_syntax);
             });
@@ -482,19 +482,18 @@ const NAMES: [&str; 14] = [
     "Scale",
 ];
 
-/// dittoKEYS' own, as its Firmware IDE opens it.
-pub(crate) const GAME_MODE: &str = r"//! Game mode follows the PC’s Num Lock.
+/// A little Rust, with something of most kinds in it.
+pub(crate) const RUST: &str = r#"//! How bright a lamp is, and when it goes out.
 use super::*;
 
-pub fn changed(state: &mut Game, locks: u8) {
-    if state.follow {
-        state.active = locks & 1 != 0;
+pub fn dimmed(lamp: &mut Lamp, by: u8) {
+    let level = lamp.level.saturating_sub(by);
+    if level == 0 {
+        lamp.lit = false;
     }
+    lamp.level = level;
 }
 
-pub fn key(state: &Game, code: u16) -> u16 {
-    if state.swap && !state.active && code == F1 {
-        return state.target;
-    }
-    code
-}";
+pub fn named(lamp: &Lamp) -> String {
+    format!("Lamp {}", lamp.number)
+}"#;

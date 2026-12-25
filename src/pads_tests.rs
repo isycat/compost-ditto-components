@@ -8,7 +8,7 @@ use crate::{
     press_pad,
     room::{Heard, Room, notes},
     rust_syntax,
-    samples::fields::GAME_MODE,
+    samples::fields::RUST,
     single_reference_field,
     time_ruler::{cell_at, cells_before},
 };
@@ -120,10 +120,10 @@ fn a_programs_own_picker_is_opened_by_press_and_by_key() {
     let (heard, says) = notes();
     let mut room = Room::of(move || {
         let says = says.clone();
-        single_reference_field("Alt+F23", move || says("open".into()), "Tap")
+        single_reference_field("Oak", move || says("open".into()), "Finish")
             .modifier(Modifier::new().width(Dp(200.0)));
     });
-    room.click_on("Alt+F23");
+    room.click_on("Oak");
     room.key(NamedKey::Enter);
     assert_eq!(*heard.borrow(), ["open", "open"]);
 }
@@ -205,30 +205,32 @@ fn found(code: &str) -> Vec<(&str, Syntax)> {
 }
 
 #[test]
-fn rust_is_coloured_as_the_firmware_ide_draws_it() {
-    let game = found(GAME_MODE);
-    let first = "//! Game mode follows the PC’s Num Lock.";
-    assert_eq!(game[0], (first, Syntax::Comment));
-    let has = |word: &str, syntax| assert!(game.contains(&(word, syntax)), "{word}");
-    for word in ["use", "pub", "fn", "if", "return"] {
+fn rust_is_coloured_by_what_its_words_are() {
+    let lamp = found(RUST);
+    let first = "//! How bright a lamp is, and when it goes out.";
+    assert_eq!(lamp[0], (first, Syntax::Comment));
+    let has = |word: &str, syntax| assert!(lamp.contains(&(word, syntax)), "{word}");
+    for word in ["use", "super", "pub", "fn", "mut", "let", "if", "false"] {
         has(word, Syntax::Keyword);
     }
-    for word in ["changed", "key"] {
+    for word in ["dimmed", "named"] {
         has(word, Syntax::Declaration);
     }
-    for word in ["follow", "active", "swap", "target"] {
+    for word in ["lit", "number"] {
         has(word, Syntax::Field);
     }
-    for word in ["1", "0"] {
-        has(word, Syntax::Number);
+    for word in ["saturating_sub", "format"] {
+        has(word, Syntax::Function);
     }
-    for word in ["state", "locks", "code"] {
-        let mut of = game.iter().filter(|(here, _)| *here == word);
+    for word in ["lamp", "by"] {
+        let mut of = lamp.iter().filter(|(here, _)| *here == word);
         assert!(of.all(|(_, syntax)| *syntax == Syntax::Parameter), "{word}");
         has(word, Syntax::Parameter);
     }
-    for word in ["Game", "u8", "u16", "F1"] {
-        assert!(game.iter().all(|(here, _)| *here != word), "{word}");
+    has("level", Syntax::Local);
+    has("0", Syntax::Number);
+    for word in ["Lamp", "u8", "String"] {
+        assert!(lamp.iter().all(|(here, _)| *here != word), "{word}");
     }
     assert_eq!(
         found(r#"let y = g("å\"", y.z, '\n')"#),
