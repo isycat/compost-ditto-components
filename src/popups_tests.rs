@@ -3,8 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use crate::{
-    Day, Days, SearchItem, SearchUse, Status, behind_popups, date_field, date_range_picker, dialog,
-    field,
+    Day, Days, SearchItem, SearchState, SearchUse, Status, behind_popups, date_field,
+    date_range_picker, dialog, field,
     kit::*,
     quick_search, quick_search_by,
     room::{Heard, Room, notes},
@@ -247,4 +247,72 @@ fn a_status_goes_by_itself() {
         room.wait(500);
     }
     assert!(!room.says("Copied"));
+}
+
+/// Where a view is slow, whole words are typed between two frames: Enter runs what they find, never what the last frame
+/// listed.
+#[test]
+fn quick_search_runs_what_is_typed_before_it_is_drawn() {
+    let mut shown = searched(&["Extrude", "Export", "Fit to window"], &[]);
+    shown.room.key(NamedKey::ArrowDown);
+    shown.room.entered_at_once("fit");
+    assert_eq!(*shown.heard.borrow(), ["closed", "Fit to window"]);
+}
+
+/// A program that holds the state opens it on one of its things, says which is chosen as a text is typed, and sets both
+/// as its own search goes on.
+#[test]
+fn a_program_holds_what_quick_search_has_typed_and_chosen() {
+    let (heard, says) = notes();
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let mut room = Room::sized(900, 700, move || {
+        let state = SearchState::remember("", false, |query| if query == "3" { 2 } else { 0 });
+        if keeps.borrow().is_none() {
+            state.choose(30);
+            *keeps.borrow_mut() = Some(state.clone());
+        }
+        let says = says.clone();
+        let find = move |query: String| {
+            let names = (0..40).map(|at| format!("Row {at}"));
+            let found = names.filter(|name| name.contains(&query));
+            found
+                .map(|name| {
+                    let (says, said) = (says.clone(), name.clone());
+                    SearchItem::new(name, move || says(said.clone()))
+                        .mark("f")
+                        .icon_color(Color::RED)
+                        .depth(1)
+                        .matched(vec![0])
+                })
+                .collect()
+        };
+        quick_search_by(find, || {}).state(state);
+    });
+    let state = kept.borrow().clone().expect("a state");
+    room.wait(100);
+    assert!(room.says("Row 30"));
+    room.typed("3");
+    assert_eq!((state.query().as_str(), state.chosen()), ("3", 2));
+    room.typed("9");
+    room.key(NamedKey::Backspace);
+    room.key(NamedKey::Backspace);
+    state.choose(25);
+    room.wait(100);
+    assert!(room.says("Row 25"));
+    room.typed("3");
+    state.choose(1);
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["Row 13"]);
+}
+
+/// The text it opens with, selected, is typed over.
+#[test]
+fn a_selected_text_is_typed_over() {
+    let mut room = Room::sized(900, 700, || {
+        let state = SearchState::remember("Lamp", true, |_| 0);
+        quick_search_by(|_| Vec::new(), || {}).state(state);
+    });
+    room.typed("n");
+    assert_eq!(room.typed_in().as_deref(), Some("n"));
 }

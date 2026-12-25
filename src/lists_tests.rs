@@ -449,3 +449,52 @@ fn a_growing_list_takes_the_bar_only_once_no_one_scrolls() {
     long.has(9);
     assert!(!long.lane_takes_the_press(), "9 rows");
 }
+
+#[test]
+fn a_rows_cross_shows_under_the_pointer_and_takes_only_that_row_out() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let (removes, chooses) = (says.clone(), says.clone());
+        let rows = vec![
+            TreeItem::new("a", "Alpha"),
+            TreeItem::new("b", "Beta").on_remove(move || removes("remove b".into())),
+        ];
+        tree(rows, HashSet::new(), move |_| chooses("chosen".into()));
+    });
+    assert!(!room.says("Remove Beta"));
+    let [x, y] = room.middle("Alpha");
+    room.move_to(x, y);
+    room.ui.frames(1);
+    assert!(!room.says("Remove Alpha"));
+    let [x, y] = room.middle("Beta");
+    room.move_to(x, y);
+    room.ui.frames(1);
+    room.click_on("Remove Beta");
+    assert_eq!(*heard.borrow(), ["remove b"]);
+}
+
+#[test]
+fn a_rows_lock_locks_without_choosing_and_one_press_on_the_row_still_chooses() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let locked = remember(|| false);
+        let (locks, chooses) = (says.clone(), says.clone());
+        let row = TreeItem::new("a", "Alpha")
+            .locked(locked.get())
+            .on_lock(move |to| {
+                locked.set(to);
+                locks(format!("locked {to}"));
+            });
+        tree(
+            vec![row],
+            HashSet::new(),
+            move |now: HashSet<&'static str>| {
+                chooses(format!("chosen {}", now.len()));
+            },
+        );
+    });
+    room.click_on("Lock Alpha");
+    room.click_on("Alpha");
+    room.click_on("Unlock Alpha");
+    assert_eq!(*heard.borrow(), ["locked true", "chosen 1", "locked false"]);
+}

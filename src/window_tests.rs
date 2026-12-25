@@ -5,14 +5,14 @@ use std::{cell::RefCell, rc::Rc};
 use compost_ui::PressKeyEventType;
 
 use crate::{
-    Answer, BarEdge, BarPlace, DittoIcons, Edge, PanelPlaces, PanelSpec, Side, Tool, action_bar,
-    field,
+    Answer, BarEdge, BarPlace, DittoIcons, Edge, MenuEntry, MenuItem, MenuSetting, PanelPlaces,
+    PanelSpec, Pickable, Side, Tool, ToolStock, action_bar, field,
     kit::*,
-    one_off_panel, panel_area,
+    number_field, one_off_panel, panel_area,
     panel_area::{Landing, Placed, Slot},
     prompt,
     room::{Heard, Room, notes},
-    tool_button,
+    select_field, tool_button,
 };
 
 type Says = Rc<dyn Fn(String)>;
@@ -240,4 +240,274 @@ fn a_one_off_panel_applies_by_enter_and_cancels_by_its_button() {
     room.key(NamedKey::Enter);
     room.click_on("Cancel");
     assert_eq!(heard.borrow().last().map(String::as_str), Some("cancel"));
+}
+
+#[test]
+fn a_slow_second_press_on_a_headings_name_types_another() {
+    let (heard, says) = notes();
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let mut room = Room::sized(1000, 700, move || {
+        let places = PanelPlaces::remember(&["a"], &[], None);
+        *keeps.borrow_mut() = Some(places);
+        let cube = PanelSpec::new("a", "Cube", || {}).on_rename(says.clone());
+        panel_area(places, vec![cube]);
+    });
+    room.wait(400);
+    room.press(50.0, 34.0);
+    room.let_go(50.0, 34.0);
+    room.press(50.0, 34.0);
+    room.let_go(50.0, 34.0);
+    assert!(slot_of(&kept, "a").folded, "two quick presses fold it");
+    assert_eq!(room.typed_in(), None);
+    room.wait(2000);
+    room.click_on("Cube");
+    room.wait(600);
+    room.click_on("Cube");
+    room.wait(600);
+    room.written_over("Crate");
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["Crate"]);
+    assert_eq!(room.typed_in(), None);
+}
+
+#[test]
+fn a_one_off_panel_names_its_way_out() {
+    let (mut room, heard) = shown(|says| {
+        let leaves = says.clone();
+        one_off_panel("Audit", move || says("mend".into()), || {})
+            .on_cancel(move || leaves("leave".into()))
+            .cancel("Close")
+            .main("Mend");
+    });
+    room.click_on("Close");
+    room.click_on("Mend");
+    assert_eq!(*heard.borrow(), ["leave", "mend"]);
+}
+
+/// Panels a and b at the left and c at the right, c folded at first and its column 316 wide.
+fn folded_places() -> (Room, PanelPlaces) {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let room = Room::of(move || {
+        let wide = [(Edge::Right, Dp(316.0))];
+        let places = PanelPlaces::remember_as(&["a", "b"], &["c"], &["c"], &wide, None);
+        *keeps.borrow_mut() = Some(places);
+    });
+    let places = kept.borrow().expect("places");
+    (room, places)
+}
+
+#[test]
+fn panels_may_start_folded_and_go_back_to_that() {
+    let (_room, places) = folded_places();
+    let folded = || {
+        let slots = places.slots().into_iter();
+        slots
+            .filter(|slot| slot.folded)
+            .flat_map(|slot| slot.keys)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(places.width(Edge::Right), Dp(316.0));
+    places.show("c");
+    assert!(folded().is_empty());
+    places.put_back();
+    assert_eq!(folded(), ["c"]);
+}
+
+#[test]
+fn a_side_is_taken_by_what_is_docked_there_alone() {
+    let (mut room, places) = panels();
+    let places = places.borrow().expect("a place");
+    assert!(places.docked(Edge::Left, &["a"]));
+    assert!(!places.docked(Edge::Right, &["a"]));
+    room.drag([100.0, 34.0], [500.0, 400.0]);
+    assert!(!places.docked(Edge::Left, &["a"]));
+    assert!(places.docked(Edge::Left, &["b"]));
+    places.hide(true);
+    assert!(!places.docked(Edge::Left, &["b"]));
+}
+
+#[test]
+fn short_panels_leave_their_room_to_the_ones_above() {
+    let room = Room::sized(1000, 700, || {
+        let tall = PanelSpec::new("a", "Panel a", || {
+            boxed().modifier(Modifier::new().size(Dp(10.0), Dp(500.0)));
+        });
+        let short = ["b", "c"].map(|key| {
+            PanelSpec::new(key, format!("Panel {key}"), move || {
+                text(format!("In {key}"));
+            })
+        });
+        let places = PanelPlaces::remember(&["a", "b", "c"], &[], None);
+        panel_area(places, [vec![tall], short.to_vec()].concat());
+    });
+    assert!(room.bounds("Panel b").y0 > 500.0);
+    assert!(room.bounds("In c").y1 < 700.0);
+}
+
+#[test]
+fn a_blank_place_keeps_the_press_from_the_view() {
+    let (mut room, heard) = shown(|says| {
+        let under = pressable(
+            Modifier::new().fill_max_size(),
+            Pressable::new(Shape::RECTANGLE),
+            move || says("under".into()),
+        );
+        boxed().modifier(under);
+        let blank = PanelSpec::new("a", "Panel a", || {
+            boxed().modifier(Modifier::new().size(Dp(10.0), Dp(200.0)));
+        });
+        panel_area(
+            PanelPlaces::remember(&["a"], &[], None),
+            vec![blank.scrolls(false)],
+        );
+    });
+    room.click(150.0, 150.0);
+    assert!(heard.borrow().is_empty());
+    room.click(600.0, 150.0);
+    assert_eq!(*heard.borrow(), ["under"]);
+}
+
+#[test]
+fn a_tools_menu_opens_on_a_right_press_and_stays() {
+    let (mut room, heard) = shown(|says| {
+        let sets = says.clone();
+        let entries = move || {
+            let sets = sets.clone();
+            vec![MenuItem::new("Invert", move || sets("invert".into())).into()]
+        };
+        tool_button(tool("Mask", &says, "Mask").menu(entries));
+    });
+    let [x, y] = room.middle("Mask");
+    room.click_with(PressKeyEventType::Right, x, y);
+    room.click_on("Invert");
+    room.wait(200);
+    assert_eq!(*heard.borrow(), ["invert"]);
+    assert!(!room.says("Invert"));
+}
+
+#[test]
+fn a_setting_in_a_menu_is_set_without_closing_it() {
+    let (mut room, heard) = shown(|says| {
+        let radius = remember(|| 24.0);
+        let curve = remember(|| "Smooth");
+        let sets = says.clone();
+        let entries = move || -> Vec<MenuEntry> {
+            let (removes, sizes, bends) = (sets.clone(), sets.clone(), sets.clone());
+            let size = move || {
+                let sizes = sizes.clone();
+                let sets = move |to: f64| {
+                    radius.set(to);
+                    sizes(format!("radius {to}"));
+                };
+                number_field(radius.get(), sets, "Its radius");
+            };
+            let bend = move || {
+                let bends = bends.clone();
+                let names = ["Smooth", "Sharp"].map(|name| Pickable::new(name, name));
+                let sets = move |to: &'static str| {
+                    curve.set(to);
+                    bends(to.to_owned());
+                };
+                select_field(names.to_vec(), curve.get(), sets, "Its falloff");
+            };
+            vec![
+                MenuItem::new("Remove", move || removes("removed".into())).into(),
+                MenuEntry::Setting(MenuSetting::new("Radius", size)),
+                MenuEntry::Setting(MenuSetting::new("Falloff", bend)),
+            ]
+        };
+        tool_button(tool("Move", &says, "Move").menu(entries)).side(Side::Below);
+    });
+    let [x, y] = room.middle("Move");
+    room.click_with(PressKeyEventType::Right, x, y);
+    room.click_on("Its falloff");
+    room.click_on("Sharp");
+    room.wait(200);
+    assert_eq!(*heard.borrow(), ["Sharp"]);
+    assert!(room.says("Remove"));
+    room.click_on("Its radius");
+    room.written_over("40");
+    // The keys are the field's while it is typed in, not the menu's.
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["Sharp", "radius 40"]);
+    room.click_on("Remove");
+    room.wait(200);
+    assert_eq!(heard.borrow().last().map(String::as_str), Some("removed"));
+    assert!(!room.says("Radius"));
+}
+
+#[test]
+fn a_person_arranges_the_tools_of_a_stock_by_dragging() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (mut room, heard) = shown(move |says| {
+        let bar = remember(|| vec!["One", "Two", "Three"]);
+        *keeps.borrow_mut() = Some(bar);
+        let named = |name| tool(name, &says, name);
+        let all = ["One", "Two", "Three", "Four", "Five"].into_iter();
+        let rest = all.filter(|name| bar.with(|bar| !bar.contains(name)));
+        let places = move |tool: Tool, before: Option<usize>| {
+            bar.with_mut(|bar| {
+                let from = bar.iter().position(|&name| name == tool.name);
+                let name = from.map_or("Four", |from| bar.remove(from));
+                if let Some(before) = before {
+                    bar.insert(before, name);
+                }
+            });
+        };
+        let none = "All are on the bar";
+        let stock = ToolStock::new(
+            "More tools",
+            rest.map(named).collect(),
+            "Drop",
+            none,
+            places,
+        )
+        .menu(|| vec![MenuItem::new("Reset", || {}).into()]);
+        let groups = vec![
+            bar.get().into_iter().map(named).collect(),
+            vec![named("Other")],
+        ];
+        action_bar(groups, BarPlace::remember(Some("Top|0|0"))).stock(stock);
+    });
+    let bar = kept.borrow().expect("a bar");
+    let carried = |room: &mut Room, from: [f32; 2], over: [f32; 2], to: [f32; 2]| {
+        room.wait(400);
+        room.press(from[0], from[1]);
+        room.move_to(over[0], over[1]);
+        room.move_to(to[0], to[1]);
+        room.let_go(to[0], to[1]);
+        room.ui.frames(2);
+    };
+    let (one, two) = (room.middle("One"), room.middle("Two"));
+    carried(&mut room, one, two, [two[0] + 6.0, two[1]]);
+    assert_eq!(bar.get(), ["Two", "One", "Three"]);
+    let (two, one) = (room.middle("Two"), room.middle("One"));
+    let more = room.middle("More tools");
+    carried(&mut room, two, one, more);
+    assert_eq!(
+        bar.get(),
+        ["One", "Three"],
+        "let go on More, it leaves the bar"
+    );
+    assert!(
+        heard.borrow().is_empty(),
+        "a tool that was carried was not pressed"
+    );
+    room.click_on("One");
+    room.click_on("More tools");
+    assert!(room.says("Reset"));
+    let (four, three) = (room.bounds("Four"), room.middle("Three"));
+    let from = [four.x0 as f32 + 8.0, room.middle("Four")[1]];
+    carried(&mut room, from, three, [three[0] - 6.0, three[1]]);
+    room.wait(200);
+    assert_eq!(
+        bar.get(),
+        ["One", "Four", "Three"],
+        "dragged out of More, it stands there"
+    );
+    assert!(!room.says("Reset"));
+    assert_eq!(*heard.borrow(), ["One"]);
 }

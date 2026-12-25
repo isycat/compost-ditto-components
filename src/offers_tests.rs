@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use compost_ui::{FocusState, modifier::FocusModifierExt as _};
+use compost_ui::{FocusState, PxPosition, modifier::FocusModifierExt as _};
 
 use crate::{
     MenuEntry, MenuItem, Suggestion,
@@ -214,4 +214,30 @@ fn a_long_list_of_choices_keeps_the_lit_one_in_sight() {
         let [_, y] = room.middle(&format!("choice {at}."));
         assert!((0.0..700.0).contains(&y), "choice {at} stands at {y}");
     }
+}
+
+/// The offer under a finger goes with it as the list is scrolled, and is not what the finger came for.
+#[test]
+fn a_finger_scrolls_the_list_and_takes_nothing() {
+    let (heard, says) = notes();
+    let (mut room, _) = listed(100, 0, says);
+    let [x, _] = room.middle("offer0.");
+    // Low in its row, which it is then still on when the list begins to go with it.
+    let at = |y: f32| PxPosition::from_f32_xy(x, y);
+    room.ui.touch_start(1, at(228.0));
+    room.ui.frames(1);
+    for step in 1..=10 {
+        room.ui.touch_move(1, at(228.0 - 10.0 * step as f32));
+        room.ui.frames(1);
+    }
+    room.wait(300);
+    room.ui.touch_end(1);
+    room.ui.frames(2);
+    assert!(heard.borrow().is_empty(), "{heard:?}");
+    assert!(!room.says("offer0."));
+    room.ui.touch_start(1, at(200.0));
+    room.ui.frames(1);
+    room.ui.touch_end(1);
+    room.ui.frames(2);
+    assert_eq!(heard.borrow().len(), 1);
 }

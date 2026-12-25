@@ -1,14 +1,17 @@
 //! The handles on a model and the view cube, used with a pointer.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use compost_ui::{PxPosition, winit::keyboard::NamedKey};
 
 use crate::{
     FaceArrow, Handle, HandleActions, HandleDrag, HandlePart, MoveHandle, ParallelSight,
-    RotateRings, ScaleHandle, Sight, Steps, Turn, Upright, Vec3, handles,
+    RotateRings, ScaleHandle, Sight, Steps, Turn, Upright, Vec3, handle_at, handles,
     kit::*,
-    room::Room,
+    room::{Room, takes_moves},
     samples::canvas::turned,
     step_for, view_cube,
     view_cube::{Spin, looking_from},
@@ -44,6 +47,11 @@ impl HandleActions for Heard {
 
 /// `handle` in the middle of a view of 400 each way seen from the front: X right and Z up, two pixels to a unit.
 fn view(handle: impl Into<Handle>) -> (Room, Rc<Heard>) {
+    view_in(handle, Rc::default())
+}
+
+/// [`view`] in something that takes each movement for its own while it is `taken`.
+fn view_in(handle: impl Into<Handle>, taken: Rc<Cell<bool>>) -> (Room, Rc<Heard>) {
     let handle = handle.into();
     let heard = Rc::new(Heard::default());
     let hears = heard.clone();
@@ -53,7 +61,8 @@ fn view(handle: impl Into<Handle>) -> (Room, Rc<Heard>) {
             let middle = PxPosition::from_f32_xy(200.0, 200.0);
             Some(Rc::new(ParallelSight::new(front, middle, 2.0)) as Rc<dyn Sight>)
         };
-        let fills = Modifier::new().fill_max_size();
+        let taken = taken.clone();
+        let fills = takes_moves(Modifier::new().fill_max_size(), move || taken.get());
         boxed().modifier(handles(
             fills,
             vec![handle.clone()],
@@ -220,4 +229,59 @@ fn a_look_from_above_keeps_the_front_down() {
     let round = Spin::Anticlockwise.from(Turn::looking(Vec3::Y), Vec3::Z);
     near(1.0, round.facing.dot(-Vec3::X));
     near(1.0, round.up.dot(Vec3::Z));
+}
+
+#[test]
+fn the_ball_among_the_rings_turns_as_the_view_faces() {
+    let (mut room, heard) = view(RotateRings::new(0, Vec3::ZERO).centre());
+    room.press(204.0, 200.0);
+    room.move_to(240.0, 200.0);
+    room.move_to(200.0, 240.0);
+    room.let_go(200.0, 240.0);
+    let last = heard.last();
+    assert_eq!(last.part, HandlePart::Centre);
+    near(90.0, last.turned.abs());
+    assert_eq!(last.by, Vec3::ZERO);
+}
+
+#[test]
+fn a_view_with_its_own_pointer_asks_what_is_under_it() {
+    let middle = PxPosition::from_f32_xy(200.0, 200.0);
+    let front = ParallelSight::new(Turn::looking(Vec3::Y), middle, 2.0);
+    let aside = ParallelSight::new(turned(145.0, 28.0), middle, 2.0);
+    let arrows: Handle = MoveHandle::new("move", Vec3::ZERO).into();
+    let rings = RotateRings::new(0, Vec3::ZERO);
+    let under = |handle: Handle, sight: &ParallelSight, x: f32| {
+        let at = PxPosition::from_f32_xy(200.0 + x, 200.0);
+        handle_at(&[handle], sight, at).map(|(_, part)| part)
+    };
+    let arrow = Some(HandlePart::Arrow(0));
+    assert_eq!(under(arrows.clone(), &front, 85.0 + 8.0), arrow);
+    assert_eq!(under(arrows, &front, 85.0 + 10.0), None);
+    let ball = Some(HandlePart::Centre);
+    assert_eq!(under(rings.clone().centre().into(), &aside, 0.0), ball);
+    assert_eq!(under(rings.into(), &aside, 0.0), None);
+}
+
+#[test]
+fn what_is_around_takes_a_drag_back() {
+    let taken = Rc::new(Cell::new(false));
+    let (mut room, heard) = view_in(MoveHandle::new(0, Vec3::ZERO), taken.clone());
+    let said = || heard.said.borrow().clone();
+    room.press(250.0, 200.0);
+    room.move_to(252.0, 200.0);
+    taken.set(true);
+    room.move_to(290.0, 200.0);
+    room.let_go(290.0, 200.0);
+    assert!(said().is_empty(), "{:?}", said());
+    taken.set(false);
+    room.press(250.0, 200.0);
+    room.move_to(290.0, 200.0);
+    taken.set(true);
+    room.move_to(320.0, 200.0);
+    room.let_go(320.0, 200.0);
+    assert_eq!(said(), ["back"]);
+    taken.set(false);
+    room.drag([250.0, 200.0], [290.0, 200.0]);
+    assert_eq!(said(), ["back", "drop"]);
 }

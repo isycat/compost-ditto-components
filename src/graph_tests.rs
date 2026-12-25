@@ -11,7 +11,7 @@ use crate::{
     SocketShape, Wire,
     kit::*,
     node_graph,
-    room::{Heard, Room},
+    room::{Heard, Room, takes_moves},
 };
 
 struct Graphs(Heard);
@@ -101,6 +101,12 @@ fn nodes() -> Vec<GraphNode> {
 }
 
 fn a_graph(wired: bool) -> Shown {
+    a_graph_in(wired, &[], Rc::default())
+}
+
+/// The graph in something that takes each movement for its own while it is `taken`.
+fn a_graph_in(wired: bool, chosen: &[&str], taken: Rc<Cell<bool>>) -> Shown {
+    let chosen: HashSet<Key> = chosen.iter().map(|&key| key.into()).collect();
     let heard = Heard::default();
     let actions: Rc<dyn GraphActions> = Rc::new(Graphs(heard.clone()));
     let look = Rc::new(Cell::new(None));
@@ -110,7 +116,10 @@ fn a_graph(wired: bool) -> Shown {
         kept.set(Some(look));
         let wire = Wire::new(Socket::new("A", "out"), Socket::new("B", "in"));
         let wires = if wired { vec![wire] } else { Vec::new() };
-        node_graph(nodes(), wires, HashSet::new(), actions.clone())
+        let taken = taken.clone();
+        let around = takes_moves(Modifier::new().fill_max_size(), move || taken.get());
+        node_graph(nodes(), wires, chosen.clone(), actions.clone())
+            .modifier(around)
             .look(look)
             .menu(|(_, node, wire): (PxPosition, Option<Key>, Option<Wire>)| {
                 let on = match (node, wire) {
@@ -228,4 +237,23 @@ fn everything_fits() {
     shown.room.ui.frames(3);
     assert!(!shown.room.says("In"));
     assert!(shown.room.says("A"));
+}
+
+/// Neither moved, nor taken for a press that chooses A alone or nothing.
+#[test]
+fn what_is_around_takes_a_drag_or_a_press() {
+    for from in [[80.0, 60.0], [20.0, 20.0], OUT_A] {
+        for gone in [2.0, 40.0] {
+            let taken = Rc::new(Cell::new(false));
+            let mut shown = a_graph_in(true, &["A", "B"], taken.clone());
+            let [x, y] = from;
+            shown.room.press(x, y);
+            shown.room.move_to(x + gone, y);
+            taken.set(true);
+            shown.room.move_to(x + 60.0, y);
+            shown.room.let_go(x + 60.0, y);
+            let heard = shown.heard.borrow();
+            assert!(heard.is_empty(), "{from:?} after {gone}: {heard:?}");
+        }
+    }
 }

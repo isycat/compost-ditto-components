@@ -9,7 +9,7 @@ use compost_ui::{
 use crate::{
     BarPlace, Crumb, DittoIcons, DocumentTab, History, NavPlace, RecentDocument, Setting,
     SettingsPage, SettingsSection, SplitPlace, TabPlaces, TabSet, TitleWindow, Tool, action_bar,
-    breadcrumbs, field, first_run,
+    breadcrumbs, button, field, first_run,
     kit::*,
     nav_pages, preferences,
     room::{Heard, Room, notes},
@@ -543,4 +543,74 @@ fn the_first_run_is_answered_by_a_press_on_either_picture() {
     // On the bar in the picture, which is itself never pressed.
     room.click_in("Clicky", 195.0, 115.0);
     assert_eq!(*heard.borrow(), ["Clicky"]);
+}
+
+/// Beside a control that takes all the room it gets, and over it in a narrow window.
+#[test]
+fn what_puts_a_page_back_never_lies_over_its_first_setting() {
+    for wide in [1000, 640] {
+        let room = Room::sized(wide, 700, || {
+            let fog = Setting::new("Fog", || {
+                let named = SemanticsArgs::labelled("control");
+                let fills = Modifier::new().fill_max_width().height(Dp(28.0));
+                boxed().modifier(fills.semantics(named));
+            });
+            let sections = vec![
+                SettingsSection::new("", vec![fog]),
+                SettingsSection::new("Shading", Vec::new()),
+            ];
+            let page = SettingsPage::new("View", "View page", DittoIcons::TUNE, sections)
+                .on_reset(|| {})
+                .changed(true);
+            preferences(vec![page], "View", |_| {});
+        });
+        let (control, reset) = (room.bounds("control"), room.bounds("Reset this page"));
+        if wide == 1000 {
+            assert!(control.x1 <= reset.x0 && control.y0 < reset.y1);
+        } else {
+            assert!(reset.y1 <= control.y0);
+        }
+    }
+}
+
+#[test]
+fn a_page_begins_with_settings_without_a_name_and_a_heading_holds_an_action() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (mut room, heard) = shown(move |says| {
+        let plain = remember(|| true);
+        *keeps.borrow_mut() = Some(plain);
+        let setting = |name: &str| Setting::new(name, || {});
+        let sections = if plain.get() {
+            vec![
+                SettingsSection::new("", vec![setting("Fog")]),
+                SettingsSection::new("Shading", vec![setting("Grid")]),
+            ]
+        } else {
+            let says = says.clone();
+            let adds = move || {
+                let says = says.clone();
+                button("Add one", move || says("add".into()));
+            };
+            vec![
+                SettingsSection::new("Bar", vec![setting("Fog")]).action(adds),
+                SettingsSection::new("Menu", Vec::new()),
+            ]
+        };
+        let page = SettingsPage::new("View", "View page", DittoIcons::TUNE, sections)
+            .on_reset(move || says("reset".into()))
+            .changed(true);
+        preferences(vec![page], "View", |_| {});
+    });
+    // Its name stands in the list alone, and the page is put back from its first line.
+    assert_eq!(room.all("View page").len(), 1);
+    let (row, reset) = (room.bounds("Fog"), room.bounds("Reset this page"));
+    assert!(reset.y0 < row.y1 && reset.x0 > row.x1);
+
+    kept.borrow().expect("a page").set(false);
+    room.ui.frames(3);
+    room.click_on("Add one");
+    room.click_on("Reset this page");
+    assert_eq!(*heard.borrow(), ["add", "reset"]);
+    assert!(room.bounds("Reset this page").y1 <= room.bounds("Add one").y0);
 }

@@ -2,7 +2,8 @@
 
 use compost_components::CompostComponents;
 use compost_ui::{
-    CursorEventContent, KeyboardEvent, MOUSE_POINTER_ID, PressKeyEventType, PxPosition,
+    CursorEventContent, KeyboardEvent, MOUSE_POINTER_ID, PointerEventPass, PressKeyEventType,
+    PxPosition,
     accesskit::{self, Action, Node, NodeId, Role},
     modifier::FocusModifierExt as _,
     testing::UiTest,
@@ -255,6 +256,29 @@ impl Room {
         said.collect()
     }
 
+    /// Types `words` and presses Enter before anything is drawn again.
+    pub(crate) fn entered_at_once(&mut self, words: &str) {
+        self.ui.inject_text(words);
+        let enter = KeyboardEvent::named(NamedKey::Enter, ElementState::Pressed);
+        self.ui.inject_key_event(enter);
+        self.ui.frames(2);
+    }
+
+    /// What is typed in now, where something is.
+    pub(crate) fn typed_in(&self) -> Option<String> {
+        let tree = self.ui.accessibility_snapshot()?;
+        let (_, node) = (tree.nodes.iter()).find(|(id, _)| *id == tree.focus)?;
+        (node.role() == Role::TextInput).then(|| node.value().unwrap_or_default().to_owned())
+    }
+
+    /// Where what has this label stands.
+    pub(crate) fn bounds(&self, label: &str) -> accesskit::Rect {
+        let node = self
+            .labelled(label)
+            .unwrap_or_else(|| panic!("nothing says {label:?}, only {:?}", self.words()));
+        node.bounds().expect("a place")
+    }
+
     /// The middle of what has this label.
     pub(crate) fn middle(&self, label: &str) -> [f32; 2] {
         let node = self
@@ -289,4 +313,31 @@ pub(crate) fn notes() -> (Heard, impl Fn(String) + Clone + 'static) {
     let heard = Heard::default();
     let into = heard.clone();
     (heard, move |said| into.borrow_mut().push(said))
+}
+
+/// Something around a part that takes each movement of a press for its own while `taking`, before the part hears it.
+pub(crate) fn takes_moves(
+    around: Modifier,
+    taking: impl Fn() -> bool + Clone + 'static,
+) -> Modifier {
+    around.pointer_input_once(move |mut scope| {
+        let taking = taking.clone();
+        async move {
+            loop {
+                let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                let begins = |content: &CursorEventContent| {
+                    matches!(content, CursorEventContent::Pressed(_))
+                };
+                if taking() {
+                    for change in event
+                        .changes
+                        .iter_mut()
+                        .filter(|change| !begins(&change.content))
+                    {
+                        change.consume();
+                    }
+                }
+            }
+        }
+    })
 }
