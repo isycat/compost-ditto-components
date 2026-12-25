@@ -2,13 +2,18 @@
 
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
-use compost_components::md3::lazy_list::remember_lazy_list_state;
+use compost_components::md3::{
+    lazy_list::{LazyListState, lazy_column, remember_lazy_list_state},
+    scrollable::ScrollBarBehavior,
+};
 use compost_ui::winit::keyboard::ModifiersState;
 
 use crate::{
-    ListItem, Moved, Shared, TableColumn, TreeItem, item_list,
+    ListItem, Moved, ScrollKind, Shared, TableColumn, TreeItem, ditto_theme, item_list,
     kit::*,
     room::{Heard, Room, notes},
+    scroll_hints,
+    scroll_hints::barred,
     scrollbar, table, tree,
 };
 
@@ -282,7 +287,7 @@ fn the_program_says_whose_name_is_typed() {
             .files(true);
     });
     let naming = kept.borrow().expect("a state");
-    let mut names = |naming: State<Option<&'static str>>, room: &mut Room| {
+    let names = |naming: State<Option<&'static str>>, room: &mut Room| {
         naming.set(Some("new"));
         room.ui.frames(3);
     };
@@ -329,4 +334,118 @@ fn a_row_cut_off_at_the_edge_comes_in_by_what_is_missing() {
     room.key(NamedKey::ArrowDown);
     room.wait(16);
     assert_eq!(scrolled(), 9.0 + 29.0 + 40.0);
+}
+
+#[test]
+fn what_is_long_has_a_bar_and_what_ends_soon_fades() {
+    assert!(!barred(false, 300.0, 100.0, 10));
+    assert!(barred(false, 301.0, 100.0, 10));
+    assert!(barred(false, 250.0, 100.0, 201));
+    // Back only under 2 heights.
+    assert!(barred(true, 200.0, 100.0, 200));
+    assert!(!barred(true, 199.0, 100.0, 200));
+    // Nothing known yet: as it was.
+    assert!(!barred(false, 900.0, 0.0, 900));
+}
+
+/// Rows 40 high in 200: 5 show at once.
+struct Long {
+    room: Room,
+    heard: Heard,
+    list: LazyListState,
+    count: State<usize>,
+}
+
+impl Long {
+    fn new(count: usize, touch: bool, kind: Option<ScrollKind>) -> Self {
+        let (heard, says) = notes();
+        let kept = Rc::new(RefCell::new(None));
+        let keeps = kept.clone();
+        let mut room = Room::of(move || {
+            let (keeps, says) = (keeps.clone(), says.clone());
+            ditto_theme(move || {
+                let (list, count) = (remember_lazy_list_state(), remember(|| count));
+                *keeps.borrow_mut() = Some((list, count));
+                let says = says.clone();
+                scroll_hints(list, move || {
+                    let says = says.clone();
+                    lazy_column()
+                        .state(list)
+                        .scrollbar_behavior(ScrollBarBehavior::Hidden)
+                        .modifier(Modifier::new().fill_max_width())
+                        .items(count.get(), move |at| {
+                            let says = says.clone();
+                            let look = Pressable::new(Shape::RECTANGLE);
+                            let row = Modifier::new().fill_max_width().height(Dp(40.0));
+                            boxed().modifier(pressable(row, look, move || says(at.to_string())));
+                        });
+                })
+                .modifier(Modifier::new().fill_max_width().height(Dp(200.0)))
+                .kind_optional(kind);
+            })
+            .touch(touch)
+            .reduce_motion(true);
+        });
+        room.wait(300);
+        let (list, count) = kept.borrow().expect("a list");
+        Self {
+            room,
+            heard,
+            list,
+            count,
+        }
+    }
+
+    /// Whether a press low at the right edge goes there, as where a bar is, or reaches the row, where none is.
+    fn lane_takes_the_press(&mut self) -> bool {
+        let (before, from) = (
+            self.heard.borrow().len(),
+            self.list.first_visible_item_index(),
+        );
+        self.room.press(394.0, 150.0);
+        self.room.let_go(394.0, 150.0);
+        let row_heard = self.heard.borrow().len() > before;
+        let scrolled = self.list.first_visible_item_index() > from;
+        assert_ne!(row_heard, scrolled);
+        !row_heard
+    }
+
+    fn has(&mut self, count: usize) {
+        self.list.scroll_to_item(0);
+        self.count.set(count);
+        self.room.ui.frames(3);
+        self.room.wait(300);
+        self.room.ui.frames(2);
+    }
+}
+
+#[test]
+fn a_list_opens_with_the_fade_or_the_bar_by_its_length() {
+    assert!(!Long::new(12, false, None).lane_takes_the_press());
+    assert!(Long::new(40, false, None).lane_takes_the_press());
+    // A finger scrolls anywhere.
+    assert!(!Long::new(40, true, None).lane_takes_the_press());
+}
+
+#[test]
+fn an_app_fixes_the_fade_or_the_bar() {
+    assert!(Long::new(12, false, Some(ScrollKind::Bar)).lane_takes_the_press());
+    assert!(!Long::new(40, false, Some(ScrollKind::Fade)).lane_takes_the_press());
+}
+
+#[test]
+fn a_growing_list_takes_the_bar_only_once_no_one_scrolls() {
+    let mut long = Long::new(12, false, None);
+    long.room.move_to(100.0, 100.0);
+    long.room.press(100.0, 100.0);
+    long.has(40);
+    long.room.let_go(100.0, 100.0);
+    assert!(!long.lane_takes_the_press(), "held still");
+    long.room.wait(300);
+    assert!(long.lane_takes_the_press(), "at rest");
+    // Shorter again, but not under 2 heights: the bar stays.
+    long.has(12);
+    assert!(long.lane_takes_the_press(), "12 rows, the bar kept");
+    long.has(9);
+    assert!(!long.lane_takes_the_press(), "9 rows");
 }

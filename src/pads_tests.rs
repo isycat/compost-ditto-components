@@ -210,10 +210,18 @@ fn rust_is_coloured_as_the_firmware_ide_draws_it() {
     let first = "//! Game mode follows the PC’s Num Lock.";
     assert_eq!(game[0], (first, Syntax::Comment));
     let has = |word: &str, syntax| assert!(game.contains(&(word, syntax)), "{word}");
-    ["use", "pub", "fn", "if", "return"].map(|word| has(word, Syntax::Keyword));
-    ["changed", "key"].map(|word| has(word, Syntax::Declaration));
-    ["follow", "active", "swap", "target"].map(|word| has(word, Syntax::Field));
-    ["1", "0"].map(|word| has(word, Syntax::Number));
+    for word in ["use", "pub", "fn", "if", "return"] {
+        has(word, Syntax::Keyword);
+    }
+    for word in ["changed", "key"] {
+        has(word, Syntax::Declaration);
+    }
+    for word in ["follow", "active", "swap", "target"] {
+        has(word, Syntax::Field);
+    }
+    for word in ["1", "0"] {
+        has(word, Syntax::Number);
+    }
     for word in ["state", "locks", "code"] {
         let mut of = game.iter().filter(|(here, _)| *here == word);
         assert!(of.all(|(_, syntax)| *syntax == Syntax::Parameter), "{word}");

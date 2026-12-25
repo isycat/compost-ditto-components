@@ -3,6 +3,7 @@
 //! Every part here is the same part `compose-lib-ditto` has for Compose, with the same names, sizes, colours and
 //! behaviour. A window's content goes inside one [`ditto_theme`].
 
+mod about;
 mod action_bar;
 mod anchor_picker;
 mod axis_field;
@@ -103,6 +104,7 @@ mod typed;
 mod view_cube;
 mod words;
 
+pub use about::about;
 pub use action_bar::{BarEdge, BarPlace, Tool, action_bar, tool_button};
 pub use anchor_picker::{Anchor, anchor_picker};
 pub use axis_field::{
@@ -135,7 +137,7 @@ pub use field::{
 pub use file_browser::{
     Disk, FileBrowser, FileChoice, FileEntry, FileKind, FileOrder, FilePlace, Looked, Usual,
 };
-pub use file_picker::{FileWork, file_picker};
+pub use file_picker::{FileWork, file_picker, file_size};
 pub use file_types_bar::file_types_bar;
 pub use first_run::{BarFill, first_run};
 pub use fonts::{DittoFonts, SignFont, with_signs};
@@ -173,11 +175,13 @@ pub use parameters::{NamedIn, Parameters, with_parameters};
 pub use path_field::{Reference, path_field, reference_field};
 pub use pick_field::{Pick, pick_field, picker_grid};
 pub use place::{Along, Side};
-pub use preferences::{Setting, SettingsPage, SettingsSection, preferences};
+pub use preferences::{
+    SETTING_WIDTH, Setting, SettingsPage, SettingsSection, preferences, settings_page_body,
+};
 pub use press::{Pressable, pressable};
 pub use press_pad::press_pad;
 pub use property_row::{LabelColumn, property_row, property_rows, switch_row};
-pub use quick_search::{SearchItem, SearchUse, quick_search};
+pub use quick_search::{SearchItem, SearchUse, quick_search, quick_search_by};
 pub use reorder_list::{DropAt, DropSide, Moved, reorder_list};
 pub use rulers::{Guide, GuideActions, rulers};
 pub use rust_syntax::rust_syntax;

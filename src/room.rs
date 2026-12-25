@@ -197,10 +197,17 @@ impl Room {
 
     /// What a screen reader is given with this label.
     pub(crate) fn labelled(&self, label: &str) -> Option<Node> {
-        let tree = self.ui.accessibility_snapshot()?;
-        (tree.nodes.into_iter())
+        self.all(label).into_iter().next()
+    }
+
+    /// Everything a screen reader is given with this label.
+    pub(crate) fn all(&self, label: &str) -> Vec<Node> {
+        let tree = self.ui.accessibility_snapshot();
+        let nodes = tree.into_iter().flat_map(|tree| tree.nodes);
+        nodes
             .map(|(_, node)| node)
-            .find(|node| node.label() == Some(label) || node.value() == Some(label))
+            .filter(|node| node.label() == Some(label) || node.value() == Some(label))
+            .collect()
     }
 
     /// What has the keys or can take them, and holds this label.

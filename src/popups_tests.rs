@@ -6,7 +6,7 @@ use crate::{
     Day, Days, SearchItem, SearchUse, Status, behind_popups, date_field, date_range_picker, dialog,
     field,
     kit::*,
-    quick_search,
+    quick_search, quick_search_by,
     room::{Heard, Room, notes},
     status_bubble,
 };
@@ -140,6 +140,38 @@ fn escape_clears_quick_search_then_closes() {
     assert!(shown.heard.borrow().is_empty());
     shown.room.key(NamedKey::Escape);
     assert_eq!(*shown.heard.borrow(), ["closed"]);
+}
+
+/// A program with an index of its own finds by it, says what it finds nothing by, and hears the keys the search has no
+/// use for.
+#[test]
+fn quick_search_finds_by_a_programs_own_index() {
+    let (heard, says) = notes();
+    let mut room = Room::sized(900, 700, move || {
+        let find = |query: String| {
+            let names = ["Lamp", "Lantern"].into_iter();
+            let found = names.filter(|name| name.contains(&query));
+            found.map(|name| SearchItem::new(name, || {})).collect()
+        };
+        let says = says.clone();
+        quick_search_by(find, || {})
+            .query("La")
+            .nothing(|query| format!("No {query}"))
+            .on_preview_key(move |key: KeyEvent| {
+                let f5 = key.is(NamedKey::F5);
+                if f5 {
+                    says("F5".into());
+                }
+                f5
+            });
+    });
+    assert!(room.says("Lamp"));
+    room.typed("n");
+    assert!(!room.says("Lamp"));
+    room.key(NamedKey::F5);
+    room.typed("z");
+    assert!(room.says("No Lanz"));
+    assert_eq!(*heard.borrow(), ["F5"]);
 }
 
 #[test]

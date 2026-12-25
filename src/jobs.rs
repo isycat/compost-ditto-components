@@ -16,6 +16,8 @@ pub enum JobState {
     Failed,
     /// It is done.
     Done,
+    /// It was stopped.
+    Stopped,
 }
 
 /// Something the program is busy with, or was: anything over a second that stops no other work.
@@ -37,6 +39,10 @@ pub struct Job {
     pub on_retry: Option<Handler>,
     /// Opens what it made.
     pub on_open: Option<Handler>,
+    /// What it is at now, or what it came to, under its name.
+    pub about: String,
+    /// Takes it off the list once it has ended.
+    pub on_dismiss: Option<Handler>,
 }
 
 impl Job {
@@ -51,6 +57,8 @@ impl Job {
             on_stop: None,
             on_retry: None,
             on_open: None,
+            about: String::new(),
+            on_dismiss: None,
         }
     }
 
@@ -71,6 +79,25 @@ impl Job {
     pub fn done(mut self, at: impl Into<String>) -> Self {
         self.state = JobState::Done;
         self.at = at.into();
+        self
+    }
+
+    /// It was stopped then.
+    pub fn stopped(mut self, at: impl Into<String>) -> Self {
+        self.state = JobState::Stopped;
+        self.at = at.into();
+        self
+    }
+
+    /// What it is at now, or what it came to.
+    pub fn about(mut self, about: impl Into<String>) -> Self {
+        self.about = about.into();
+        self
+    }
+
+    /// Takes it off the list once it has ended.
+    pub fn on_dismiss(mut self, dismisses: impl Fn() + 'static) -> Self {
+        self.on_dismiss = Some(Handler::new(move |()| dismisses()));
         self
     }
 
@@ -100,14 +127,16 @@ impl Job {
 /// # jobs_sign
 ///
 /// The newest of the running jobs with its bar, or how many there are, for the status line; a press lists them all.
-/// Nothing where none runs or failed.
+/// Nothing where none runs or failed, unless those that ended can be taken away: the sign then stays until they are
+/// gone.
 ///
 /// ## Parameters
 ///
 /// - `jobs` — the program's.
 /// - `modifier` — layout around it.
+/// - `on_dismiss_ended` — takes away those that ended.
 #[compost]
-pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
+pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>, on_dismiss_ended: Option<Callback>) {
     let open = remember(|| false);
     let busy: Vec<_> = (jobs.iter())
         .filter(|job| job.state == JobState::Running)
@@ -116,14 +145,15 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
     let failed = (jobs.iter())
         .rfind(|job| job.state == JobState::Failed)
         .cloned();
-    if busy.is_empty() && failed.is_none() && !open.get() {
+    let ended = jobs.last().filter(|_| on_dismiss_ended.is_some()).cloned();
+    if busy.is_empty() && failed.is_none() && !open.get() && ended.is_none() {
         return;
     }
     boxed()
         .modifier(modifier.unwrap_or_default())
         .children(move || {
             let look = Pressable::new(rounded(Dp(4.0)));
-            let (busy, failed) = (busy.clone(), failed.clone());
+            let (busy, failed, ended) = (busy.clone(), failed.clone(), ended.clone());
             row()
                 .modifier(
                     pressable(Modifier::new().height(Dp(20.0)), look, move || {
@@ -144,7 +174,10 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
                         if failed.is_some() {
                             dot(Tone::Failed);
                         }
-                        let name = failed.as_ref().map(|job| job.name.clone());
+                        let name = failed
+                            .as_ref()
+                            .or(ended.as_ref())
+                            .map(|job| job.name.clone());
                         says(name.unwrap_or_else(|| words.nothing_running()));
                         return;
                     };
@@ -166,7 +199,7 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
                 layer(
                     Beside::new(Side::Above, Along::End, Dp(4.0).into()),
                     move || {
-                        jobs_list(jobs.clone());
+                        jobs_list(jobs.clone()).on_dismiss_ended_optional(on_dismiss_ended);
                     },
                 )
                 .on_close(move || open.set(false))
@@ -177,16 +210,17 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>) {
 
 /// # jobs_list
 ///
-/// Every one of the jobs: those that failed on top with their reason, those running, then those done.
+/// Every one of the jobs: those that failed on top with their reason, those running, then those that ended.
 ///
 /// ## Parameters
 ///
 /// - `jobs` — the program's.
 /// - `modifier` — layout around it.
+/// - `on_dismiss_ended` — takes away those that ended.
 #[compost]
-pub fn jobs_list(jobs: Vec<Job>, modifier: Option<Modifier>) {
+pub fn jobs_list(jobs: Vec<Job>, modifier: Option<Modifier>, on_dismiss_ended: Option<Callback>) {
     let (done, mut now): (Vec<_>, Vec<_>) =
-        (jobs.into_iter()).partition(|job| job.state == JobState::Done);
+        (jobs.into_iter()).partition(|job| matches!(job.state, JobState::Done | JobState::Stopped));
     now.sort_by_key(|job| job.state != JobState::Failed);
     boxed()
         .modifier(
@@ -219,7 +253,14 @@ pub fn jobs_list(jobs: Vec<Job>, modifier: Option<Modifier>) {
                                 });
                             }
                             if !done.is_empty() {
-                                heading(words.earlier());
+                                job_row(Modifier::new(), Dp(8.0), move || {
+                                    let words = Ditto::words();
+                                    heading(words.earlier()).modifier(Modifier::new().weight(1.0));
+                                    if let Some(dismisses) = on_dismiss_ended {
+                                        button(words.dismiss_ended(), move || dismisses.call())
+                                            .kind(ButtonKind::Text);
+                                    }
+                                });
                             }
                             for (at, job) in done.iter().enumerate() {
                                 key((true, at), || {
@@ -234,11 +275,12 @@ pub fn jobs_list(jobs: Vec<Job>, modifier: Option<Modifier>) {
 }
 
 #[compost]
-fn heading(words: String) {
+fn heading(words: String, modifier: Option<Modifier>) {
     let mut style = Ditto::types().caption;
     style.font_weight = SEMI_BOLD;
+    let stands = modifier.unwrap_or_default();
     text(words)
-        .modifier(Modifier::new().padding(Padding::new(Dp(8.0), Dp(8.0), Dp(8.0), Dp(4.0))))
+        .modifier(stands.padding(Padding::new(Dp(8.0), Dp(8.0), Dp(8.0), Dp(4.0))))
         .style(style)
         .color(Ditto::colors().on_surface_variant);
 }
@@ -261,7 +303,8 @@ fn job_name(name: String) {
 
 #[compost]
 fn done_job(job: Job) {
-    let mut stands = Modifier::new().height(Ditto::sizes().menu_row);
+    let tall = Some(Ditto::sizes().menu_row);
+    let mut stands = Modifier::new().size_in(None, None, tall, None);
     if let Some(on_open) = job.on_open.clone() {
         stands = pressable(stands, Pressable::new(rounded(Dp(12.0))), move || {
             on_open.call(());
@@ -272,13 +315,27 @@ fn done_job(job: Job) {
         Dp(12.0),
         move || {
             let colors = Ditto::colors();
-            icon(DittoIcons::CHECK)
-                .size(Ditto::sizes().small_icon)
-                .tint(colors.success);
-            job_name(job.name.clone());
+            let (mark, tint) = if job.state == JobState::Stopped {
+                (DittoIcons::REMOVE, colors.on_surface_variant)
+            } else {
+                (DittoIcons::CHECK, colors.success)
+            };
+            icon(mark).size(Ditto::sizes().small_icon).tint(tint);
+            let shown = job.clone();
+            column()
+                .modifier(
+                    Modifier::new()
+                        .weight(1.0)
+                        .padding_symmetric(Dp::ZERO, Dp(4.0)),
+                )
+                .children(move || {
+                    text(shown.name.clone()).color(Ditto::colors().on_surface);
+                    what_of(shown.about.clone());
+                });
             text(job.at.clone())
                 .style(Ditto::types().caption)
                 .color(colors.on_surface_variant);
+            dismissed().on_dismiss_optional(job.on_dismiss.clone());
         },
     );
 }
@@ -304,6 +361,7 @@ fn busy_job(job: Job) {
                     if let Some(on_retry) = row.on_retry.clone() {
                         button(words.retry(), move || on_retry.call(())).kind(ButtonKind::Text);
                     }
+                    dismissed().on_dismiss_optional(row.on_dismiss.clone());
                     return;
                 }
                 if let Some(share) = row.share {
@@ -327,6 +385,27 @@ fn busy_job(job: Job) {
                     .lines(4);
             } else {
                 progress_bar(job.progress());
+                what_of(job.about.clone());
             }
         });
+}
+
+#[compost]
+fn what_of(about: String) {
+    if !about.is_empty() {
+        text(about)
+            .style(Ditto::types().caption)
+            .color(Ditto::colors().on_surface_variant)
+            .lines(2);
+    }
+}
+
+#[compost]
+fn dismissed(on_dismiss: Option<Handler>) {
+    if let Some(on_dismiss) = on_dismiss {
+        icon_button(DittoIcons::CLOSE, Ditto::words().dismiss(), move || {
+            on_dismiss.call(());
+        })
+        .size(IconSize::Small);
+    }
 }

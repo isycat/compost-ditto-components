@@ -9,11 +9,11 @@ use compost_ui::{
 use crate::{
     BarPlace, Crumb, DittoIcons, DocumentTab, History, NavPlace, RecentDocument, Setting,
     SettingsPage, SettingsSection, SplitPlace, TabPlaces, TabSet, TitleWindow, Tool, action_bar,
-    breadcrumbs, first_run,
+    breadcrumbs, field, first_run,
     kit::*,
     nav_pages, preferences,
     room::{Heard, Room, notes},
-    scroll_column, split, start_page, tabs, title_bar,
+    scroll_column, settings_page_body, split, start_page, tabs, title_bar,
 };
 
 fn shown(content: impl Fn(Says) + 'static) -> (Room, Heard) {
@@ -253,6 +253,92 @@ fn a_history_runs_every_step_down_to_the_one_pressed() {
 }
 
 #[test]
+fn the_list_of_preferences_marks_the_section_with_the_keys_and_holds_pages_under_pages() {
+    let kept = Rc::new(RefCell::new(None));
+    let keeps = kept.clone();
+    let (mut room, _) = shown(move |_| {
+        let section = |name: &'static str| {
+            let setting = Setting::new(format!("{name} path"), move || {
+                field("", |_| {}, name);
+            });
+            SettingsSection::new(name, vec![setting])
+        };
+        let under = SettingsPage::new("Kotlin", "Kotlin", DittoIcons::TUNE, Vec::new())
+            .about("What Kotlin does")
+            .content(|place| {
+                text("All of Kotlin").modifier(place);
+            });
+        let sections = vec![section("Files"), section("Lines")];
+        let code = SettingsPage::new("Code", "Code", DittoIcons::TUNE, sections);
+        let open = remember(|| "Code".to_owned());
+        *keeps.borrow_mut() = Some(open);
+        preferences(vec![code.pages(vec![under])], open.get(), move |to| {
+            open.set(to)
+        });
+    });
+    let open = kept.borrow().expect("a page");
+    let marked = |room: &Room, name: &str| {
+        let words = room.all(name)[0].bounds().expect("a name");
+        let tree = room.ui.accessibility_snapshot().expect("a tree");
+        let chosen = tree
+            .nodes
+            .into_iter()
+            .filter_map(|(_, node)| node.bounds().filter(|_| node.is_selected() == Some(true)));
+        let mut round = chosen.filter(|at| at.y0 <= words.y0 && at.y1 >= words.y1);
+        round.any(|at| at.x0 <= words.x0 && at.x1 >= words.x1)
+    };
+    assert!(marked(&room, "Files"));
+    let fields = room.all("Lines").into_iter();
+    let mut fields = fields.filter(|node| node.role() == Role::TextInput);
+    let at = fields
+        .next()
+        .and_then(|node| node.bounds())
+        .expect("a field");
+    room.click(at.x0 as f32 + 20.0, at.y0 as f32 + 8.0);
+    assert!(marked(&room, "Lines"));
+    room.click_on("Kotlin");
+    room.ui.frames(3);
+    assert!(room.says("All of Kotlin"));
+    // The sections fold as another page opens.
+    assert!(!room.says("Files"));
+    // A page with a layout of its own is found by its name, and opened.
+    open.set("Code".to_owned());
+    room.ui.frames(3);
+    room.click_on("Search settings");
+    room.typed("kotlin");
+    let found = room.all("Kotlin")[1].bounds().expect("a button");
+    room.click(found.x0 as f32 + 4.0, found.y0 as f32 + 4.0);
+    assert_eq!(open.get(), "Kotlin");
+}
+
+#[test]
+fn a_page_of_commands_keeps_its_own_top_and_names_each_group_once() {
+    let (mut room, heard) = shown(|says| {
+        let command = |name: &'static str| {
+            Setting::new(name, || {}).row(move |_| {
+                text(name);
+            })
+        };
+        let bar = |name| command(name).group("The bar");
+        let commands = vec![command("Find"), bar("Bold"), bar("Italic")];
+        let section = SettingsSection::new("Text", commands).list();
+        let page = SettingsPage::new("Keys", "Keys", DittoIcons::TUNE, vec![section])
+            .on_reset(move || says("reset".into()))
+            .changed(true)
+            .top(|reset| {
+                row().children(move || {
+                    text("Keys by");
+                    reset.render();
+                });
+            });
+        settings_page_body(page);
+    });
+    assert_eq!(room.all("The bar").len(), 1);
+    room.click_on("Reset this page");
+    assert_eq!(*heard.borrow(), ["reset"]);
+}
+
+#[test]
 fn a_split_is_dragged_folds_and_goes_back() {
     let kept = Rc::new(RefCell::new(None));
     let keeps = kept.clone();
@@ -394,7 +480,7 @@ fn typing_on_the_start_page_filters_and_enter_opens() {
             .map(|&name| {
                 let says = says.clone();
                 let opens = move || says(name.to_owned());
-                RecentDocument::new(name, format!("/work/{name}"), opens, || {})
+                RecentDocument::new(name, format!("/work/{name}"), opens).picture(|| {})
             })
             .collect();
         start_page("ditto", "", DittoIcons::HOME, vec![], recent, vec![]);
@@ -405,6 +491,38 @@ fn typing_on_the_start_page_filters_and_enter_opens() {
     assert!(!room.says("Flange"));
     room.key(NamedKey::Enter);
     assert_eq!(*heard.borrow(), ["Hinge pin"]);
+}
+
+#[test]
+fn a_start_page_of_directories_says_where_each_lies_and_searches_once_typed() {
+    let (mut room, heard) = shown(|says| {
+        let recent = (["compose-lib", "dittocad"].iter())
+            .map(|&name| {
+                let says = says.clone();
+                let opens = move || says(name.to_owned());
+                RecentDocument::new(name, format!("~/w/{name}"), opens)
+            })
+            .collect();
+        start_page("ditto", "", DittoIcons::HOME, vec![], recent, vec![])
+            .recent_name("Opened lately")
+            .search(None)
+            .side(|| {
+                text("Version 1");
+            })
+            .below(|| {
+                text("New here?");
+            });
+    });
+    for words in ["Opened lately", "~/w/dittocad", "Version 1", "New here?"] {
+        assert!(room.says(words), "{words}");
+    }
+    room.letter("c");
+    room.letter("o");
+    room.ui.frames(3);
+    assert!(room.says("co"));
+    assert!(!room.says("~/w/dittocad"));
+    room.click_on("compose-lib");
+    assert_eq!(*heard.borrow(), ["compose-lib"]);
 }
 
 #[test]

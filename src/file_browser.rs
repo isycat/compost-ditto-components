@@ -363,6 +363,11 @@ impl FileBrowser {
         self.now.with(|now| now.directory.clone())
     }
 
+    /// Whether the directory is being read.
+    pub fn reading(self) -> bool {
+        self.now.with(|now| now.reading)
+    }
+
     /// Why something could not be read, made, named or found.
     pub fn problem(self) -> Option<String> {
         self.now.with(|now| now.problem.clone())

@@ -6,9 +6,9 @@ use super::{Sample, heard, nothing, rows};
 use crate::{
     BarPlace, Choice, Crumb, Diagrams, DocumentTab, Fact, History, NavPlace, Preset, PresetGroup,
     RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, StartAction, TabLook,
-    TabSet, TitleWindow, Tone, Tool, action_bar, breadcrumbs, button_group, diagram, diagram_tile,
-    first_run, kit::*, nav_rail, preferences, split, start_page, status_line, switch, tabs,
-    title_bar,
+    TabSet, TitleWindow, Tone, Tool, about, action_bar, breadcrumbs, button_group, diagram,
+    diagram_tile, first_run, kit::*, nav_rail, preferences, split, start_page, status_line, switch,
+    tabs, title_bar,
 };
 
 #[compost]
@@ -141,14 +141,15 @@ fn starting() {
         .keys(&["Ctrl", "O"]),
     ];
     let recent = vec![
-        RecentDocument::new("Bearing block", "", nothing, || {
+        RecentDocument::new("Bearing block", "", nothing).picture(|| {
             diagram(Diagrams::bracket());
         }),
-        RecentDocument::new("Hinge pin", "", nothing, || {
-            diagram(Diagrams::cube());
-        })
-        .missing(nothing)
-        .on_remove(nothing),
+        RecentDocument::new("Hinge pin", "", nothing)
+            .picture(|| {
+                diagram(Diagrams::cube());
+            })
+            .missing(nothing)
+            .on_remove(nothing),
     ];
     let presets = vec![PresetGroup {
         name: "Samples".to_owned(),
@@ -166,6 +167,10 @@ fn starting() {
 
 pub(super) fn samples() -> Vec<Sample> {
     vec![
+        Sample::new("About", 400, || {
+            let line = "Precise parts, from sketch to solid";
+            about("dittoCAD", line, "0.9.4", DittoIcons::HOME, nothing).on_copy(nothing);
+        }),
         Sample::new("Tabs", 200, || {
             rows(|| {
                 tabs_on(520.0, TabLook::Filled);

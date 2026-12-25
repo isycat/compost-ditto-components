@@ -40,7 +40,8 @@ pub(super) fn samples() -> Vec<Sample> {
                         vibe: "🙂".to_owned(),
                         ..Said::default()
                     });
-                    bug_report(feedback, "dittoCAD", nothing, nothing, nothing)
+                    bug_report(feedback, "dittoCAD", nothing, nothing)
+                        .on_submit(nothing)
                         .files(vec![
                             Attached::new("dittocad.log", "14 kB"),
                             Attached::new("example.mov", "120 MB")
@@ -128,7 +129,12 @@ pub(super) fn samples() -> Vec<Sample> {
                 command("Files and saving", DittoIcons::SETTINGS, "").kind("Preferences"),
                 command("Fit to window", DittoIcons::OPEN_IN_FULL, "Shift 1"),
             ];
-            quick_search_box(items, nothing, "Search commands and files".to_owned()).quick(quick);
+            quick_search_box(
+                move |_| items.clone(),
+                nothing,
+                "Search commands and files".to_owned(),
+            )
+            .quick(quick);
         }),
         Sample::new("Jobs", 330, || {
             let jobs = vec![

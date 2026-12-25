@@ -11,11 +11,11 @@ use compost_ui::{
 };
 
 use crate::{
-    ButtonKind, Handler, LabelColumn, button, field::match_score, kit::*, press::choosable,
-    property_row, scrollbar, search_field,
+    ButtonKind, Handler, LabelColumn, Side, button, field::match_score, item_list::piece_shape,
+    kit::*, press::choosable, property_row, scrollbar, search_field, tooltip,
 };
 
-/// One setting: its name, a line of help, and the control that applies it at once.
+/// One setting: its name, a line of help, which its name's tooltip says, and the control that applies it at once.
 #[derive(Clone, PartialEq)]
 pub struct Setting {
     /// Its name.
@@ -28,6 +28,11 @@ pub struct Setting {
     pub default: Option<String>,
     /// Goes back to the default.
     pub on_default: Option<Handler>,
+    /// The name of the few settings of its section it stands with; the first of them has it above it.
+    pub group: String,
+    /// All of its row, in place of its name, help and value: as a command's, whose keys, place and warning are one piece.
+    /// Told whether the pointer is on it.
+    pub row: Option<Handler<bool>>,
     /// The control.
     pub value: Handler,
 }
@@ -41,6 +46,8 @@ impl Setting {
             others: Vec::new(),
             default: None,
             on_default: None,
+            group: String::new(),
+            row: None,
             value: Handler::new(move |()| value()),
         }
     }
@@ -64,13 +71,27 @@ impl Setting {
         self
     }
 
-    fn is_found(&self, query: &str) -> bool {
-        let query = query.trim_end();
-        let holds = |text: &String| text.to_lowercase().contains(&query.to_lowercase());
-        match_score(&self.name, query).is_some()
-            || self.others.iter().any(holds)
-            || holds(&self.about)
+    /// The name of the few settings it stands with.
+    pub fn group(mut self, group: impl Into<String>) -> Self {
+        self.group = group.into();
+        self
     }
+
+    /// All of its row, told whether the pointer is on it.
+    pub fn row(mut self, draws: impl Fn(bool) + 'static) -> Self {
+        self.row = Some(Handler::new(draws));
+        self
+    }
+
+    fn is_found(&self, query: &str) -> bool {
+        match_score(&self.name, query).is_some()
+            || self.others.iter().any(|other| holds(other, query))
+            || holds(&self.about, query)
+    }
+}
+
+fn holds(words: &str, query: &str) -> bool {
+    words.to_lowercase().contains(&query.to_lowercase())
 }
 
 /// Settings that belong together, and below them, where it has any, a list or table of the person's own.
@@ -80,6 +101,8 @@ pub struct SettingsSection {
     pub name: String,
     /// Its settings.
     pub settings: Vec<Setting>,
+    /// Whether its settings are things of one kind, as commands, each a piece on a ground of its own.
+    pub list: bool,
     /// The person's own list or table.
     pub more: Option<Handler>,
 }
@@ -90,8 +113,15 @@ impl SettingsSection {
         Self {
             name: name.into(),
             settings,
+            list: false,
             more: None,
         }
+    }
+
+    /// Has its settings each stand on a ground of its own.
+    pub fn list(mut self) -> Self {
+        self.list = true;
+        self
     }
 
     /// The person's own list or table.
@@ -114,6 +144,16 @@ pub struct SettingsPage {
     pub sections: Vec<SettingsSection>,
     /// Puts all of it back; a list the person made has none.
     pub on_reset: Option<Handler>,
+    /// Whether anything on it can be put back.
+    pub changed: bool,
+    /// What it holds, as its tooltip in the list says.
+    pub about: String,
+    /// The pages under it in the list, as a language's under Code.
+    pub pages: Vec<SettingsPage>,
+    /// What stays above its sections as they scroll, as a search of its own; it places the button that puts the page back.
+    pub top: Option<Handler<RenderSlot>>,
+    /// All of the page, for one with a layout of its own in place of sections.
+    pub content: Option<Handler<Modifier>>,
 }
 
 impl SettingsPage {
@@ -124,12 +164,19 @@ impl SettingsPage {
         icon: Symbol,
         sections: Vec<SettingsSection>,
     ) -> Self {
+        let mut settings = sections.iter().flat_map(|section| &section.settings);
+        let changed = settings.any(|setting| setting.default.is_some());
         Self {
             key: key.into(),
             name: name.into(),
             icon,
             sections,
             on_reset: None,
+            changed,
+            about: String::new(),
+            pages: Vec::new(),
+            top: None,
+            content: None,
         }
     }
 
@@ -138,9 +185,54 @@ impl SettingsPage {
         self.on_reset = Some(Handler::new(move |()| resets()));
         self
     }
+
+    /// Whether anything on it can be put back, where its settings don't say.
+    pub fn changed(mut self, changed: bool) -> Self {
+        self.changed = changed;
+        self
+    }
+
+    /// What it holds.
+    pub fn about(mut self, about: impl Into<String>) -> Self {
+        self.about = about.into();
+        self
+    }
+
+    /// The pages under it in the list.
+    pub fn pages(mut self, pages: Vec<SettingsPage>) -> Self {
+        self.pages = pages;
+        self
+    }
+
+    /// What stays above its sections, given the button that puts the page back.
+    pub fn top(mut self, draws: impl Fn(RenderSlot) + 'static) -> Self {
+        self.top = Some(Handler::new(draws));
+        self
+    }
+
+    /// All of the page, laid out by the modifier it is given.
+    pub fn content(mut self, draws: impl Fn(Modifier) + 'static) -> Self {
+        self.content = Some(Handler::new(draws));
+        self
+    }
+
+    /// It, then every page under it, as the list shows them.
+    pub fn with_pages(&self) -> Vec<&SettingsPage> {
+        let under = self.pages.iter().flat_map(SettingsPage::with_pages);
+        std::iter::once(self).chain(under).collect()
+    }
 }
 
 const COLUMN: Dp = Dp(760.0);
+/// Where the button that puts a page back ends, nearer its fields than the column does.
+const RESET_END: Dp = Dp(640.0);
+/// How wide a page's names stand.
+const SETTING_NAME: Dp = Dp(214.0);
+/// How far in the list a page under another stands.
+const NEST: f64 = 16.0;
+
+/// How wide a setting's field is on a page, close behind its name: a choice, a number, a slider.
+pub const SETTING_WIDTH: Dp = Dp(280.0);
 
 /// # preferences
 ///
@@ -157,6 +249,8 @@ const COLUMN: Dp = Dp(760.0);
 /// - `on_open` — takes the key of the one to show instead.
 /// - `modifier` — layout around it.
 /// - `foot` — small print under the pages.
+/// - `query` — what is searched for, where the program says so.
+/// - `on_query` — hears what is searched for.
 #[compost]
 pub fn preferences(
     pages: Vec<SettingsPage>,
@@ -164,52 +258,63 @@ pub fn preferences(
     on_open: CallbackWith<String>,
     modifier: Option<Modifier>,
     #[prop(into)] foot: Option<String>,
+    #[prop(into)] query: Option<String>,
+    on_query: Option<CallbackWith<String>>,
 ) {
-    let query = remember(String::new);
-    let at = pages.iter().position(|page| page.key == open).unwrap_or(0);
-    let page = pages[at].clone();
+    let typed = remember(String::new);
+    let sought = query.unwrap_or_else(|| typed.get());
+    let seek = CallbackWith::new(move |words: String| {
+        typed.set(words.clone());
+        if let Some(on_query) = on_query {
+            on_query.call(words);
+        }
+    });
     let foot = foot.unwrap_or_default();
     row()
         .modifier(modifier.unwrap_or_default().fill_max_size())
         .children(move || {
+            let every = pages.iter().flat_map(SettingsPage::with_pages);
+            let every: Vec<SettingsPage> = every.cloned().collect();
+            let page = (every.iter().find(|page| page.key == open))
+                .unwrap_or(&pages[0])
+                .clone();
+            let searches = !sought.is_empty();
             // By page, so that each starts at its own top.
-            let (pages, page, foot) = (pages.clone(), page.clone(), foot.clone());
-            let searches = query.with(|query| !query.is_empty());
-            let view = PageView {
-                scroll: key((page.key.clone(), searches), remember_scroll_state),
-                tops: remember_with_key(page.key.clone(), HashMap::new),
-                focused: remember_with_key(page.key.clone(), || None),
-                last: page.sections.len().saturating_sub(1),
+            let view = key((page.key.clone(), searches), PageView::remember);
+            let list = Listed {
+                open: (!searches).then(|| page.key.clone()),
+                view,
+                seek,
+                on_open,
             };
-            page_names(pages.clone(), at, query, foot, view, on_open);
-            boxed()
-                .modifier(Modifier::new().weight(1.0).fill_max_height())
-                .children(move || {
-                    let (pages, page) = (pages.clone(), page.clone());
-                    column()
-                        .modifier(
-                            Modifier::new()
-                                .fill_max_size()
-                                .vertical_scroll(view.scroll.controller())
-                                .padding_symmetric(Dp(28.0), Dp(20.0)),
-                        )
-                        .children(move || {
-                            let (pages, page) = (pages.clone(), page.clone());
-                            let names = LabelColumn::remember(Dp(200.0));
-                            provide_context(names, move || {
-                                if searches {
-                                    found(pages.clone(), query.get());
-                                } else {
-                                    whole_page(page.clone(), view);
-                                }
-                            });
-                        });
-                    scrollbar(view.scroll).modifier(Modifier::new().align(Alignment::CenterEnd));
-                });
+            let place = Modifier::new().weight(1.0).fill_max_height();
+            page_list(pages.clone(), list, sought.clone(), foot.clone());
+            if searches {
+                let opens = move |key: String| {
+                    seek.call(String::new());
+                    on_open.call(key);
+                };
+                found(every, sought.clone(), view, place, opens);
+            } else {
+                key(page.key.clone(), || page_body(page.clone(), view, place));
+            }
         });
 }
 
-/// What is seen of a page.
+/// # settings_page_body
+///
+/// One page of settings by itself, as [`preferences`] shows it beside its list.
+///
+/// ## Parameters
+///
+/// - `page` — the page.
+/// - `modifier` — layout around it.
+#[compost]
+pub fn settings_page_body(page: SettingsPage, modifier: Option<Modifier>) {
+    page_body(page, PageView::remember(), modifier.unwrap_or_default());
+}
+
+/// Where a page of settings stands: how far it is scrolled, and which of its sections has the keyboard.
 #[derive(Clone, Copy, PartialEq)]
 struct PageView {
     scroll: ScrollState,
@@ -217,36 +322,47 @@ struct PageView {
     tops: State<HashMap<usize, f32>>,
     /// The section the keys are in.
     focused: State<Option<usize>>,
-    last: usize,
 }
 
 impl PageView {
-    fn in_view(self) -> usize {
+    fn remember() -> Self {
+        Self {
+            scroll: remember_scroll_state(),
+            tops: remember(HashMap::new),
+            focused: remember(|| None),
+        }
+    }
+
+    /// Which of so many sections the list marks: the focused control's, else the one scrolled to.
+    fn in_view(self, sections: usize) -> usize {
+        if let Some(focused) = self.focused.get().filter(|at| *at < sections) {
+            return focused;
+        }
         let at = self.scroll.value();
-        self.focused.get().unwrap_or_else(|| {
-            // At the very end the last one is in view, however short it is.
-            if at > 0.0 && at == self.scroll.max_value() {
-                return self.last;
-            }
-            let begun = |section: &usize| {
-                self.tops
-                    .with(|tops| tops.get(section).is_some_and(|top| *top <= at + 24.0))
-            };
-            (0..=self.last).rev().find(begun).unwrap_or(0)
-        })
+        // At the very end the last one is in view, however short it is.
+        if at > 0.0 && at == self.scroll.max_value() {
+            return sections.saturating_sub(1);
+        }
+        let begun = |section: &usize| {
+            self.tops
+                .with(|tops| tops.get(section).is_some_and(|top| *top <= at + 24.0))
+        };
+        (0..sections).rev().find(begun).unwrap_or(0)
     }
 }
 
-#[compost]
-fn page_names(
-    pages: Vec<SettingsPage>,
-    at: usize,
-    query: State<String>,
-    foot: String,
+/// What the names in the list do.
+#[derive(Clone, PartialEq)]
+struct Listed {
+    /// The page that shows, while nothing is searched for.
+    open: Option<String>,
     view: PageView,
+    seek: CallbackWith<String>,
     on_open: CallbackWith<String>,
-) {
-    let names = remember_scroll_state();
+}
+
+#[compost]
+fn page_list(pages: Vec<SettingsPage>, listed: Listed, sought: String, foot: String) {
     column()
         .modifier(
             Modifier::new()
@@ -256,53 +372,31 @@ fn page_names(
                 .padding_symmetric(Dp(12.0), Dp(16.0)),
         )
         .children(move || {
-            search_field(
-                query.get(),
-                move |typed| query.set(typed),
-                Ditto::words().search_settings(),
-            )
-            .modifier(Modifier::new().fill_max_width().padding(Padding::new(
-                Dp::ZERO,
-                Dp::ZERO,
-                Dp::ZERO,
-                Dp(10.0),
-            )));
-            let pages = pages.clone();
-            column()
-                .modifier(
-                    Modifier::new()
-                        .weight(1.0)
-                        .vertical_scroll(names.controller()),
-                )
-                .item_spacing(Dp(2.0))
+            let seek = listed.seek;
+            let search = Ditto::words().search_settings();
+            search_field(sought.clone(), move |to| seek.call(to), search).modifier(
+                Modifier::new().fill_max_width().padding(Padding::new(
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp::ZERO,
+                    Dp(10.0),
+                )),
+            );
+            let (pages, listed) = (pages.clone(), listed.clone());
+            boxed()
+                .modifier(Modifier::new().weight(1.0))
                 .children(move || {
-                    for (index, page) in pages.iter().enumerate() {
-                        let on = index == at && query.with(String::is_empty);
-                        let own = page.key.clone();
-                        key(page.key.clone(), || {
-                            page_name(page.name.clone(), page.icon, on, move || {
-                                query.set(String::new());
-                                on_open.call(own.clone());
-                            });
-                            if on && page.sections.len() > 1 {
-                                let in_view = view.in_view();
-                                for (at, section) in page.sections.iter().enumerate() {
-                                    key(at, || {
-                                        section_name(
-                                            section.name.clone(),
-                                            at == in_view,
-                                            move || {
-                                                view.focused.set(None);
-                                                let top =
-                                                    view.tops.with(|tops| tops.get(&at).copied());
-                                                view.scroll.animate_scroll_to(top.unwrap_or(0.0));
-                                            },
-                                        );
-                                    });
-                                }
-                            }
-                        });
-                    }
+                    let list = remember_scroll_state();
+                    let (pages, listed) = (pages.clone(), listed.clone());
+                    column()
+                        .modifier(
+                            Modifier::new()
+                                .fill_max_size()
+                                .vertical_scroll(list.controller()),
+                        )
+                        .item_spacing(Dp(2.0))
+                        .children(move || page_names(&pages, &listed, 0));
+                    scrollbar(list).modifier(Modifier::new().align(Alignment::CenterEnd));
                 });
             if !foot.is_empty() {
                 text(foot.clone())
@@ -319,72 +413,265 @@ fn page_names(
         });
 }
 
-#[compost]
-fn whole_page(page: SettingsPage, view: PageView) {
-    let alone = page.sections.len() == 1;
-    for (at, section) in page.sections.iter().enumerate() {
-        let resets = page.on_reset.clone().filter(|_| at == 0);
-        let changed = (page.sections.iter())
-            .flat_map(|section| &section.settings)
-            .any(|setting| setting.default.is_some());
-        let name = if alone && section.name.is_empty() {
-            page.name.clone()
-        } else {
-            section.name.clone()
-        };
-        let section = section.clone();
-        let top = if at == 0 { 0.0 } else { 22.0 };
-        let placed = Modifier::new()
-            .size_in(None, Some(COLUMN), None, None)
-            .fill_max_width()
-            .padding(Padding::new(Dp::ZERO, Dp(top), Dp::ZERO, Dp::ZERO))
-            .on_layout_coordinates(move |here: LayoutCoordinates| {
-                let parent = here.parent_layout_coordinates().unwrap_or(here);
-                let top = parent.local_position_of(here, PxPosition::ZERO).y.trunc();
-                if view.tops.with(|tops| tops.get(&at) != Some(&top)) {
-                    view.tops.with_mut(|tops| tops.insert(at, top));
-                }
-            })
-            .on_focus_changed(move |now: FocusState| {
-                if now.has_focus() {
-                    view.focused.set_if_changed(Some(at));
-                } else if view.focused.get() == Some(at) {
-                    view.focused.set(None);
-                }
+/// The names of `pages`, `depth` pages in, and of the sections of the one that shows.
+fn page_names(pages: &[SettingsPage], listed: &Listed, depth: usize) {
+    for page in pages {
+        key(page.key.clone(), || {
+            let (view, own) = (listed.view, page.key.clone());
+            let (seek, on_open) = (listed.seek, listed.on_open);
+            let on = listed.open.as_ref() == Some(&page.key);
+            page_name(page.clone(), on, depth, move || {
+                seek.call(String::new());
+                on_open.call(own.clone());
             });
-        key(at, || {
-            column().modifier(placed).children(move || {
-                let resets = resets.clone();
-                heading(name.clone()).end(move || {
-                    if let Some(on_reset) = resets.clone() {
-                        button(Ditto::words().reset_page(), move || on_reset.call(()))
-                            .kind(ButtonKind::Text)
-                            .icon(DittoIcons::UNDO)
-                            .enabled(changed);
-                    }
-                });
-                for (at, setting) in section.settings.iter().enumerate() {
+            let sections = page.sections.len();
+            if on && sections > 1 {
+                let in_view = view.in_view(sections);
+                for (at, section) in page.sections.iter().enumerate() {
                     key(at, || {
-                        setting_row(setting.clone());
+                        section_name(section.name.clone(), at == in_view, depth, move || {
+                            view.focused.set(None);
+                            let top = view.tops.with(|tops| tops.get(&at).copied());
+                            view.scroll.animate_scroll_to(top.unwrap_or(0.0));
+                        });
                     });
                 }
-                if let Some(more) = &section.more {
-                    more.call(());
-                }
-            });
+            }
+            page_names(&page.pages, listed, depth + 1);
         });
     }
 }
 
 #[compost]
-fn found(pages: Vec<SettingsPage>, query: String) {
-    let found: Vec<(String, Vec<Setting>)> = (pages.iter())
+fn page_body(page: SettingsPage, view: PageView, modifier: Modifier) {
+    if let Some(content) = &page.content {
+        content.call(modifier);
+        return;
+    }
+    column().modifier(modifier).children(move || {
+        let (on_reset, changed) = (page.on_reset.clone(), page.changed);
+        let reset = RenderSlot::new(move || {
+            if let Some(on_reset) = on_reset.clone() {
+                let kind = if changed {
+                    ButtonKind::Plain
+                } else {
+                    ButtonKind::Text
+                };
+                button(Ditto::words().reset_page(), move || on_reset.call(()))
+                    .kind(kind)
+                    .icon(DittoIcons::UNDO)
+                    .enabled(changed);
+            }
+        });
+        let topped = page.top.is_some();
+        if let Some(top) = page.top.clone() {
+            column()
+                .modifier(
+                    Modifier::new()
+                        .padding(Padding::new(Dp(28.0), Dp(20.0), Dp(28.0), Dp::ZERO))
+                        .size_in(None, Some(COLUMN), None, None)
+                        .fill_max_width(),
+                )
+                .children(move || top.call(reset));
+        }
+        // A page without sections keeps its name.
+        let alone = (page.sections.len() == 1).then(|| page.name.clone());
+        let headed = move |(at, name): (usize, String)| {
+            let name = match &alone {
+                Some(page) if name.is_empty() => page.clone(),
+                _ => name,
+            };
+            heading(name).end(move || {
+                if at == 0 && !topped {
+                    reset.render();
+                }
+            });
+        };
+        let place = Modifier::new().weight(1.0);
+        settings_sections(view, place, page.sections.clone(), headed);
+    });
+}
+
+/// Sections one under another in a page's column, which `view` follows, each under its `heading`.
+#[compost]
+fn settings_sections(
+    view: PageView,
+    modifier: Modifier,
+    sections: Vec<SettingsSection>,
+    heading: CallbackWith<(usize, String)>,
+    before: Option<RenderSlot>,
+) {
+    boxed().modifier(modifier).children(move || {
+        let sections = sections.clone();
+        column()
+            .modifier(
+                Modifier::new()
+                    .fill_max_size()
+                    .vertical_scroll(view.scroll.controller())
+                    .padding_symmetric(Dp(28.0), Dp(20.0)),
+            )
+            .children(move || {
+                let sections = sections.clone();
+                provide_context(LabelColumn::remember(SETTING_NAME), move || {
+                    if let Some(before) = before {
+                        before.render();
+                    }
+                    for (at, section) in sections.into_iter().enumerate() {
+                        key(at, || settings_section(view, at, section, heading));
+                    }
+                });
+            });
+        scrollbar(view.scroll).modifier(Modifier::new().align(Alignment::CenterEnd));
+    });
+}
+
+#[compost]
+fn settings_section(
+    view: PageView,
+    at: usize,
+    section: SettingsSection,
+    heading: CallbackWith<(usize, String)>,
+) {
+    let above = Dp(if at == 0 { 0.0 } else { 22.0 });
+    let placed = Modifier::new()
+        .size_in(None, Some(COLUMN), None, None)
+        .fill_max_width()
+        .padding(Padding::new(Dp::ZERO, above, Dp::ZERO, Dp::ZERO))
+        .on_layout_coordinates(move |here: LayoutCoordinates| {
+            let parent = here.parent_layout_coordinates().unwrap_or(here);
+            let top = parent.local_position_of(here, PxPosition::ZERO).y.trunc();
+            if view.tops.with(|tops| tops.get(&at) != Some(&top)) {
+                view.tops.with_mut(|tops| tops.insert(at, top));
+            }
+        })
+        .on_focus_changed(move |now: FocusState| {
+            if now.has_focus() {
+                view.focused.set_if_changed(Some(at));
+            } else if view.focused.get() == Some(at) {
+                view.focused.set(None);
+            }
+        });
+    column().modifier(placed).children(move || {
+        heading.call((at, section.name.clone()));
+        let settings = &section.settings;
+        let group = |at: Option<usize>| Some(&settings.get(at?)?.group);
+        for (at, setting) in settings.iter().enumerate() {
+            let own = Some(&setting.group);
+            let first = group(at.checked_sub(1)) != own;
+            let last = group(Some(at + 1)) != own;
+            key(at, || {
+                if first && !setting.group.is_empty() {
+                    group_name(setting.group.clone(), at == 0);
+                }
+                if section.list {
+                    setting_piece(setting.clone(), first, last);
+                } else {
+                    boxed()
+                        .modifier(Modifier::new().padding_symmetric(Dp::ZERO, Dp(2.0)))
+                        .children(setting_row(setting.clone()));
+                }
+            });
+        }
+        if let Some(more) = &section.more {
+            more.call(());
+        }
+    });
+}
+
+#[compost]
+fn group_name(name: String, begins: bool) {
+    let above = Dp(if begins { 2.0 } else { 12.0 });
+    text(name)
+        .modifier(
+            Modifier::new()
+                .padding(Padding::new(Dp::ZERO, above, Dp::ZERO, Dp(4.0)))
+                .semantics(SemanticsArgs {
+                    role: Some(Role::Heading),
+                    ..SemanticsArgs::default()
+                }),
+        )
+        .style(Ditto::types().small)
+        .color(Ditto::colors().primary);
+}
+
+/// A setting as it stands on a page.
+fn setting_row(setting: Setting) -> impl Fn() + 'static {
+    move || {
+        if let Some(row) = setting.row.clone() {
+            column()
+                .modifier(Modifier::new().fill_max_width())
+                .children(move || row.call(false));
+        } else {
+            setting_line(setting.clone());
+        }
+    }
+}
+
+#[compost]
+fn setting_line(setting: Setting) {
+    let (value, back) = (setting.value, setting.on_default);
+    property_row(setting.name, move || value.call(()))
+        .changed_optional(setting.default)
+        .on_back(move || {
+            if let Some(back) = &back {
+                back.call(());
+            }
+        })
+        .tip(setting.about)
+        .on_page(true);
+}
+
+/// A setting on a ground of its own, 2 from the next, as an item list's piece.
+#[compost]
+fn setting_piece(setting: Setting, first: bool, last: bool) {
+    let source = remember(InteractionState::new);
+    let pointed = source.with(InteractionState::is_hovered);
+    let ground = if pointed {
+        Ditto::colors().surface_high
+    } else {
+        Ditto::raised()
+    };
+    let under = Dp(if last { 0.0 } else { 2.0 });
+    column()
+        .modifier(
+            Modifier::new()
+                .fill_max_width()
+                .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, under))
+                .hoverable(source, true)
+                .background_with_shape(ground, piece_shape(first, last, false))
+                .padding_symmetric(Dp(12.0), Dp(6.0)),
+        )
+        .children(move || match &setting.row {
+            Some(row) => row.call(pointed),
+            None => {
+                setting_line(setting.clone());
+            }
+        });
+}
+
+#[compost]
+fn found(
+    pages: Vec<SettingsPage>,
+    query: String,
+    view: PageView,
+    modifier: Modifier,
+    on_open: CallbackWith<String>,
+) {
+    let found: Vec<SettingsSection> = (pages.iter())
         .flat_map(|page| page.sections.iter().map(move |section| (page, section)))
         .filter_map(|(page, section)| {
             let hits: Vec<_> = (section.settings.iter())
                 .filter(|setting| setting.is_found(&query))
                 .cloned()
                 .collect();
+            let called = if section.name.is_empty() {
+                &page.name
+            } else {
+                &section.name
+            };
+            // A table of the person's own has no settings to match: its section's name finds it.
+            let more = (section.more.clone())
+                .filter(|_| section.settings.is_empty() && holds(called, &query));
             let name = if section.name.is_empty() || page.sections.len() == 1 {
                 page.name.clone()
             } else {
@@ -393,49 +680,42 @@ fn found(pages: Vec<SettingsPage>, query: String) {
                 let section: String = first.chain(letters).collect();
                 format!("{}, {section}", page.name)
             };
-            (!hits.is_empty()).then_some((name, hits))
+            (!hits.is_empty() || more.is_some()).then_some(SettingsSection {
+                name,
+                settings: hits,
+                list: section.list,
+                more,
+            })
         })
         .collect();
-    if found.is_empty() {
-        text(Ditto::words().nothing_by_that_name()).color(Ditto::colors().on_surface_variant);
-    }
-    for (at, (name, settings)) in found.into_iter().enumerate() {
-        let top = if at == 0 { 0.0 } else { 22.0 };
-        key(name.clone(), || {
-            column()
-                .modifier(
-                    Modifier::new()
-                        .size_in(None, Some(COLUMN), None, None)
-                        .fill_max_width()
-                        .padding(Padding::new(Dp::ZERO, Dp(top), Dp::ZERO, Dp::ZERO)),
-                )
+    // A page with a layout of its own is opened, as nothing of it can be shown here.
+    let whole: Vec<SettingsPage> = (pages.into_iter())
+        .filter(|page| {
+            page.content.is_some() && (holds(&page.name, &query) || holds(&page.about, &query))
+        })
+        .collect();
+    let none = found.is_empty() && whole.is_empty();
+    settings_sections(view, modifier, found, |(_, name): (usize, String)| {
+        heading(name);
+    })
+    .before(move || {
+        if none {
+            text(Ditto::words().nothing_by_that_name()).color(Ditto::colors().on_surface_variant);
+        }
+        for (at, page) in whole.iter().enumerate() {
+            let page = page.clone();
+            let under = Dp(if at + 1 == whole.len() { 14.0 } else { 2.0 });
+            let below = Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, under);
+            row()
+                .modifier(Modifier::new().padding(below))
                 .children(move || {
-                    heading(name.clone());
-                    for setting in &settings {
-                        key(setting.name.clone(), || {
-                            setting_row(setting.clone());
-                        });
-                    }
+                    let own = page.key.clone();
+                    button(page.name.clone(), move || on_open.call(own.clone()))
+                        .kind(ButtonKind::Text)
+                        .icon(page.icon);
                 });
-        });
-    }
-}
-
-#[compost]
-fn setting_row(setting: Setting) {
-    boxed()
-        .modifier(Modifier::new().padding_symmetric(Dp::ZERO, Dp(4.0)))
-        .children(move || {
-            let (value, back) = (setting.value.clone(), setting.on_default.clone());
-            property_row(setting.name.clone(), move || value.call(()))
-                .changed_optional(setting.default.clone())
-                .on_back(move || {
-                    if let Some(back) = &back {
-                        back.call(());
-                    }
-                })
-                .about(setting.about.clone());
-        });
+        }
+    });
 }
 
 /// The name of a page or of a part of one.
@@ -444,9 +724,10 @@ fn heading(name: String, end: Option<RenderSlot>) {
     row()
         .modifier(
             Modifier::new()
+                .size_in(None, Some(RESET_END), None, None)
                 .fill_max_width()
                 .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(6.0)))
-                .height(Dp(32.0)),
+                .size_in(None, None, Some(Dp(32.0)), None),
         )
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
@@ -464,35 +745,47 @@ fn heading(name: String, end: Option<RenderSlot>) {
 }
 
 #[compost]
-fn page_name(name: String, symbol: Symbol, on: bool, on_open: Callback) {
-    let look = Pressable::new(rounded(Dp(8.0))).ground(if on {
-        Ditto::colors().secondary_container
-    } else {
-        Color::TRANSPARENT
-    });
-    let stands = Modifier::new().fill_max_width().height(Ditto::sizes().row);
-    row()
-        .modifier(choosable(stands, look, on, on_open).padding_symmetric(Dp(10.0), Dp::ZERO))
-        .item_spacing(Dp(10.0))
-        .cross_axis_alignment(CrossAxisAlignment::Center)
-        .children(move || {
-            icon(symbol).size(Ditto::sizes().small_icon);
-            text(name.clone())
-                .style(Ditto::types().label)
-                .color(Ditto::colors().on_surface);
+fn page_name(page: SettingsPage, on: bool, depth: usize, on_open: Callback) {
+    tooltip(page.about.clone(), move || {
+        let look = Pressable::new(rounded(Dp(8.0))).ground(if on {
+            Ditto::colors().secondary_container
+        } else {
+            Color::TRANSPARENT
         });
+        let stands = Modifier::new().fill_max_width().height(Ditto::sizes().row);
+        let left = Dp(10.0 + NEST * depth as f64);
+        let (name, symbol) = (page.name.clone(), page.icon);
+        row()
+            .modifier(
+                choosable(stands, look, on, move || on_open.call()).padding(Padding::new(
+                    left,
+                    Dp::ZERO,
+                    Dp(10.0),
+                    Dp::ZERO,
+                )),
+            )
+            .item_spacing(Dp(10.0))
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .children(move || {
+                icon(symbol).size(Ditto::sizes().small_icon);
+                text(name.clone())
+                    .style(Ditto::types().label)
+                    .color(Ditto::colors().on_surface);
+            });
+    })
+    .side(Side::Right);
 }
 
 /// Greyer than a page's name, until it is the one in view.
 #[compost]
-fn section_name(name: String, in_view: bool, on_go: Callback) {
+fn section_name(name: String, in_view: bool, depth: usize, on_go: Callback) {
     let height = Dp(if Ditto::touch() { 40.0 } else { 26.0 });
     let look = Pressable::new(rounded(Dp(8.0)));
     let stands = Modifier::new().fill_max_width().height(height);
     row()
         .modifier(
             choosable(stands, look, in_view, on_go).padding(Padding::new(
-                Dp(23.0),
+                Dp(23.0 + NEST * depth as f64),
                 Dp::ZERO,
                 Dp(10.0),
                 Dp::ZERO,

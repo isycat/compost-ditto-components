@@ -238,12 +238,13 @@ impl StartAction {
     }
 }
 
-/// Something worked on before, with a picture of what it really looks like.
+/// Something worked on before, with a picture of what it really looks like; without one, as a directory, a row with its
+/// icon and where it lies.
 #[derive(Clone, PartialEq)]
 pub struct RecentDocument {
     /// Its name.
     pub name: String,
-    /// Where it lies: its tooltip.
+    /// Where it lies: its tooltip, and under the name of one without a picture.
     pub path: String,
     /// Not where it was: it stays, dimmed, until it is found again or removed.
     pub missing: bool,
@@ -255,17 +256,18 @@ pub struct RecentDocument {
     pub menu: Option<Handler<(), Vec<MenuEntry>>>,
     /// Opens it.
     pub on_open: Handler,
+    /// Stands before one without a picture.
+    pub icon: Symbol,
     /// Draws what it looks like.
-    pub picture: Handler,
+    pub picture: Option<Handler>,
 }
 
 impl RecentDocument {
-    /// `name` at `path`, which `on_open` opens and `picture` draws.
+    /// `name` at `path`, which `on_open` opens.
     pub fn new(
         name: impl Into<String>,
         path: impl Into<String>,
         on_open: impl Fn() + 'static,
-        picture: impl Fn() + 'static,
     ) -> Self {
         Self {
             name: name.into(),
@@ -275,8 +277,21 @@ impl RecentDocument {
             on_remove: None,
             menu: None,
             on_open: Handler::new(move |()| on_open()),
-            picture: Handler::new(move |()| picture()),
+            icon: DittoIcons::FOLDER_OPEN,
+            picture: None,
         }
+    }
+
+    /// Draws what it looks like.
+    pub fn picture(mut self, picture: impl Fn() + 'static) -> Self {
+        self.picture = Some(Handler::new(move |()| picture()));
+        self
+    }
+
+    /// Stands before one without a picture.
+    pub fn icon(mut self, icon: Symbol) -> Self {
+        self.icon = icon;
+        self
     }
 
     /// Not where it was, until `on_find` finds it again.
@@ -383,8 +398,9 @@ fn heading(under: Modifier, level: u32) -> Modifier {
 ///
 /// Where a program opens, and where something new begins inside one.
 ///
-/// At the left stand its mark, its name, what it is for and up to three actions; at the right the recent documents and
-/// the presets. Typing anywhere filters both, and Enter opens the first.
+/// At the left stand its mark, its name, what it is for and up to three actions, then what more it has there; at the
+/// right the recent documents, the presets and the program's own cards. Typing anywhere filters both, and Enter opens
+/// the first.
 ///
 /// ## Parameters
 ///
@@ -397,6 +413,11 @@ fn heading(under: Modifier, level: u32) -> Modifier {
 /// - `modifier` — layout around it.
 /// - `wordmark` — the name as the program writes it, in place of plain text.
 /// - `foot` — small print at the foot, as the build.
+/// - `recent_name` — over the recent documents.
+/// - `search` — what the search field says while empty. `None` for none until something is typed, as over a few
+///   directories.
+/// - `side` — more under the actions.
+/// - `below` — the program's own cards, under the presets.
 /// - `beside` — a panel beside the tiles, with the settings of a preset that has some.
 #[compost]
 pub fn start_page(
@@ -409,6 +430,10 @@ pub fn start_page(
     modifier: Option<Modifier>,
     wordmark: Option<RenderSlot>,
     #[prop(into)] foot: Option<String>,
+    #[prop(into)] recent_name: Option<String>,
+    search: Option<Option<String>>,
+    side: Option<RenderSlot>,
+    below: Option<RenderSlot>,
     beside: Option<RenderSlot>,
 ) {
     let query = remember(String::new);
@@ -469,6 +494,8 @@ pub fn start_page(
         true
     });
     let foot = foot.unwrap_or_default();
+    let recent_name = recent_name.unwrap_or_else(|| Ditto::words().recent());
+    let search = search.unwrap_or_else(|| Some(Ditto::words().search()));
     boxed()
         .modifier(keyed.focus_requester(page).focusable())
         .children(move || {
@@ -483,6 +510,7 @@ pub fn start_page(
             );
             let (name, line, mark) = (name.clone(), line.clone(), mark.clone());
             let (actions, documents, groups) = (actions.clone(), documents.clone(), groups.clone());
+            let (recent_name, search) = (recent_name.clone(), search.clone());
             row()
                 .modifier(Modifier::new().fill_max_size())
                 .children(move || {
@@ -523,12 +551,17 @@ pub fn start_page(
                                     begins(action.clone(), at == 0);
                                 });
                             }
+                            if let Some(side) = side {
+                                side.render();
+                            }
                         });
                     let (documents, groups) = (documents.clone(), groups.clone());
+                    let (recent_name, search) = (recent_name.clone(), search.clone());
                     boxed()
                         .modifier(Modifier::new().weight(1.0).fill_max_height())
                         .children(move || {
                             let (documents, groups) = (documents.clone(), groups.clone());
+                            let (recent_name, search) = (recent_name.clone(), search.clone());
                             column()
                                 .modifier(
                                     Modifier::new()
@@ -542,12 +575,26 @@ pub fn start_page(
                                         )),
                                 )
                                 .children(move || {
-                                    search_line(query, typing, open_first);
-                                    let documents = documents.clone();
-                                    tiles(move || {
-                                        for (at, document) in documents.iter().enumerate() {
+                                    search_line(recent_name.clone(), query, typing, open_first)
+                                        .search_optional(search.clone());
+                                    let (pictured, plain): (Vec<_>, Vec<_>) = (documents.iter())
+                                        .cloned()
+                                        .partition(|document| document.picture.is_some());
+                                    let both = !pictured.is_empty() && !plain.is_empty();
+                                    tiles(Dp(16.0), move || {
+                                        for (at, document) in pictured.iter().enumerate() {
                                             key((at, document.path.clone()), || {
                                                 recent_tile(document.clone());
+                                            });
+                                        }
+                                    });
+                                    if both {
+                                        spacer().modifier(Modifier::new().height(Dp(16.0)));
+                                    }
+                                    tiles(Dp(8.0), move || {
+                                        for (at, document) in plain.iter().enumerate() {
+                                            key((at, document.path.clone()), || {
+                                                plain_document(document.clone());
                                             });
                                         }
                                     });
@@ -565,6 +612,9 @@ pub fn start_page(
                                         key(group.name.clone(), || {
                                             preset_tiles(group.clone());
                                         });
+                                    }
+                                    if let Some(below) = below {
+                                        below.render();
                                     }
                                 });
                             if let Some(beside) = beside {
@@ -592,7 +642,13 @@ pub fn start_page(
 }
 
 #[compost]
-fn search_line(query: State<String>, typing: State<bool>, open_first: Callback) {
+fn search_line(
+    recent_name: String,
+    query: State<String>,
+    typing: State<bool>,
+    open_first: Callback,
+    search: Option<String>,
+) {
     row()
         .modifier(Modifier::new().fill_max_width().padding(Padding::new(
             Dp::ZERO,
@@ -602,12 +658,15 @@ fn search_line(query: State<String>, typing: State<bool>, open_first: Callback) 
         )))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
-            let words = Ditto::words();
-            text(words.recent())
+            text(recent_name.clone())
                 .modifier(heading(Modifier::new().weight(1.0), 2))
                 .style(Ditto::types().headline)
                 .color(Ditto::colors().on_surface);
-            search_field(query.get(), move |asked| query.set(asked), words.search())
+            if search.is_none() && query.with(String::is_empty) && !typing.get() {
+                return;
+            }
+            let says = (search.clone()).unwrap_or_else(|| Ditto::words().search());
+            search_field(query.get(), move |asked| query.set(asked), says)
                 .modifier(Modifier::new().width(Dp(240.0)).on_focus_changed(
                     move |now: FocusState| {
                         typing.set_if_changed(now.has_focus());
@@ -618,10 +677,10 @@ fn search_line(query: State<String>, typing: State<bool>, open_first: Callback) 
 }
 
 #[compost]
-fn tiles(content: RenderSlot) {
+fn tiles(gap: Dp, content: RenderSlot) {
     flow_row()
-        .item_spacing(Dp(16.0))
-        .line_spacing(Dp(16.0))
+        .item_spacing(gap)
+        .line_spacing(gap)
         .children_shared(content);
 }
 
@@ -635,7 +694,7 @@ fn preset_tiles(group: PresetGroup) {
         .style(Ditto::types().headline)
         .color(Ditto::colors().on_surface);
     let presets = group.presets;
-    tiles(move || {
+    tiles(Dp(16.0), move || {
         for preset in &presets {
             let opens = preset.on_open.clone();
             key(preset.name.clone(), || {
@@ -681,14 +740,93 @@ fn begins(action: StartAction, main: bool) {
                     text(name.clone())
                         .style(heavy(Ditto::types().page))
                         .color(ink);
-                    text(about.clone())
-                        .style(Ditto::types().caption)
-                        .color(ink.with_alpha(ink.a * 0.8));
+                    if !about.is_empty() {
+                        text(about.clone())
+                            .style(Ditto::types().caption)
+                            .color(ink.with_alpha(ink.a * 0.8));
+                    }
                 });
             if !Ditto::touch() {
                 keycaps(action.keys.clone());
             }
         });
+}
+
+/// What stands on one that is not where it was, at full strength over what is dimmed.
+#[compost]
+fn ways_back(document: RecentDocument) {
+    let (find, remove) = (document.on_find, document.on_remove);
+    button(Ditto::words().find_it(), move || {
+        if let Some(find) = &find {
+            find.call(());
+        }
+    });
+    if let Some(remove) = remove {
+        button(Ditto::words().remove(), move || remove.call(())).kind(ButtonKind::Text);
+    }
+}
+
+/// Two to a row where four pictures would stand.
+#[compost]
+fn plain_document(document: RecentDocument) {
+    let entries = document.entries();
+    context_menu(
+        move || entries.call(()),
+        move || {
+            let shown = document.clone();
+            boxed()
+                .modifier(Modifier::new().width(Dp(484.0)))
+                .alignment(Alignment::CenterEnd)
+                .children(move || {
+                    let colors = Ditto::colors();
+                    let look = Pressable::new(rounded(Dp(12.0)))
+                        .enabled(!shown.missing)
+                        .ground(colors.card);
+                    let opens = shown.on_open.clone();
+                    let stands =
+                        Modifier::new()
+                            .fill_max_width()
+                            .size_in(None, None, Some(Dp(52.0)), None);
+                    let (mark, name, path) = (shown.icon, shown.name.clone(), shown.path.clone());
+                    row()
+                        .modifier(
+                            pressable(stands, look, move || opens.call(()))
+                                .padding_symmetric(Dp(14.0), Dp(8.0)),
+                        )
+                        .item_spacing(Dp(14.0))
+                        .cross_axis_alignment(CrossAxisAlignment::Center)
+                        .children(move || {
+                            icon(mark).tint(colors.primary);
+                            let (name, path) = (name.clone(), path.clone());
+                            column()
+                                .modifier(Modifier::new().weight(1.0))
+                                .item_spacing(Dp(1.0))
+                                .children(move || {
+                                    text(name.clone())
+                                        .style(heavy(Ditto::types().body))
+                                        .color(colors.on_surface);
+                                    text(path.clone())
+                                        .style(Ditto::types().caption)
+                                        .color(colors.on_surface_variant);
+                                });
+                        });
+                    if shown.missing {
+                        let shown = shown.clone();
+                        row()
+                            .modifier(Modifier::new().padding(Padding::new(
+                                Dp::ZERO,
+                                Dp::ZERO,
+                                Dp(10.0),
+                                Dp::ZERO,
+                            )))
+                            .item_spacing(Dp(8.0))
+                            .children(move || {
+                                ways_back(shown.clone());
+                            });
+                    }
+                });
+        },
+    );
 }
 
 #[compost]
@@ -720,7 +858,11 @@ fn recent_tile(document: RecentDocument) {
                                     .background(colors.surface_container),
                             )
                             .alignment(Alignment::Center)
-                            .children(move || picture.call(()));
+                            .children(move || {
+                                if let Some(picture) = &picture {
+                                    picture.call(());
+                                }
+                            });
                         text(name.clone())
                             .modifier(Modifier::new().padding_symmetric(Dp(14.0), Dp(10.0)))
                             .style(heavy(Ditto::types().body))
@@ -729,24 +871,14 @@ fn recent_tile(document: RecentDocument) {
                 if !shown.missing {
                     return;
                 }
-                // At full strength, over what is dimmed.
-                let (find, remove) = (shown.on_find.clone(), shown.on_remove.clone());
+                let shown = shown.clone();
                 row()
                     .modifier(Modifier::new().width(wide).height(Dp(130.0)))
                     .main_axis_alignment(MainAxisAlignment::Center)
                     .item_spacing(Dp(8.0))
                     .cross_axis_alignment(CrossAxisAlignment::Center)
                     .children(move || {
-                        let find = find.clone();
-                        button(Ditto::words().find_it(), move || {
-                            if let Some(find) = &find {
-                                find.call(());
-                            }
-                        });
-                        if let Some(remove) = remove.clone() {
-                            button(Ditto::words().remove(), move || remove.call(()))
-                                .kind(ButtonKind::Text);
-                        }
+                        ways_back(shown.clone());
                     });
             },
         );

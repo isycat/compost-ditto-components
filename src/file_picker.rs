@@ -666,16 +666,14 @@ fn tools(picking: Picking) {
                     )
                     .modifier(Modifier::new().fill_max_width());
                 });
-            if picking.work != FileWork::Open {
-                let first = if on_mac() { "Cmd" } else { "Ctrl" };
-                icon_button(
-                    DittoIcons::CREATE_NEW_FOLDER,
-                    words.new_directory(),
-                    move || picking.make(),
-                )
-                .keys([first, "Shift", "N"].map(str::to_owned).to_vec())
-                .enabled(browser.directory().is_some());
-            }
+            let first = if on_mac() { "Cmd" } else { "Ctrl" };
+            icon_button(
+                DittoIcons::CREATE_NEW_FOLDER,
+                words.new_directory(),
+                move || picking.make(),
+            )
+            .keys([first, "Shift", "N"].map(str::to_owned).to_vec())
+            .enabled(browser.directory().is_some());
             let hidden = browser.shows_hidden();
             let (symbol, says) = if hidden {
                 (DittoIcons::VISIBILITY, words.hide_hidden_files())
@@ -803,7 +801,7 @@ fn way(browser: FileBrowser, steps: Rc<[(String, String)]>, scroll: ScrollState)
             for (at, (name, path)) in steps.iter().enumerate() {
                 let sides =
                     Modifier::new().padding(Padding::new(Dp(2.0), Dp::ZERO, Dp(2.0), Dp::ZERO));
-                if at > 0 {
+                if at > 0 && !steps[at - 1].0.ends_with('/') {
                     text("/")
                         .modifier(sides.clone())
                         .color(colors.on_surface_variant);
@@ -1238,7 +1236,7 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
         false => DittoIcons::DESCRIPTION,
     });
     let written = entry.modified.map(|modified| disk.written(modified));
-    let sized = entry.size.filter(|_| !entry.directory).map(size_of);
+    let sized = entry.size.filter(|_| !entry.directory).map(file_size);
     row()
         .modifier(taking.padding(Padding::new(Dp(10.0), Dp::ZERO, Dp(12.0), Dp::ZERO)))
         .item_spacing(Dp(10.0))
@@ -1386,7 +1384,8 @@ fn bare_name(name: &str, browser: FileBrowser) -> String {
     name.get(..kept).unwrap_or(name).to_owned()
 }
 
-fn size_of(bytes: u64) -> String {
+/// How large a file is, as a person reads it: “14 kB”.
+pub fn file_size(bytes: u64) -> String {
     match bytes {
         0..1000 => format!("{bytes} B"),
         1000..1_000_000 => format!("{} kB", bytes.div_ceil(1000)),
