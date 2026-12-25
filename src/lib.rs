@@ -105,7 +105,7 @@ mod view_cube;
 mod words;
 
 pub use about::about;
-pub use action_bar::{BarEdge, BarPlace, Tool, action_bar, tool_button};
+pub use action_bar::{BarEdge, BarPlace, Tool, ToolStock, action_bar, tool_button};
 pub use anchor_picker::{Anchor, anchor_picker};
 pub use axis_field::{
     Axis, Part, axis_choice, axis_field, axis_toggles, pair_field, plane_choice, range_field,

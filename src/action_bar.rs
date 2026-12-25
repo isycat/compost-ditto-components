@@ -1,35 +1,48 @@
 //! The tools of a place, over its view.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
 
 use compost_components::boxed::box_with_constraints;
 use compost_foundation::modifier::Padding;
 use compost_ui::{
-    AxisConstraint, ComputedData, Constraint, CursorEventContent, LayoutCoordinates, LayoutPolicy,
-    LayoutResult, MeasurementError, PointerEventPass, PressKeyEventType, Px, PxPosition,
+    AxisConstraint, ComputedData, Constraint, CursorEventContent, FloatRect, LayoutCoordinates,
+    LayoutPolicy, LayoutResult, MeasurementError, PointerEventPass, PressKeyEventType, Px,
+    PxPosition,
     layout::{MeasureScope, layout},
-    modifier::{CursorModifierExt as _, FocusModifierExt as _},
+    modifier::{
+        BuildModifierNode, CursorModifierExt as _, FocusModifierExt as _, ModifierBuildContext,
+        ModifierCapabilityExt as _,
+    },
     winit::window::CursorIcon,
 };
 
 use crate::{
     Along, DittoMotion, Escapes, Handler, IconSize, MenuEntry, MenuItem, Side,
-    carry::carries,
-    floating_content, icon_button,
+    carry::{TOUCH_SLOP, carries},
+    context_menu, floating_content, icon_button,
     kit::*,
     layers::layer,
-    menu::{menu, menu_body},
+    menu::{MenuEntries, menu, menu_body},
     place::Beside,
     tooltip,
+    tooltip::tooltip_body,
 };
 
-/// A tool of an [`action_bar`].
+/// A tool of an [`action_bar`]. Its [`menu`](Self::menu) is what a hold opens where that is more than a
+/// [`family`](Self::family): what the tool can be set to, or do besides.
 #[derive(Clone, PartialEq)]
 pub struct Tool {
     /// Its name.
     pub name: String,
     /// Its picture.
     pub icon: Symbol,
+    /// What a hold opens.
+    pub menu: Option<MenuEntries>,
     /// Its shortcut.
     pub keys: Vec<String>,
     /// Whether it is the one in hand.
@@ -53,6 +66,7 @@ impl Tool {
         Self {
             name: name.into(),
             icon,
+            menu: None,
             keys: Vec::new(),
             on: false,
             enabled: true,
@@ -61,6 +75,12 @@ impl Tool {
             color: None,
             on_pick: Handler::new(move |()| on_pick()),
         }
+    }
+
+    /// What a hold opens.
+    pub fn menu(mut self, entries: impl Fn() -> Vec<MenuEntry> + 'static) -> Self {
+        self.menu = Some(Handler::new(move |()| entries()));
+        self
     }
 
     /// Its shortcut.
@@ -118,7 +138,11 @@ impl Tool {
         };
         family
             .iter()
-            .map(|tool| tool.entry().checked(tool.on).into())
+            .map(|tool| {
+                let mut item = tool.entry().checked(tool.on);
+                item.submenu = tool.menu.clone();
+                item.into()
+            })
             .collect()
     }
 }
@@ -185,6 +209,62 @@ impl BarPlace {
     }
 }
 
+/// Tools that are a person's to arrange, too many for a bar to hold them all: the first group of an [`action_bar`] has
+/// those on it, and [`rest`](Self::rest) are under [`name`](Self::name) at that group's end. A tool is dragged along the
+/// group, onto the name to go under it, and out of it to where it is to stand. [`on_place`](Self::on_place) hears it once,
+/// as it is let go: before how many of the group's tools it comes, itself not counted, or none under the name. The last one
+/// stays on the bar. Tools are told apart by name.
+#[derive(Clone, PartialEq)]
+pub struct ToolStock {
+    /// What the button for the rest is called: "More brushes". It is lit while one of them is in hand.
+    pub name: String,
+    /// The tools that are not on the bar.
+    pub rest: Vec<Tool>,
+    /// Said while a tool is held over it: "Drop to move to More brushes".
+    pub drop: String,
+    /// Said in it while there are none.
+    pub none: String,
+    /// What a right press on a tool offers that has no [`menu`](Tool::menu) of its own.
+    pub tool_menu: Option<Handler<Tool, Vec<MenuEntry>>>,
+    /// Stands under the rest, as putting back the first arrangement does.
+    pub menu: Option<MenuEntries>,
+    /// Hears where a tool was let go.
+    pub on_place: Handler<(Tool, Option<usize>)>,
+}
+
+impl ToolStock {
+    /// The `rest` under `name`, which says `drop` while a tool is held over it and `none` while it has none.
+    pub fn new(
+        name: impl Into<String>,
+        rest: Vec<Tool>,
+        drop: impl Into<String>,
+        none: impl Into<String>,
+        on_place: impl Fn(Tool, Option<usize>) + 'static,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            rest,
+            drop: drop.into(),
+            none: none.into(),
+            tool_menu: None,
+            menu: None,
+            on_place: Handler::new(move |(tool, before)| on_place(tool, before)),
+        }
+    }
+
+    /// What a right press on a tool offers that has no menu of its own.
+    pub fn tool_menu(mut self, entries: impl Fn(Tool) -> Vec<MenuEntry> + 'static) -> Self {
+        self.tool_menu = Some(Handler::new(entries));
+        self
+    }
+
+    /// Stands under the rest.
+    pub fn menu(mut self, entries: impl Fn() -> Vec<MenuEntry> + 'static) -> Self {
+        self.menu = Some(Handler::new(move |()| entries()));
+        self
+    }
+}
+
 const PADDING: f64 = 6.0;
 const GAP: f64 = 2.0;
 const GRIP: f64 = 16.0;
@@ -219,6 +299,7 @@ struct Standing {
 /// - `modifier` — layout around the view it fills.
 /// - `margins` — keep clear what lies along the view's edges, 16 unless said otherwise.
 /// - `end` — what finishes the place, as a main button does a sketch.
+/// - `stock` — more tools than it holds, which a person arranges its first group from.
 #[compost]
 pub fn action_bar(
     groups: Vec<Vec<Tool>>,
@@ -226,6 +307,7 @@ pub fn action_bar(
     modifier: Option<Modifier>,
     margins: Option<Padding>,
     end: Option<RenderSlot>,
+    stock: Option<ToolStock>,
 ) {
     let shown: Vec<_> = (groups.into_iter())
         .filter(|group| !group.is_empty())
@@ -241,6 +323,14 @@ pub fn action_bar(
     };
     let ending = remember(|| [0.0_f32; 2]);
     let button = IconSize::Tool.across().0;
+    let carrying = ToolCarrying::remember();
+    let view = remember(|| None::<LayoutCoordinates>);
+    let mut fills = modifier.unwrap_or_default();
+    if stock.is_some() {
+        fills = fills.on_layout_coordinates(move |here: LayoutCoordinates| {
+            view.set_if_changed(Some(here));
+        });
+    }
     box_with_constraints(move |given: Constraint| {
         let upright = place.upright();
         let (along, kept, last) = if upright {
@@ -267,7 +357,8 @@ pub fn action_bar(
         // The length with the first groups on it: every piece has a size of its own, so it needs no trying out.
         let long = |count: usize| {
             let more = usize::from(count < shown.len());
-            let tools = shown[..count].iter().map(Vec::len).sum::<usize>() + more;
+            let stocked = usize::from(stock.is_some());
+            let tools = shown[..count].iter().map(Vec::len).sum::<usize>() + more + stocked;
             let rules = count + more - 1;
             PADDING * 2.0
                 + GRIP
@@ -286,13 +377,16 @@ pub fn action_bar(
             })
             .collect();
         let shown = shown[..count].to_vec();
+        let stocked = stock.is_some();
+        let stock = stock.clone();
         layout(Placing {
             place,
             standing,
             margins,
         })
         .child(move || {
-            let bar = bar(shown.clone(), more.clone(), place, standing);
+            let bar = bar(shown.clone(), more.clone(), place, standing, carrying)
+                .stock_optional(stock.clone());
             let Some(end) = end else { return };
             bar.end(move || {
                 boxed()
@@ -302,8 +396,11 @@ pub fn action_bar(
                     .children_shared(end);
             });
         });
+        if stocked {
+            carried_tool(carrying).view_optional(view.get());
+        }
     })
-    .modifier(modifier.unwrap_or_default());
+    .modifier(fills);
 }
 
 /// Fills the view and stands the bar on it.
@@ -363,7 +460,9 @@ fn bar(
     more: Vec<MenuEntry>,
     place: BarPlace,
     standing: Standing,
+    carrying: ToolCarrying,
     end: Option<RenderSlot>,
+    stock: Option<ToolStock>,
 ) {
     let upright = place.upright();
     // A bar's menus open into the view, away from the edge it stands at.
@@ -373,12 +472,17 @@ fn bar(
         BarEdge::Left => Side::Right,
         BarEdge::Right => Side::Left,
     };
+    let stocked = stock.is_some();
     let tools = move || {
         grip(place, standing);
         for (at, group) in groups.iter().enumerate() {
             key(at, || {
                 if at > 0 {
                     rule(upright);
+                }
+                if let Some(stock) = stock.as_ref().filter(|_| at == 0) {
+                    stocked_group(group, stock, carrying, upright, side);
+                    return;
                 }
                 for (at, tool) in group.iter().enumerate() {
                     key(at, || {
@@ -398,7 +502,13 @@ fn bar(
     };
     floating_content(move || {
         let long = Dp(if Ditto::touch() { 58.0 } else { 46.0 });
-        let ground = Modifier::new().floating(Floating::Bar);
+        let mut held = Modifier::new();
+        if stocked {
+            held = held.on_layout_coordinates(move |here: LayoutCoordinates| {
+                carrying.places(|places| places.bar = here.bounds_in_window());
+            });
+        }
+        let ground = held.floating(Floating::Bar);
         if upright {
             column()
                 .modifier(ground.width(long).padding_symmetric(Dp::ZERO, Dp(PADDING)))
@@ -519,7 +629,8 @@ fn grip(place: BarPlace, standing: Standing) {
 /// A tool's button. A press picks it.
 ///
 /// With a [`family`](Tool::family) it has the corner triangle, and holding it 280 ms, a right press, its corner, or Alt
-/// with Down opens the family beside it. A hold may slide to one of them and let go there.
+/// with Down opens the family beside it. A hold may slide to one of them and let go there. A [`menu`](Tool::menu) opens in
+/// the same ways and stays open.
 ///
 /// ## Parameters
 ///
@@ -528,8 +639,13 @@ fn grip(place: BarPlace, standing: Standing) {
 /// - `side` — where the family opens, above unless said otherwise.
 #[compost]
 pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
-    let side = side.unwrap_or(Side::Above);
-    let holds = tool.family.len() > 1;
+    held_tool(tool, side.unwrap_or(Side::Above), false).modifier_optional(modifier);
+}
+
+/// A [`tool_button`]. One that is `carried` when the pointer moves is not held then, however long that takes.
+#[compost]
+fn held_tool(tool: Tool, side: Side, carried: bool, modifier: Option<Modifier>) {
+    let holds = tool.family.len() > 1 || tool.menu.is_some();
     let open = remember(|| false);
     let under = remember(|| None::<usize>);
     let list = remember(|| None::<LayoutCoordinates>);
@@ -537,14 +653,15 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
     if holds {
         let now = remember(|| tool.clone());
         now.set_if_changed(tool.clone());
-        stands = on_hold(stands, now, open, under, list).on_preview_key_event(move |event| {
-            let opens =
-                event.is_key_down() && event.is(NamedKey::ArrowDown) && event.is_alt_pressed();
-            if opens {
-                open.set(true);
-            }
-            opens
-        });
+        stands =
+            on_hold(stands, now, carried, open, under, list).on_preview_key_event(move |event| {
+                let opens =
+                    event.is_key_down() && event.is(NamedKey::ArrowDown) && event.is_alt_pressed();
+                if opens {
+                    open.set(true);
+                }
+                opens
+            });
     }
     boxed().modifier(stands).children(move || {
         let says = if tool.enabled || tool.why.is_empty() {
@@ -561,7 +678,15 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
             .opens_menu(holds)
             .tint_optional(tool.color)
             .tip_side(side);
-        if open.get() {
+        if !open.get() {
+            return;
+        }
+        if let Some(entries) = tool.menu.clone() {
+            menu(move || open.set(false), move || entries.call(()))
+                .side(side)
+                .along(Along::Start)
+                .gap(Dp(10.0));
+        } else {
             let tool = tool.clone();
             layer(
                 Beside::new(side, Along::Start, Dp(10.0).into()),
@@ -585,6 +710,7 @@ pub fn tool_button(tool: Tool, modifier: Option<Modifier>, side: Option<Side>) {
 fn on_hold(
     stands: Modifier,
     tool: State<Tool>,
+    carried: bool,
     open: State<bool>,
     under: State<Option<usize>>,
     list: State<Option<LayoutCoordinates>>,
@@ -641,7 +767,10 @@ fn on_hold(
                     };
                     let over = (event.changes.iter())
                         .any(|change| change.pointer_id == pointer && ends(&change.content));
-                    if over || event.is_cancelled() {
+                    let moved = event
+                        .cursor_position
+                        .is_some_and(|now| now.distance_to(at) > TOUCH_SLOP.to_pixels_f32() / 2.0);
+                    if over || carried && moved || event.is_cancelled() {
                         break;
                     }
                 }
@@ -696,4 +825,328 @@ pub(crate) fn hold_menu(
         .modifier(modifier.unwrap_or_default())
         .least(Dp(230.0))
         .lit_optional(lit);
+}
+
+/// A tool of a [`ToolStock`] that is carried, with the pointer `at` this place of the window.
+#[derive(Clone, PartialEq)]
+struct CarriedOff {
+    tool: Tool,
+    at: PxPosition,
+}
+
+/// Where the tools a person arranges stand in the window.
+#[derive(Default)]
+struct ToolPlaces {
+    slots: HashMap<String, FloatRect>,
+    bar: FloatRect,
+    more: FloatRect,
+}
+
+/// Where the tools a person arranges stand, and which of them is carried.
+#[derive(Clone, Copy, PartialEq)]
+struct ToolCarrying {
+    carried: State<Option<CarriedOff>>,
+    places: State<Rc<RefCell<ToolPlaces>>>,
+}
+
+/// Where a carried tool would come to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Landing {
+    /// Before so many of the group.
+    Before(usize),
+    /// Under the button for the rest.
+    UnderMore,
+}
+
+impl ToolCarrying {
+    fn remember() -> Self {
+        Self {
+            carried: remember(|| None),
+            places: remember(Rc::default),
+        }
+    }
+
+    fn places<R>(self, does: impl FnOnce(&mut ToolPlaces) -> R) -> R {
+        does(&mut self.places.get().borrow_mut())
+    }
+
+    /// Where the carried one would come to in `group`, or none where nothing would change.
+    fn landing(self, group: &[Tool], upright: bool) -> Option<Landing> {
+        let held = self.carried.get()?;
+        let from = group.iter().position(|tool| tool.name == held.tool.name);
+        let near = |place: FloatRect, by: f64| {
+            let by = Dp(by).to_pixels_f32();
+            let wider = FloatRect {
+                x: place.x - by,
+                y: place.y - by,
+                width: place.width + by * 2.0,
+                height: place.height + by * 2.0,
+            };
+            wider.contains(held.at)
+        };
+        self.places(|places| {
+            if near(places.more, 10.0) {
+                return (from.is_some() && group.len() > 1).then_some(Landing::UnderMore);
+            }
+            if from.is_none() && !near(places.bar, 24.0) {
+                return None;
+            }
+            let passed = |tool: &&Tool| {
+                places.slots.get(&tool.name).is_some_and(|slot| {
+                    if upright {
+                        slot.y + slot.height / 2.0 < held.at.y
+                    } else {
+                        slot.x + slot.width / 2.0 < held.at.x
+                    }
+                })
+            };
+            let before = group.iter().filter(passed).count();
+            let stays = from.is_some_and(|from| before == from || before == from + 1);
+            (!stays).then_some(Landing::Before(before))
+        })
+    }
+}
+
+/// The first group of a bar that has a `stock`, with the button for the rest at its end and a line where a carried tool
+/// lands.
+fn stocked_group(
+    group: &[Tool],
+    stock: &ToolStock,
+    carrying: ToolCarrying,
+    upright: bool,
+    side: Side,
+) {
+    let landing = carrying.landing(group, upright);
+    let open = remember(|| false);
+    let on_drop = {
+        let (group, on_place) = (group.to_vec(), stock.on_place.clone());
+        Handler::new(move |tool: Tool| {
+            let Some(to) = carrying.landing(&group, upright) else {
+                return;
+            };
+            let from = group.iter().position(|one| one.name == tool.name);
+            let before = match to {
+                Landing::UnderMore => None,
+                Landing::Before(to) => Some(to - usize::from(from.is_some_and(|from| from < to))),
+            };
+            on_place.call((tool, before));
+            open.set(false);
+        })
+    };
+    for (at, tool) in group.iter().enumerate() {
+        key(tool.name.clone(), || {
+            if landing == Some(Landing::Before(at)) {
+                landing_line(upright);
+            }
+            let lifted = carrying.carried.with(|held| {
+                held.as_ref()
+                    .is_some_and(|held| held.tool.name == tool.name)
+            });
+            let name = tool.name.clone();
+            let stands = Modifier::new()
+                .on_layout_coordinates(move |here: LayoutCoordinates| {
+                    let slot = here.bounds_in_window();
+                    carrying.places(|places| places.slots.insert(name.clone(), slot));
+                })
+                .alpha(if lifted { 0.35 } else { 1.0 });
+            let stands = carries_tool(stands, tool.clone(), carrying, on_drop.clone());
+            let offers = (stock.tool_menu.clone()).filter(|_| tool.menu.is_none());
+            let (tool, asked) = (tool.clone(), tool.clone());
+            context_menu(
+                move || {
+                    let offers = offers.as_ref();
+                    offers.map_or_else(Vec::new, |offers| offers.call(asked.clone()))
+                },
+                move || {
+                    held_tool(tool.clone(), side, true).modifier(stands.clone());
+                },
+            );
+        });
+    }
+    if landing == Some(Landing::Before(group.len())) {
+        landing_line(upright);
+    }
+    let drops = landing == Some(Landing::UnderMore);
+    more_stock(stock.clone(), carrying, open, on_drop, drops, side);
+}
+
+#[compost]
+fn landing_line(upright: bool) {
+    let [across, down] = if upright {
+        [Dp(24.0), Dp(2.0)]
+    } else {
+        [Dp(2.0), Dp(24.0)]
+    };
+    spacer().modifier(
+        Modifier::new()
+            .size(across, down)
+            .background_with_shape(Ditto::colors().primary, rounded(Dp(1.0))),
+    );
+}
+
+/// The button for the tools that are not on the bar, and what it opens.
+#[compost]
+fn more_stock(
+    stock: ToolStock,
+    carrying: ToolCarrying,
+    open: State<bool>,
+    on_drop: Handler<Tool>,
+    drops: bool,
+    side: Side,
+) {
+    let mut stands = Modifier::new().on_layout_coordinates(move |here: LayoutCoordinates| {
+        carrying.places(|places| places.more = here.bounds_in_window());
+    });
+    if drops {
+        stands = stands.inside_line(Dp(2.0), Ditto::colors().primary, rounded(Dp(8.0)));
+    }
+    boxed().modifier(stands).children(move || {
+        icon_button(DittoIcons::MORE_HORIZ, stock.name.clone(), move || {
+            open.set(!open.get());
+        })
+        .size(IconSize::Tool)
+        .on(open.get() || drops || stock.rest.iter().any(|tool| tool.on))
+        .tip_side(side);
+        let place = Beside::new(side, Along::Middle, Dp(10.0).into());
+        if drops {
+            let says = stock.drop.clone();
+            layer(place, move || tooltip_body(says.clone(), Vec::new()));
+        }
+        if open.get() {
+            let (stock, on_drop) = (stock.clone(), on_drop.clone());
+            layer(place, move || {
+                stock_list(stock.clone(), carrying, open, on_drop.clone());
+            })
+            .on_close(move || open.set(false))
+            .focusable(true);
+        }
+    });
+}
+
+/// The tools that are not on the bar, each carried from its row, and what else can be done with them.
+#[compost]
+fn stock_list(stock: ToolStock, carrying: ToolCarrying, open: State<bool>, on_drop: Handler<Tool>) {
+    let keys = remember(FocusRequester::new).get();
+    launch((), async move { keys.request_focus() });
+    let mut entries: Vec<_> = stock.rest.iter().flat_map(Tool::entries).collect();
+    if entries.is_empty() {
+        entries.push(MenuEntry::Note(stock.none));
+    }
+    let more = stock.menu.map_or_else(Vec::new, |menu| menu.call(()));
+    if !more.is_empty() {
+        entries.push(MenuEntry::Line);
+        entries.extend(more);
+    }
+    let rest = stock.rest;
+    let on_row = move |row: MenuItem| {
+        let tool = rest.iter().find(|tool| tool.name == row.words).cloned();
+        tool.map_or_else(Modifier::new, |tool| {
+            carries_tool(Modifier::new(), tool, carrying, on_drop.clone())
+        })
+    };
+    menu_body(entries, move || open.set(false))
+        .modifier(Modifier::new().focus_requester(keys))
+        .least(Dp(230.0))
+        .on_row(Handler::new(on_row));
+}
+
+/// Lets `tool` be carried from what is `under` this, and says to `on_drop` when it is let go.
+fn carries_tool(
+    under: Modifier,
+    tool: Tool,
+    carrying: ToolCarrying,
+    on_drop: Handler<Tool>,
+) -> Modifier {
+    under.push_build(CarriesTool {
+        tool,
+        carrying,
+        on_drop,
+    })
+}
+
+struct CarriesTool {
+    tool: Tool,
+    carrying: ToolCarrying,
+    on_drop: Handler<Tool>,
+}
+
+impl BuildModifierNode for CarriesTool {
+    fn materialize(&self, context: &mut ModifierBuildContext) -> Option<Modifier> {
+        let carrying = self.carrying;
+        let now = (self.tool.clone(), self.on_drop.clone());
+        let latest = context.state(|| now.clone());
+        latest.set_if_changed(now);
+        let here = context.state(|| None::<LayoutCoordinates>);
+        let escapes = Escapes::current();
+        let carried = Modifier::new()
+            .on_layout_coordinates(move |now: LayoutCoordinates| {
+                here.set_if_changed(Some(now));
+            })
+            .pointer_input(carrying, move |scope| {
+                let on_move = move |by: PxPosition, press: PxPosition| {
+                    let Some(here) = here.get() else { return };
+                    let at = here.local_to_window.map_point(press) + by;
+                    let tool = latest.with(|(tool, _)| tool.clone());
+                    carrying.carried.set(Some(CarriedOff { tool, at }));
+                };
+                let on_end = move |kept: bool| {
+                    if kept {
+                        let (tool, on_drop) = latest.get();
+                        on_drop.call(tool);
+                    }
+                    carrying.carried.set(None);
+                };
+                carries(scope, escapes.clone(), true, false, on_move, on_end)
+            });
+        Some(carried)
+    }
+}
+
+/// The tile of the tool that is carried, off the pointer so that the line where it lands shows.
+#[compost]
+fn carried_tool(carrying: ToolCarrying, view: Option<LayoutCoordinates>) {
+    let (Some(held), Some(view)) = (carrying.carried.get(), view) else {
+        return;
+    };
+    let corner = view.window_bounds();
+    let off = |by: f64| Dp(by).to_pixels_f32();
+    let middle = [
+        held.at.x - corner.x - off(22.0),
+        held.at.y - corner.y - off(12.0),
+    ];
+    let symbol = held.tool.icon;
+    floating_content(move || {
+        layout(CenteredAt(middle)).child(move || {
+            boxed()
+                .modifier(
+                    Modifier::new()
+                        .size(Dp(36.0), Dp(36.0))
+                        .floating(Floating::Tooltip),
+                )
+                .alignment(Alignment::Center)
+                .children(move || {
+                    icon(symbol).size(Dp(20.0)).tint(Ditto::colors().on_surface);
+                });
+        });
+    });
+}
+
+/// Takes no room, and stands what it holds with its middle at a point.
+#[derive(Clone, Copy, PartialEq)]
+struct CenteredAt([f32; 2]);
+
+impl LayoutPolicy for CenteredAt {
+    fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
+        let held = scope.children()[0];
+        let free = Constraint::new(AxisConstraint::NONE, AxisConstraint::NONE);
+        let size = held.measure(scope, &free)?.size();
+        let from = |middle: f32, long: Px| Px((middle - long.to_f32() / 2.0).round() as i32);
+        let [x, y] = self.0;
+        let mut result = LayoutResult::new(ComputedData::ZERO);
+        result.place_child(
+            held,
+            PxPosition::new(from(x, size.width), from(y, size.height)),
+        );
+        Ok(result)
+    }
 }
