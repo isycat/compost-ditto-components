@@ -312,8 +312,7 @@ fn select_menu<T: Clone + PartialEq + 'static>(
                     Modifier::new()
                         .fill_max_width()
                         .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(4.0)))
-                        .focus_requester(finder)
-                        .focus_group(None),
+                        .focus_requester(finder),
                 )
                 .on_key(keyed)
                 .focused(true);
