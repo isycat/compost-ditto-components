@@ -31,6 +31,8 @@ use crate::{
 const REST: Duration = Duration::from_millis(600);
 /// How much faster a list scrolls for each pixel nearer its edge.
 const FASTER: f32 = 24.0;
+/// How wide a row is at most while it is carried, so that it does not cover the list.
+const CARRIED: Dp = Dp(480.0);
 
 /// On which side of a row something is let go, or in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -364,10 +366,12 @@ pub(crate) fn ordered_rows<K: Clone + Eq + Hash + 'static>(
                             boxed()
                                 .modifier(
                                     Modifier::new()
-                                        .width(Dp::from_pixels_f32(stood.width))
+                                        .width(Dp(Dp::from_pixels_f32(stood.width)
+                                            .0
+                                            .min(CARRIED.0)))
                                         .outer_shadow(Elevation::Popup, shape)
                                         .clip_shape(shape)
-                                        .background(Ditto::colors().surface_bright),
+                                        .background(Ditto::colors().surface_highest),
                                 )
                                 .children(move || {
                                     if let Some(place) = place {
@@ -469,11 +473,18 @@ fn carried<K: Clone + Eq + Hash + 'static>(
             let rows = rows.clone();
             refuses.call(Moved { rows, to })
         });
+        // Cut short, a row held beyond its new end comes to the pointer.
+        let end = rect.x + CARRIED.to_pixels_f32();
+        let over = if rect.width <= CARRIED.to_pixels_f32() {
+            0.0
+        } else {
+            (press.x - end + Dp(24.0).to_pixels_f32()).max(0.0)
+        };
         held.set(Some(Lifted {
             rows,
             by: key,
             stood: rect,
-            at: PxPosition::from_f32_xy(rect.x, rect.y) + by,
+            at: PxPosition::from_f32_xy(rect.x + over, rect.y) + by,
             pointer: press + by,
             to,
             refused,

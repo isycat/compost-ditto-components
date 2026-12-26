@@ -6,7 +6,7 @@ Every part is the same part `compose-lib-ditto` has for Compose: the same names,
 part misbehaves, the fault is most likely Compost's, and is mended there.
 
 This version follows compose-lib commit
-[`6c48901`](https://github.com/isycat/compose-lib/commit/6c48901), with the code editor, the press pad and the time ruler
+[`68828bd`](https://github.com/isycat/compose-lib/commit/68828bd), but for the filters of its SelectField, and with the code editor, the press pad and the time ruler
 of [`979d545`](https://github.com/isycat/compose-lib/commit/979d545). `DITTO_PICTURES=<directory> cargo test gallery`
 draws every part as compose-lib's `GalleryTest` does, to compare the two.
 
