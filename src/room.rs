@@ -147,6 +147,22 @@ impl Room {
         self.let_go(to[0], to[1]);
     }
 
+    /// A finger comes down here.
+    pub(crate) fn finger_down(&mut self, [x, y]: [f32; 2]) {
+        self.ui.touch_start(1, PxPosition::from_f32_xy(x, y));
+        self.ui.frames(1);
+    }
+
+    pub(crate) fn finger_to(&mut self, [x, y]: [f32; 2]) {
+        self.ui.touch_move(1, PxPosition::from_f32_xy(x, y));
+        self.ui.frames(1);
+    }
+
+    pub(crate) fn finger_up(&mut self) {
+        self.ui.touch_end(1);
+        self.ui.frames(3);
+    }
+
     pub(crate) fn wait(&mut self, millis: u64) {
         // Presses are timed by the clock on the wall.
         std::thread::sleep(std::time::Duration::from_millis(millis));

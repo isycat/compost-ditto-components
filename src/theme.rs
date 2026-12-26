@@ -88,7 +88,7 @@ impl DittoType {
     }
 }
 
-/// One size for each part, and one for touch. A part takes no height from the app that uses it.
+/// One size for each part, and one for narrow windows, as on a phone. A part takes no height from the app that uses it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DittoSizes {
     /// A button's height.
@@ -379,7 +379,8 @@ pub(crate) fn with_ground<R>(ground: Ground, content: impl FnOnce() -> R) -> R {
 ///
 /// - `content` — what is drawn in it.
 /// - `scheme` — the set of colours, dark unless said otherwise.
-/// - `touch` — sizes for fingers.
+/// - `touch` — gives every part its larger size, for a window under 600 wide, whatever points at it. A program asks once,
+///   as it opens.
 /// - `fonts` — the families written in, the library's own unless said otherwise.
 /// - `reduce_motion` — everything that moves does so at once.
 /// - `blur_dialogs` — Preferences' "Blur dialog backgrounds": off, dialogs take the panels' ground.

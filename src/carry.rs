@@ -3,8 +3,8 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use compost_ui::{
-    DownRequirement, LongPressResult, PointerEventPass, PointerInputScope, PressKeyEventType,
-    PxPosition,
+    DownRequirement, LongPressResult, MOUSE_POINTER_ID, PointerEventPass, PointerInputScope,
+    PressKeyEventType, PxPosition,
 };
 
 use crate::{DittoMotion, Escapes, Handler, kit::*};
@@ -38,14 +38,14 @@ impl<E: Fn(bool)> Drop for Held<E> {
     }
 }
 
-/// Lifts what the pointer took hold of once it has gone 8, or `by_touch` once it has rested 280 ms, and hears how far
-/// it has gone from there, and where it was pressed. `on_end` says whether it was let go, rather than taken back by
+/// Lifts what the pointer took hold of once it has gone 8, or, where it `rests`, a finger once it has rested 280 ms, and
+/// hears how far it has gone from there, and where it was pressed. `on_end` says whether it was let go, rather than taken back by
 /// Escape.
 pub(crate) async fn carries(
     mut scope: PointerInputScope,
     escapes: Escapes,
     within: bool,
-    by_touch: bool,
+    rests: bool,
     on_move: impl Fn(PxPosition, PxPosition) + 'static,
     on_end: impl Fn(bool) + 'static,
 ) {
@@ -54,7 +54,7 @@ pub(crate) async fn carries(
     scope
         .await_each_gesture(|scope| {
             let (escapes, on_move, on_end) = (escapes.clone(), on_move.clone(), on_end.clone());
-            async move { carry(scope, escapes, within, by_touch, on_move, on_end).await }
+            async move { carry(scope, escapes, within, rests, on_move, on_end).await }
         })
         .await;
 }
@@ -63,7 +63,7 @@ async fn carry<E: Fn(bool) + 'static>(
     mut scope: PointerInputScope,
     escapes: Escapes,
     within: bool,
-    by_touch: bool,
+    rests: bool,
     on_move: Rc<impl Fn(PxPosition, PxPosition)>,
     on_end: Rc<E>,
 ) {
@@ -94,7 +94,7 @@ async fn carry<E: Fn(bool) + 'static>(
         lifted: false,
         on_end,
     };
-    if by_touch {
+    if rests && down.change.pointer_id != MOUSE_POINTER_ID {
         // Moving sooner scrolls what it lies in.
         let rested = scope
             .await_long_press_or_cancellation(

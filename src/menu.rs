@@ -1,26 +1,39 @@
 //! Menus.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    cmp::Reverse,
+    collections::HashMap,
+    rc::Rc,
+    time::Duration,
+};
 
-use compost_components::md3::{
-    modifier::ModifierExt as _,
-    scrollable::{ScrollState, remember_scroll_state},
+use compost_components::{
+    canvas::TextMeasurer,
+    md3::{
+        lazy_list::{lazy_column, remember_lazy_list_state},
+        modifier::ModifierExt as _,
+        scrollable::{ScrollBarBehavior, ScrollState, remember_scroll_state},
+    },
 };
 use compost_ui::{
-    FocusProperties, FocusState, LayoutCoordinates, PointerEventPass, PressKeyEventType, Px,
-    PxPosition, PxRect, RenderSlotWith,
+    CursorEventContent, FocusProperties, FocusState, LayoutCoordinates, MOUSE_POINTER_ID,
+    PointerChange, PointerEvent, PointerEventPass, PointerId, PointerInputScope, PressKeyEventType,
+    Px, PxPosition, PxRect, RenderSlotWith,
     modifier::FocusModifierExt as _,
     popup::{PopupPositionPolicy, PopupPositionProvider},
-    with_frame_time,
+    provide_context, use_context, with_frame_time,
 };
 
 use crate::{
-    Along, Handler, Side, floating_content,
+    Along, Handler, Side,
+    carry::TOUCH_SLOP,
+    floating_content,
     kit::*,
     layers::layer,
     place::{Beside, within},
     press::OFF,
-    scroll_hints,
+    reveal, scroll_hints,
     scroll_hints::FADE,
     theme::SEMI_BOLD,
     tooltip,
@@ -318,7 +331,8 @@ pub fn menu_at<P: PopupPositionPolicy + Copy + PartialEq + 'static>(
 
 /// # context_menu
 ///
-/// Its content with a menu at the pointer on a right press. A right press never cancels anything.
+/// Its content with a menu at the pointer on a right press. A right press never cancels anything. A finger that rests
+/// half a second does the same as it is let go, and presses nothing.
 ///
 /// ## Parameters
 ///
@@ -332,28 +346,51 @@ pub fn context_menu(
     modifier: Option<Modifier>,
 ) {
     let at = remember(|| None::<PxPosition>);
+    let around = use_context::<LocalRested>().map(|around| around.get().0);
+    let rested = remember(|| Rested::new(around)).get();
+    let own = rested.clone();
     let heard = modifier
         .unwrap_or_default()
-        .pointer_input_once(move |mut scope| async move {
-            scope
-                .await_each_gesture(|mut scope| async move {
-                    let mut event = scope.await_pointer_event(PointerEventPass::Main).await;
-                    if event.is_press()
-                        && event.is_pressed(PressKeyEventType::Right)
-                        && event.is_pointer_inside()
-                        && !event.is_consumed()
-                    {
-                        event.consume();
-                        at.set(event.cursor_position.map(PxPosition::round));
-                    }
-                })
-                .await;
+        .pointer_input_once(move |mut scope| {
+            let rested = own.clone();
+            async move {
+                scope
+                    .await_each_gesture(move |mut scope| {
+                        let rested = rested.clone();
+                        async move {
+                            let mut event = scope.await_pointer_event(PointerEventPass::Main).await;
+                            if !event.is_press() || !event.is_pointer_inside() {
+                                return;
+                            }
+                            let place = event.cursor_position.map(PxPosition::round);
+                            let finger = (event.changes.iter())
+                                .find(|change| change.pointer_id != MOUSE_POINTER_ID)
+                                .cloned();
+                            if let Some(finger) = finger {
+                                // Heard before what lies around it, which leaves the finger to it.
+                                if let Some(around) = &rested.0.around {
+                                    around.leave(finger.pointer_id);
+                                }
+                                let rests = rests_until_let_go(scope, &finger).await;
+                                if rests && rested.0.left.get() != Some(finger.pointer_id) {
+                                    at.set(place);
+                                }
+                                return;
+                            }
+                            if event.is_pressed(PressKeyEventType::Right) && !event.is_consumed() {
+                                event.consume();
+                                at.set(place);
+                            }
+                        }
+                    })
+                    .await;
+            }
         });
     boxed()
         .modifier(heard)
         .propagate_min_constraints(true)
         .children(move || {
-            content.render();
+            provide_context(LocalRested(rested.clone()), || content.render());
             if let Some(point) = at.get() {
                 let shown =
                     remember_with_key([point.x, point.y].map(f32::to_bits), || entries.call(()))
@@ -370,6 +407,79 @@ pub fn context_menu(
                 }
             }
         });
+}
+
+/// Which finger a [`context_menu`] has left to one that lies in it, and so do those around it.
+#[derive(Clone)]
+struct Rested(Rc<Left>);
+
+struct Left {
+    around: Option<Rested>,
+    left: Cell<Option<PointerId>>,
+}
+
+impl Rested {
+    fn new(around: Option<Self>) -> Self {
+        Self(Rc::new(Left {
+            around,
+            left: Cell::new(None),
+        }))
+    }
+
+    fn leave(&self, finger: PointerId) {
+        self.0.left.set(Some(finger));
+        if let Some(around) = &self.0.around {
+            around.leave(finger);
+        }
+    }
+}
+
+impl PartialEq for Rested {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct LocalRested(Rested);
+
+/// How long a press is that opens a menu.
+const LONG_PRESS: Duration = Duration::from_millis(500);
+
+/// Whether `finger` rests where it came down for as long as a long press takes, and is then let go there. What it lies
+/// on does not hear it let go.
+async fn rests_until_let_go(mut scope: PointerInputScope, finger: &PointerChange) -> bool {
+    let slop = TOUCH_SLOP.to_pixels_f32();
+    // Whether it has strayed, or another finger has joined it, or it scrolls.
+    let strays = |event: &PointerEvent| {
+        event.is_cancelled()
+            || event.changes.iter().any(|change| {
+                // A mouse that lies still is told of again as things under it change.
+                if change.pointer_id == MOUSE_POINTER_ID {
+                    return false;
+                }
+                change.pointer_id != finger.pointer_id
+                    || matches!(change.content, CursorEventContent::Scroll(_))
+                    || (change.position().zip(finger.position()))
+                        .is_some_and(|(at, from)| at.distance_to(from) > slop)
+            })
+    };
+    let ends = finger.timestamp + LONG_PRESS;
+    while let Some(event) = (scope.await_pointer_event_until(PointerEventPass::Main, ends)).await {
+        if strays(&event) || event.is_release() || event.is_consumed() {
+            return false;
+        }
+    }
+    loop {
+        let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
+        if strays(&event) {
+            return false;
+        }
+        if event.is_release() {
+            event.consume();
+            return true;
+        }
+    }
 }
 
 /// At the pointer, turned away from the window's edges.
@@ -951,7 +1061,17 @@ pub(crate) fn menu_body(
         let opens = resting.item(at).is_some_and(MenuItem::opens);
         lights.open.set_if_changed(if opens { at } else { -1 });
     });
+    let long = most.is_some() && entries.len() > ALL_DRAWN;
     let scroll = remember_scroll_state();
+    // Another list, as after a letter typed, begins at its own lit row.
+    let rows = key(entries.len(), || {
+        let rows = remember_lazy_list_state();
+        remember(|| {
+            let half = most.unwrap_or(0) / 2;
+            rows.scroll_to_item(usize::try_from(at).unwrap_or(0).saturating_sub(half));
+        });
+        rows
+    });
     let row = Ditto::sizes().menu_row;
     let setting_row = setting_row();
     // What the keys light is brought into view; what the pointer lights is there already.
@@ -960,6 +1080,10 @@ pub(crate) fn menu_body(
         let Ok(above) = usize::try_from(at) else {
             return;
         };
+        if long {
+            with_frame_time(|_| ()).await;
+            return reveal(rows, above, true);
+        }
         let from: f64 = (before.iter().take(above))
             .map(|entry| match entry {
                 MenuEntry::Item(_) => row.0,
@@ -974,14 +1098,74 @@ pub(crate) fn menu_body(
         show(scroll, from, end);
     });
     let modifier = modifier.unwrap_or_default();
+    let least = least.unwrap_or(Dp(200.0));
+    let widest = if long {
+        Some(Dp(least.0.max(widest_of(&entries).0)))
+    } else {
+        None
+    };
+    let count = entries.len();
+    let (heard, handed) = (keys.clone(), keys.clone());
+    let each = CallbackWith::new(move |index: usize| {
+        let entry = &entries[index];
+        let place = index as isize;
+        match entry {
+            MenuEntry::Item(item) => {
+                let (lit, run) = (keys.clone(), keys.clone());
+                let count = (entries[..index].iter())
+                    .filter(|entry| matches!(entry, MenuEntry::Item(_)))
+                    .count();
+                let within = inner.within;
+                menu_row(
+                    item.clone(),
+                    place == at || place == open || through && place < at,
+                    place == open,
+                    move || {
+                        within.set_if_changed(false);
+                        lit.light(place);
+                    },
+                    move || {
+                        within.set_if_changed(false);
+                        lights.open.set_if_changed(-1);
+                    },
+                    on_done,
+                    move || run.run(place),
+                )
+                .modifier_optional(on_row.as_ref().map(|on_row| on_row.call(item.clone())))
+                .inner(inner.clone())
+                .tag_optional(tag.as_ref().map(|tag| format!("{tag}:{count}")))
+                .letters_optional(letters)
+                .opened(if place == opened_at {
+                    opened.iter().skip(1).cloned().collect()
+                } else {
+                    Vec::new()
+                });
+            }
+            MenuEntry::Setting(_) => {
+                let (entry, lit) = (entry.clone(), keys.clone());
+                boxed()
+                    .modifier(setting_hears(lit, place))
+                    .children(move || {
+                        menu_aside(entry.clone());
+                    });
+            }
+            aside => {
+                menu_aside(aside.clone());
+            }
+        }
+    });
     floating_content(move || {
-        let (tag, opened, inner) = (tag.clone(), opened.clone(), inner.clone());
-        let (heard, handed) = (keys.clone(), keys.clone());
-        let framed = modifier
-            .clone()
-            .floating(Floating::Menu)
-            .size_in(Some(least.unwrap_or(Dp(200.0))), None, None, None)
-            .max_intrinsic_width()
+        let (heard, handed) = (heard.clone(), handed.clone());
+        let framed =
+            modifier
+                .clone()
+                .floating(Floating::Menu)
+                .size_in(Some(least), None, None, None);
+        let framed = match widest {
+            Some(widest) => framed.width(widest),
+            None => framed.max_intrinsic_width(),
+        };
+        let framed = framed
             .padding_all(PADDING)
             .on_key_event(move |event| heard.keyed(event));
         let framed = if head.is_none() {
@@ -989,18 +1173,32 @@ pub(crate) fn menu_body(
         } else {
             framed
         };
-        let (entries, keys, on_row) = (entries.clone(), keys.clone(), on_row.clone());
         column().modifier(framed).children(move || {
             if let Some(head) = head {
                 let keys = handed.clone();
                 head.render(CallbackWith::new(move |event: KeyEvent| keys.keyed(&event)));
             }
             let height = most.map(|most| Dp(row.0 * most as f64));
-            let (entries, keys, on_row) = (entries.clone(), keys.clone(), on_row.clone());
-            let (tag, opened, inner) = (tag.clone(), opened.clone(), inner.clone());
+            if long {
+                scroll_hints(rows, move || {
+                    // The bar has a lane beside the rows.
+                    let lane = if Ditto::touch() { Dp::ZERO } else { LANE };
+                    lazy_column()
+                        .modifier(Modifier::new().fill_max_width().padding(Padding::new(
+                            Dp::ZERO,
+                            Dp::ZERO,
+                            lane,
+                            Dp::ZERO,
+                        )))
+                        .state(rows)
+                        .estimated_item_size(row)
+                        .scrollbar_behavior(ScrollBarBehavior::Hidden)
+                        .max_viewport_main(height.unwrap_or(Dp::ZERO).to_px())
+                        .items(count, move |index| each.call(index));
+                });
+                return;
+            }
             scroll_hints(scroll, move || {
-                let (entries, keys, on_row) = (entries.clone(), keys.clone(), on_row.clone());
-                let (tag, opened, inner) = (tag.clone(), opened.clone(), inner.clone());
                 column()
                     .modifier(
                         Modifier::new()
@@ -1009,61 +1207,59 @@ pub(crate) fn menu_body(
                             .vertical_scroll(scroll.controller()),
                     )
                     .children(move || {
-                        for (index, entry) in entries.iter().enumerate() {
-                            let index = index as isize;
-                            key(index, || match entry {
-                                MenuEntry::Item(item) => {
-                                    let (lit, run) = (keys.clone(), keys.clone());
-                                    let count = (entries[..index as usize].iter())
-                                        .filter(|entry| matches!(entry, MenuEntry::Item(_)))
-                                        .count();
-                                    let within = inner.within;
-                                    menu_row(
-                                        item.clone(),
-                                        index == at || index == open || through && index < at,
-                                        index == open,
-                                        move || {
-                                            within.set_if_changed(false);
-                                            lit.light(index);
-                                        },
-                                        move || {
-                                            within.set_if_changed(false);
-                                            lights.open.set_if_changed(-1);
-                                        },
-                                        on_done,
-                                        move || run.run(index),
-                                    )
-                                    .modifier_optional(
-                                        on_row.as_ref().map(|on_row| on_row.call(item.clone())),
-                                    )
-                                    .inner(inner.clone())
-                                    .tag_optional(tag.as_ref().map(|tag| format!("{tag}:{count}")))
-                                    .letters_optional(letters)
-                                    .opened(
-                                        if index == opened_at {
-                                            opened.iter().skip(1).cloned().collect()
-                                        } else {
-                                            Vec::new()
-                                        },
-                                    );
-                                }
-                                MenuEntry::Setting(_) => {
-                                    let (entry, lit) = (entry.clone(), keys.clone());
-                                    boxed().modifier(setting_hears(lit, index)).children(
-                                        move || {
-                                            menu_aside(entry.clone());
-                                        },
-                                    );
-                                }
-                                aside => {
-                                    menu_aside(aside.clone());
-                                }
-                            });
+                        for index in 0..count {
+                            key(index, || each.call(index));
                         }
                     });
             });
         });
     });
+}
+
+/// How many entries a menu that scrolls has all drawn; of more, only those in view are.
+pub(crate) const ALL_DRAWN: usize = 60;
+
+/// The room of a long menu's bar.
+const LANE: Dp = Dp(12.0);
+
+/// How wide a menu of many `entries` is, as its rows are not all there to be measured: the longest few tell.
+pub(crate) fn widest_of(entries: &[MenuEntry]) -> Dp {
+    let measurer = TextMeasurer::default();
+    let types = Ditto::types();
+    let picture = Ditto::sizes().small_icon.0 + 12.0;
+    let lane = if Ditto::touch() { 0.0 } else { LANE.0 };
+    let wide = |words: &str, style: TextStyle, beside: f64| {
+        if words.is_empty() {
+            return 0.0;
+        }
+        let across = measurer.measure_style(words, style).metrics().size[0];
+        Dp::from_pixels_f32(across as f32).0 + beside
+    };
+    let letters = |item: &&MenuItem| {
+        let each = [&item.words, &item.detail, &item.keys];
+        Reverse(
+            each.map(|words| words.chars().count())
+                .iter()
+                .sum::<usize>(),
+        )
+    };
+    let mut items: Vec<&MenuItem> = (entries.iter())
+        .filter_map(|entry| match entry {
+            MenuEntry::Item(item) => Some(item),
+            _ => None,
+        })
+        .collect();
+    items.sort_by_key(letters);
+    let widest = (items.into_iter().take(8))
+        .map(|item| {
+            let before = item.icon.is_some() || item.picture.is_some() || item.checked;
+            wide(&item.words, types.body, if before { picture } else { 0.0 })
+                + wide(&item.detail, types.small, 12.0)
+                + wide(&item.keys, types.small, 24.0)
+                + if item.submenu.is_some() { 30.0 } else { 0.0 }
+        })
+        .reduce(f64::max);
+    Dp(widest.map_or(0.0, |widest| widest + 24.0 + PADDING.0 * 2.0 + lane + 1.0))
 }
 
 /// What the [`MenuSetting`] at `index` tells its menu: that the keyboard is in it, and that the pointer moves over it.

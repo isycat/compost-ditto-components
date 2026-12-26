@@ -7,9 +7,9 @@ use compost_ui::{
 };
 
 use crate::{
-    BarPlace, Crumb, DittoIcons, DocumentTab, History, NavPlace, RecentDocument, Setting,
-    SettingsPage, SettingsSection, SplitPlace, TabPlaces, TabSet, TitleWindow, Tool, action_bar,
-    breadcrumbs, button, field, first_run,
+    BarPlace, Crumb, Diagrams, DittoIcons, DocumentTab, History, NavPlace, Preset, PresetGroup,
+    RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, TabPlaces, TabSet,
+    TitleWindow, Tool, action_bar, breadcrumbs, button, field, first_run,
     kit::*,
     nav_pages, preferences,
     room::{Heard, Room, notes},
@@ -546,6 +546,31 @@ fn typing_on_the_start_page_filters_and_enter_opens() {
     assert!(!room.says("Flange"));
     room.key(NamedKey::Enter);
     assert_eq!(*heard.borrow(), ["Hinge pin"]);
+}
+
+#[test]
+fn a_preset_is_found_by_the_line_under_its_name() {
+    let (mut room, heard) = shown(|says| {
+        let presets = [("Mailer", "FEFCO 0427"), ("Slotted box", "FEFCO 0201")]
+            .map(|(name, line)| {
+                let says = says.clone();
+                Preset::new(name, Diagrams::mailer(), move || says(name.to_owned())).line(line)
+            })
+            .to_vec();
+        let boxes = PresetGroup {
+            name: "Boxes".to_owned(),
+            presets,
+        };
+        start_page("ditto", "", DittoIcons::HOME, vec![], vec![], vec![boxes]);
+    });
+    assert!(room.says("FEFCO 0427"));
+    for letter in ["0", "2", "0"] {
+        room.letter(letter);
+    }
+    room.ui.frames(3);
+    assert!(!room.says("Mailer"));
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["Slotted box"]);
 }
 
 #[test]

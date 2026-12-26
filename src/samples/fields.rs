@@ -6,7 +6,7 @@ use crate::{
     key_field, kit::*, menu::menu_body, number_field, on_model_field, pair_field, path_field,
     pick_field, picker_grid, property_row, property_rows, range_field, read_value, reference_field,
     rust_syntax, search_field, segmented_choice, select_field, single_reference_field, slider,
-    switch_row, tag_field, text_area, with_maths, with_parameters,
+    switch_row, tag_field, text_area, triple_field, with_maths, with_parameters,
 };
 use compost_components::canvas::{DrawScope, canvas};
 
@@ -147,6 +147,28 @@ pub(super) fn samples() -> Vec<Sample> {
                 });
             })
             .gap(16.0);
+        }),
+        Sample::new("TripleField", 280, || {
+            ground(284.0, || {
+                let part = |value: f64| Part::new(value, heard);
+                triple_field(
+                    "Inside",
+                    ["W", "H", "D"],
+                    part(200.0),
+                    part(52.0),
+                    part(148.0),
+                )
+                .unit(Measure::MILLIMETRES);
+                let words = ["W", "H", "D"];
+                triple_field(
+                    "Outside of it",
+                    words,
+                    part(1207.5),
+                    part(57.0),
+                    part(1153.0),
+                )
+                .unit(Measure::MILLIMETRES);
+            });
         }),
         Sample::new("AxisChoice", 110, || {
             line(|| {

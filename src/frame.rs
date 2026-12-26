@@ -3,7 +3,7 @@
 use crate::{
     kit::*,
     press::{OFF, SMALL},
-    tooltip,
+    tooltip, with_ink,
 };
 
 /// How a field stands: what its ring says of it.
@@ -106,13 +106,16 @@ pub(crate) fn field_frame(
                     CrossAxisAlignment::Center
                 })
                 .children(move || {
-                    if let Some(lead) = lead {
-                        lead.render();
-                    }
-                    content.render();
-                    if let Some(trail) = trail {
-                        trail.render();
-                    }
+                    // On a ground of its own, it is not coloured by the row it stands in.
+                    with_ink(None, || {
+                        if let Some(lead) = lead {
+                            lead.render();
+                        }
+                        content.render();
+                        if let Some(trail) = trail {
+                            trail.render();
+                        }
+                    });
                 });
             spacer().modifier(
                 Modifier::new()

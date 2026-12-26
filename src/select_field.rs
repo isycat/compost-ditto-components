@@ -2,6 +2,7 @@
 
 use compost_foundation::modifier::ClickableArgs;
 use compost_ui::{
+    PointerEventPass,
     modifier::{CursorModifierExt as _, FocusModifierExt as _},
     winit::window::CursorIcon,
 };
@@ -12,7 +13,7 @@ use crate::{
     frame::{Ring, field_frame},
     kit::*,
     layers::layer,
-    menu::menu_body,
+    menu::{ALL_DRAWN, menu_body, widest_of},
     place::{Beside, PanelAround},
 };
 
@@ -100,6 +101,9 @@ impl<T> Pickable<T> {
 
 const MOST_UNSEARCHED: usize = 12;
 
+/// How wide a list with filters is at least, so that chips stand several to a line.
+const FILTERED: Dp = Dp(344.0);
+
 /// # select_field
 ///
 /// One choice from a list, for three or more that don't fit side by side.
@@ -121,6 +125,9 @@ const MOST_UNSEARCHED: usize = 12;
 /// - `search` — what its search says is searched.
 /// - `actions` — stand last, after a line: New, Load from file….
 /// - `symbol` — stands before what is chosen, whichever it is, to say what it is a choice of.
+/// - `filters` — stand between the search and the list, one under another, to narrow it by more than its words: chips for
+///   the kinds of font, a switch for those on this computer.
+/// - `passes` — which options the filters let into the list; the field knows them all.
 #[compost]
 pub fn select_field<T: Clone + PartialEq + 'static>(
     options: Vec<Pickable<T>>,
@@ -135,6 +142,8 @@ pub fn select_field<T: Clone + PartialEq + 'static>(
     #[prop(into)] search: Option<String>,
     actions: Option<Vec<MenuItem>>,
     symbol: Option<Symbol>,
+    filters: Option<RenderSlot>,
+    passes: Option<CallbackWith<T, bool>>,
 ) {
     let chosen = chosen.same();
     let at = chosen
@@ -153,7 +162,9 @@ pub fn select_field<T: Clone + PartialEq + 'static>(
             opened,
         )
         .chosen_optional(chosen.clone())
-        .on_preview_optional(on_preview);
+        .on_preview_optional(on_preview)
+        .filters_optional(filters)
+        .passes_optional(passes);
     });
     let keyed = move |event: KeyEvent| {
         let count = options.len();
@@ -196,15 +207,21 @@ fn select_menu<T: Clone + PartialEq + 'static>(
     opened: Opened,
     chosen: Option<T>,
     on_preview: Option<CallbackWith<Option<T>>>,
+    filters: Option<RenderSlot>,
+    passes: Option<CallbackWith<T, bool>>,
 ) {
     let close = opened.close;
     let query = remember(String::new);
     let asked = query.get();
     let blank = asked.trim().is_empty();
-    let searched = options.len() > MOST_UNSEARCHED;
+    let searched = filters.is_some() || options.len() > MOST_UNSEARCHED;
     let matching = {
         let options = options.clone();
-        move || ranked(&options, &query.get(), |option| &option.name)
+        move || {
+            let mut all = options.clone();
+            all.retain(|option| passes.is_none_or(|passes| passes.call(option.value.clone())));
+            ranked(&all, &query.get(), |option| &option.name)
+        }
     };
     let shown = matching();
     let mut entries = Vec::new();
@@ -249,9 +266,21 @@ fn select_menu<T: Clone + PartialEq + 'static>(
             focus.request_focus();
         }
     });
+    let finder = remember(FocusRequester::new).get();
+    // As wide as all of them ask for, whatever is found among them.
+    let widest = remember(|| {
+        if entries.len() > ALL_DRAWN {
+            widest_of(&entries).0
+        } else {
+            0.0
+        }
+    })
+    .get();
+    let filtered = if filters.is_some() { FILTERED.0 } else { 0.0 };
+    let least = Dp(opened.width.0.max(widest).max(filtered));
     let body = menu_body(entries, close)
         .modifier(Modifier::new().focus_requester(focus))
-        .least(opened.width)
+        .least(least)
         .most(12)
         .lit_optional(if blank { at } else { Some(0) })
         .on_leave(move || {
@@ -279,14 +308,38 @@ fn select_menu<T: Clone + PartialEq + 'static>(
                 true
             };
             search_field(query.get(), move |asked| query.set(asked), search.clone())
-                .modifier(Modifier::new().fill_max_width().padding(Padding::new(
-                    Dp::ZERO,
-                    Dp::ZERO,
-                    Dp::ZERO,
-                    Dp(4.0),
-                )))
+                .modifier(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp::ZERO, Dp(4.0)))
+                        .focus_requester(finder)
+                        .focus_group(None),
+                )
                 .on_key(keyed)
                 .focused(true);
+            if let Some(filters) = filters {
+                column()
+                    .modifier(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_symmetric(Dp(8.0), Dp(4.0))
+                            .pointer_input_once(move |mut scope| async move {
+                                // A press on one leaves the keys with the search.
+                                loop {
+                                    let event =
+                                        scope.await_pointer_event(PointerEventPass::Final).await;
+                                    if event.is_cancelled() {
+                                        return;
+                                    }
+                                    if event.is_release() {
+                                        finder.request_focus();
+                                    }
+                                }
+                            }),
+                    )
+                    .item_spacing(Dp(6.0))
+                    .children_shared(filters);
+            }
         });
     }
 }

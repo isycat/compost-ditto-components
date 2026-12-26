@@ -1,18 +1,22 @@
 //! Numbers that belong together: points, sizes, ranges, and the axes they lie along.
 
+use std::{cell::RefCell, rc::Rc};
+
 use compost_ui::{
-    AxisConstraint, ComputedData, Constraint, LayoutPolicy, LayoutResult, MeasurementError, Px,
-    PxPosition,
+    AxisConstraint, ComputedData, Constraint, FocusState, LayoutPolicy, LayoutResult,
+    MeasurementError, Px, PxPosition,
     layout::{MeasureScope, layout},
+    modifier::FocusModifierExt as _,
     remember_saveable_with_key,
 };
 
 use crate::{
     Choice, Handler, IconSize, LabelColumn, Limits, Measure, Shared, icon_button, kit::*,
-    number_field, property_row, segmented_choice, segmented_toggles,
+    number_field, number_field::number_box, property_row, property_row::row_name, segmented_choice,
+    segmented_toggles, typed::Typing,
 };
 
-/// One of the numbers of an [`axis_field`] or a [`pair_field`]; see [`number_field`](crate::number_field()), which
+/// One of the numbers of an [`axis_field`], a [`pair_field`] or a [`triple_field`]; see [`number_field`](crate::number_field()), which
 /// each of them is.
 #[derive(Clone, PartialEq)]
 pub struct Part {
@@ -192,12 +196,14 @@ pub fn axis_field(
             });
         return;
     }
-    layout(Folded).modifier(modifier).child(move || {
-        fold_label(name.clone(), names, open);
-        for at in 0..3 {
-            field(at, Modifier::new());
-        }
-    });
+    in_one_row(
+        move || fold_label(name.clone(), names, open),
+        names,
+        Dp(6.0),
+        3,
+        modifier,
+        move |at| field(at, Modifier::new()),
+    );
 }
 
 #[compost]
@@ -221,42 +227,100 @@ fn fold_label(name: String, names: Dp, open: State<bool>) {
         .item_spacing(Dp(1.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
-            let quiet = Ditto::colors().on_surface_variant;
-            text(name.clone()).color(quiet);
+            text(name.clone()).color(Ditto::quiet_ink());
             icon(if open.get() {
                 DittoIcons::KEYBOARD_ARROW_DOWN
             } else {
                 DittoIcons::KEYBOARD_ARROW_RIGHT
             })
-            .size(Dp(14.0))
-            .tint(quiet);
+            .size(Dp(14.0));
         });
 }
 
-/// A name and its numbers: beside the name where all fit, else on the line under it, else a line for each.
-#[derive(Clone, Copy, PartialEq)]
-struct Folded;
+/// `count` fields `apart` beside the `label` where all fit, else on the line under it, else a line for each. A label
+/// narrower than its `names` column fills it where there is room, and gives it up where there is not.
+#[compost]
+fn in_one_row(
+    label: RenderSlot,
+    names: Dp,
+    apart: Dp,
+    count: usize,
+    modifier: Modifier,
+    field: CallbackWith<usize>,
+) {
+    // While one is typed in they stay as they stand, whatever is typed: a field must not leave from under its caret.
+    let kept = remember(Kept::default).get();
+    let heard = kept.clone();
+    let modifier = modifier
+        .fill_max_width()
+        .on_focus_changed(move |now: FocusState| heard.0.borrow_mut().typing = now.has_focus());
+    layout(InOneRow { names, apart, kept })
+        .modifier(modifier)
+        .child(move || {
+            label.render();
+            for at in 0..count {
+                field.call(at);
+            }
+        });
+}
 
-impl LayoutPolicy for Folded {
+/// How wide the fields asked to be, and whether one of them has the keyboard.
+#[derive(Clone, Default)]
+struct Kept(Rc<RefCell<Asked>>);
+
+#[derive(Default)]
+struct Asked {
+    typing: bool,
+    needs: Option<Vec<i32>>,
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// How an [`in_one_row`] stands.
+#[derive(Clone, PartialEq)]
+struct InOneRow {
+    names: Dp,
+    apart: Dp,
+    kept: Kept,
+}
+
+impl LayoutPolicy for InOneRow {
     fn measure(&self, scope: &mut MeasureScope<'_>) -> Result<LayoutResult, MeasurementError> {
-        let (gap, under) = (Dp(6.0).to_px().0, Dp(4.0).to_px().0);
+        let (gap, under) = (self.apart.to_px().0, Dp(4.0).to_px().0);
         let most = scope.parent_constraint().width().max.map(|most| most.0);
         let children = scope.children();
         let Some((label, boxes)) = children.split_first() else {
             return Ok(LayoutResult::new(ComputedData::ZERO));
         };
-        let narrowed = AxisConstraint::new(Px::ZERO, most.map(Px));
-        let named = label
-            .measure(scope, &Constraint::new(narrowed, AxisConstraint::NONE))?
-            .size();
-        let mut needs = Vec::with_capacity(boxes.len());
-        for each in boxes {
-            needs.push(each.max_intrinsic_width(scope, None)?.0);
-        }
+        let kept = {
+            let asked = self.kept.0.borrow();
+            let needs = asked.needs.clone().filter(|_| asked.typing);
+            needs.filter(|needs| needs.len() == boxes.len())
+        };
+        let needs = if let Some(needs) = kept {
+            needs
+        } else {
+            let mut needs = Vec::with_capacity(boxes.len());
+            for each in boxes {
+                needs.push(each.max_intrinsic_width(scope, None)?.0);
+            }
+            self.kept.0.borrow_mut().needs = Some(needs.clone());
+            needs
+        };
 
         let gaps = |count: usize| gap * (count as i32 - 1).max(0);
         let together = needs.iter().sum::<i32>() + gaps(needs.len());
-        let room = most.unwrap_or(named.width.0 + together);
+        let own = label.max_intrinsic_width(scope, None)?.0;
+        let room = most.unwrap_or(own.max(self.names.to_px().0) + together);
+        let least = own.max(self.names.to_px().0.min(room - together));
+        let across = AxisConstraint::new(Px(least.min(room)), Some(Px(room)));
+        let named = label
+            .measure(scope, &Constraint::new(across, AxisConstraint::NONE))?
+            .size();
         // Alike where all fit alike, else each as wide as it needs with what is left shared out.
         let line = |width: i32, which: &[usize]| -> Vec<i32> {
             let count = which.len() as i32;
@@ -379,6 +443,91 @@ pub fn pair_field(
         }
     })
     .modifier(modifier.unwrap_or_default());
+}
+
+/// # triple_field
+///
+/// Three numbers that belong together but have no axis: width, height and depth.
+///
+/// They stand closer than others do, so that all three go beside the name in a panel, which gives up what it can of its
+/// column for them. With no room even then they stand on the line under it.
+///
+/// ## Parameters
+///
+/// - `name` — what they are.
+/// - `words` — the small grey letters that mark them.
+/// - `first`, `second`, `third` — the numbers.
+/// - `modifier` — layout around them.
+/// - `unit` — what they are measured in.
+/// - `step` — what the arrows and 4 dp of dragging change them by, 1 unless said otherwise.
+/// - `decimals` — the most digits shown after the point, 2 unless said otherwise.
+/// - `written` — makes the unit a part of the text.
+/// - `enabled` — whether they can be changed.
+#[compost]
+pub fn triple_field(
+    #[prop(into)] name: String,
+    words: [&'static str; 3],
+    first: Part,
+    second: Part,
+    third: Part,
+    modifier: Option<Modifier>,
+    unit: Option<Measure>,
+    step: Option<f64>,
+    decimals: Option<usize>,
+    written: Option<bool>,
+    enabled: Option<bool>,
+) {
+    let names = LabelColumn::current().map_or(Ditto::sizes().label, |column| column.width());
+    let parts = [first, second, third];
+    let called = name.clone();
+    let field = move |at: usize| {
+        let part = parts[at].clone();
+        let (set, live, sums) = (part.on_set, part.on_live, part.on_sum);
+        let on_sum = sums.map(|sums| CallbackWith::new(move |sum: Option<String>| sums.call(sum)));
+        let word = words[at];
+        number_box(
+            Typing::remember(),
+            part.value,
+            move |value| set.call(value),
+            format!("{called} {word}"),
+        )
+        .unit_optional(unit.clone())
+        .on_live(move |value| {
+            if let Some(live) = &live {
+                live.call(value);
+            }
+        })
+        .limits_optional(part.limits)
+        .step(step.unwrap_or(1.0))
+        .decimals(decimals.unwrap_or(2))
+        .sum_optional(part.sum)
+        .on_sum_optional(on_sum)
+        .written(written.unwrap_or(false))
+        .word(word.to_owned())
+        .steppers(false)
+        .enabled(enabled.unwrap_or(true))
+        .error_optional(part.error)
+        .gap(Dp(4.0))
+        .side(Dp(6.0));
+    };
+    in_one_row(
+        move || {
+            let name = name.clone();
+            boxed()
+                .modifier(
+                    Modifier::new()
+                        .height(Ditto::sizes().control)
+                        .padding(Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO)),
+                )
+                .alignment(Alignment::CenterStart)
+                .children(move || row_name(name.clone(), false));
+        },
+        names,
+        Dp(4.0),
+        3,
+        modifier.unwrap_or_default(),
+        field,
+    );
 }
 
 /// # range_field

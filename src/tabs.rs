@@ -493,13 +493,12 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
     // Read by the drag, which may be let go before its last move was drawn.
     let held = remember(|| None::<Pulled>);
     let escapes = Escapes::current();
-    let touch = Ditto::touch();
     let mut takes = Modifier::new();
     if set.on_move.is_some() || set.on_tear.is_some() {
         let stands = stands.clone();
-        takes = takes.pointer_input(touch, move |scope| {
+        takes = takes.pointer_input_once(move |scope| {
             let (escapes, stands) = (escapes.clone(), stands.clone());
-            carried(scope, escapes, touch, now, stands, pulled, held)
+            carried(scope, escapes, now, stands, pulled, held)
         });
     }
     let line = Ditto::colors().primary;
@@ -604,7 +603,6 @@ pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
 fn carried(
     scope: PointerInputScope,
     escapes: Escapes,
-    touch: bool,
     now: State<TabSet>,
     stands: TabPlaces,
     pulled: State<Option<Pulled>>,
@@ -678,7 +676,7 @@ fn carried(
             on_move.call((end.key, to));
         }
     };
-    carries(scope, escapes, true, touch, on_move, on_end)
+    carries(scope, escapes, true, true, on_move, on_end)
 }
 
 /// The line where the tab on its way would be put.

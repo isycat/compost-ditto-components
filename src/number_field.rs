@@ -833,7 +833,11 @@ fn resting_number(
     modifier: Option<Modifier>,
 ) {
     let quiet = Ditto::colors().on_surface_variant;
-    let ink = if quietly { quiet } else { Ditto::ink() };
+    let ink = if quietly {
+        quiet
+    } else {
+        Ditto::colors().on_surface
+    };
     let lines = Lines::current();
     // Drawn as the text field would, so that nothing moves as the keyboard comes.
     let drawn = UnitDrawn {

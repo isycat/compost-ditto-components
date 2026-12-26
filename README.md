@@ -6,7 +6,7 @@ Every part is the same part `compose-lib-ditto` has for Compose: the same names,
 part misbehaves, the fault is most likely Compost's, and is mended there.
 
 This version follows compose-lib commit
-[`68828bd`](https://github.com/isycat/compose-lib/commit/68828bd), but for the filters of its SelectField, and with the code editor, the press pad and the time ruler
+[`65e28c9`](https://github.com/isycat/compose-lib/commit/65e28c9), with the code editor, the press pad and the time ruler
 of [`979d545`](https://github.com/isycat/compose-lib/commit/979d545). `DITTO_PICTURES=<directory> cargo test gallery`
 draws every part as compose-lib's `GalleryTest` does, to compare the two.
 
@@ -47,7 +47,7 @@ EntryPoint::new(app).package(ComponentsPackage)
 | For | Parts |
 | :-- | :-- |
 | Pressing and choosing | `press_pad`, `button`, `icon_button`, `split_button`, `switch`, `checkbox`, `mode_selector`, `segmented_choice`, `menu`, `context_menu` |
-| Typing | `field`, `number_field`, `axis_field`, `select_field`, `pick_field`, `colour_field`, `key_field`, `search_field`, `date_field`, `code_editor` |
+| Typing | `field`, `number_field`, `axis_field`, `triple_field`, `select_field`, `pick_field`, `colour_field`, `key_field`, `search_field`, `date_field`, `code_editor` |
 | Lists | `item_list`, `nested_list`, `reorder_list`, `tree`, `table` |
 | A window | `title_bar`, `tabs`, `split`, `nav_rail`, `status_line`, `panel_area`, `action_bar`, `preferences`, `start_page` |
 | Over a view | `handles`, `view_cube`, `dimension_text`, `rulers`, `timeline`, `time_ruler`, `node_graph` |

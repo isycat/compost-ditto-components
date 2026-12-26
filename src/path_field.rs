@@ -222,11 +222,9 @@ pub fn reference_field(
     let colors = Ditto::colors();
     let quiet = colors.on_surface_variant;
     let ink = if things.is_empty() {
-        quiet
-    } else if gone.is_some() {
-        colors.error
+        Some(quiet)
     } else {
-        Ditto::ink()
+        gone.is_some().then_some(colors.error)
     };
     let ring = Ring::of(gone.is_some(), picking, pointed);
     with_reason(move || {
@@ -269,7 +267,7 @@ pub fn reference_field(
         field_frame(ring, move || {
             text(words.clone())
                 .modifier(Modifier::new().weight(1.0))
-                .color(ink);
+                .color(ink.unwrap_or_else(Ditto::ink));
         })
         .modifier(heard)
         .enabled(enabled)

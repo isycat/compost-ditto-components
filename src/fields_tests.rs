@@ -1,6 +1,10 @@
 //! What the fields do when they are typed in, dragged and pressed.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
 use compost_ui::{
     KeyboardEvent, PointerEventPass, PressKeyEventType, PxPosition,
@@ -10,15 +14,15 @@ use compost_ui::{
 };
 
 use crate::{
-    Anchor, AnyMaths, Limits, Measure, Parameters, Pick, Pickable, Refusal, Sums, anchor_picker,
-    colour_field, dial,
+    Anchor, AnyMaths, Limits, Measure, Parameters, Part, Pick, Pickable, Refusal, Sums,
+    anchor_picker, chip, colour_field, dial,
     drawing::floating_content,
     field, inline_edit, key_field,
     kit::*,
     number_field, panel, picker_grid, property_row,
     room::{Room, notes, takes_moves},
-    search_field, select_field, single_reference_field, slider, tag_field, with_maths,
-    with_parameters,
+    search_field, select_field, single_reference_field, slider, tag_field, triple_field,
+    with_maths, with_parameters,
 };
 
 fn wide(width: f64) -> Modifier {
@@ -603,6 +607,85 @@ fn a_searched_choice_takes_what_is_typed_before_it_is_drawn() {
     room.ui.frames(2);
     room.entered_at_once("font k");
     assert_eq!(*heard.borrow(), ["k"]);
+}
+
+/// Thousands of fonts: only the rows in view are there, the keys and letters go about all of them, and filters narrow
+/// them.
+#[test]
+fn a_long_list_of_choices_draws_only_what_is_in_view() {
+    let kept = Rc::new(Cell::new(None));
+    let keeps = kept.clone();
+    let drawn = Rc::new(RefCell::new(HashSet::new()));
+    let draws = drawn.clone();
+    let mut room = Room::of(move || {
+        let (chosen, even) = (remember(|| 1500), remember(|| false));
+        keeps.set(Some(chosen));
+        let fonts = (0..2000).map(|at| {
+            let draws = draws.clone();
+            Pickable::new(at, format!("Font {at}")).picture(move || {
+                draws.borrow_mut().insert(at);
+            })
+        });
+        select_field(
+            fonts.collect(),
+            chosen.get(),
+            move |to| chosen.set(to),
+            "Font",
+        )
+        .modifier(wide(150.0))
+        .filters(move || {
+            chip("Even", even.get(), move |now| even.set(now));
+        })
+        .passes(move |at| !even.get() || at % 2 == 0);
+    });
+    room.click_on("Font");
+    room.ui.frames(3);
+    let count = drawn.borrow().len();
+    assert!(count < 60, "{count} rows drawn");
+    assert_eq!(room.all("Font 1500").len(), 2, "the field's and the list's");
+    for _ in 0..20 {
+        room.key(NamedKey::ArrowDown);
+    }
+    room.ui.frames(3);
+    assert!(room.says("Font 1520"));
+    room.click_on("Even");
+    room.ui.frames(3);
+    assert!(!room.says("Font 1501"));
+    // The press left the keys with the search.
+    assert_eq!(room.typed_in().as_deref(), Some(""));
+    room.typed("199");
+    room.ui.frames(3);
+    assert!(room.says("Font 1990"));
+    assert!(!room.says("Font 1991"));
+    room.key(NamedKey::Enter);
+    let chosen = kept.get().expect("a choice").get();
+    assert!(chosen % 2 == 0 && chosen != 1500, "{chosen}");
+}
+
+#[test]
+fn three_lettered_numbers_fit_beside_their_name_and_stay_there_while_typed() {
+    let kept = Rc::new(Cell::new(None));
+    let keeps = kept.clone();
+    let mut room = Room::of(move || {
+        let across = remember(|| 200.0);
+        keeps.set(Some(across));
+        // A panel 308 wide, with 12 at its sides.
+        boxed().modifier(wide(284.0)).children(move || {
+            let first = Part::new(across.get(), move |to| across.set(to));
+            let (second, third) = (Part::new(52.0, |_| {}), Part::new(148.0, |_| {}));
+            triple_field("Inside", ["W", "H", "D"], first, second, third)
+                .unit(Measure::MILLIMETRES);
+        });
+    });
+    let tops = ["W", "H", "D"].map(|word| room.bounds(&format!("Inside {word}")).y0);
+    assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+    assert!(tops[0] < 14.0, "beside the name: {tops:?}");
+    room.click_on("Inside W");
+    room.written_over("200 + 1000000");
+    room.ui.frames(2);
+    assert_eq!(room.bounds("Inside W").y0, tops[0]);
+    room.key(NamedKey::Enter);
+    assert_eq!(kept.get().map(|across| across.get()), Some(1_000_200.0));
 }
 
 #[test]

@@ -137,7 +137,7 @@ fn about_line(about: String) {
     text(about)
         .modifier(Modifier::new().padding(Padding::new(Dp::ZERO, Dp(2.0), Dp::ZERO, Dp(2.0))))
         .style(Ditto::types().caption)
-        .color(Ditto::colors().on_surface_variant)
+        .color(Ditto::quiet_ink())
         .lines(6);
 }
 
@@ -148,7 +148,8 @@ fn back_button(changed: String, on_back: Option<Callback>) {
         if let Some(on_back) = on_back {
             on_back.call();
         }
-    });
+    })
+    .tint(Ditto::quiet_ink());
 }
 
 /// # property_row
@@ -367,9 +368,9 @@ pub(crate) fn row_name(
                 }
                 text(name.clone())
                     .color(if on_page {
-                        Ditto::colors().on_surface
+                        Ditto::ink()
                     } else {
-                        Ditto::colors().on_surface_variant
+                        Ditto::quiet_ink()
                     })
                     .lines(if on_page { 2 } else { 1 })
                     .on_layout(move |laid: TextLayoutResult| {

@@ -9,7 +9,8 @@ use compost_components::md3::{
 use compost_ui::winit::keyboard::ModifiersState;
 
 use crate::{
-    ListItem, Moved, ScrollKind, Shared, TableColumn, TreeItem, ditto_theme, item_list,
+    ListItem, MenuItem, Moved, ScrollKind, Shared, TableColumn, TreeItem, button, context_menu,
+    ditto_theme, item_list,
     kit::*,
     room::{Heard, Room, notes},
     scroll_hints,
@@ -471,6 +472,87 @@ fn a_rows_cross_shows_under_the_pointer_and_takes_only_that_row_out() {
     room.ui.frames(1);
     room.click_on("Remove Beta");
     assert_eq!(*heard.borrow(), ["remove b"]);
+}
+
+/// On a wide touch screen: the buttons that come under a pointer are on the chosen row, and a long press is a right press.
+#[test]
+fn a_finger_reaches_what_a_mouse_does() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let (around, asked) = (says.clone(), says.clone());
+        context_menu(
+            move || {
+                around("around".into());
+                vec![]
+            },
+            move || {
+                let chosen = remember(HashSet::new);
+                let rows = [("a", "Alpha"), ("b", "Beta")]
+                    .map(|(key, name)| TreeItem::new(key, name).on_remove(|| {}).hidden(false))
+                    .to_vec();
+                let asked = asked.clone();
+                tree(rows, chosen.get(), move |now| chosen.set(now)).menu(move |key: &str| {
+                    asked(key.to_owned());
+                    vec![MenuItem::new(format!("Rename {key}"), || {}).into()]
+                });
+            },
+        );
+    });
+    let beta = room.middle("Beta");
+    room.finger_down(beta);
+    room.finger_up();
+    assert!(room.says("Hide Beta") && room.says("Remove Beta"));
+    assert!(!room.says("Hide Alpha"));
+    let alpha = room.middle("Alpha");
+    room.finger_down(alpha);
+    room.wait(600);
+    room.finger_up();
+    assert!(room.says("Rename a"));
+    assert_eq!(*heard.borrow(), ["a"], "only the row's own menu");
+    assert!(room.says("Hide Alpha") && !room.says("Hide Beta"));
+}
+
+#[test]
+fn a_finger_that_rests_on_a_button_opens_its_menu_and_does_not_press_it() {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let says = says.clone();
+        let copy = || vec![MenuItem::new("Copy", || {}).into()];
+        context_menu(copy, move || {
+            let says = says.clone();
+            button("Send", move || says("sent".into()));
+        });
+    });
+    let [x, y] = room.middle("Send");
+    room.finger_down([x, y]);
+    room.finger_to([x + 60.0, y]);
+    room.wait(800);
+    room.finger_up();
+    assert!(!room.says("Copy"));
+    heard.borrow_mut().clear();
+    room.finger_down([x, y]);
+    room.wait(600);
+    room.finger_up();
+    assert!(room.says("Copy"));
+    assert!(heard.borrow().is_empty());
+}
+
+/// It is what presses that counts, not the size the parts have.
+#[test]
+fn a_finger_carries_a_row_once_it_has_rested_and_scrolls_before() {
+    let (mut room, heard) = a_tree(&[]);
+    let (beta, below) = (room.middle("Beta"), room.middle("Delta"));
+    let end = [below[0], below[1] + 12.0];
+    room.finger_down(beta);
+    room.finger_to(end);
+    room.finger_up();
+    assert_eq!(moves(&heard), [""; 0]);
+    room.finger_down(beta);
+    room.wait(300);
+    room.finger_to(end);
+    room.finger_up();
+    room.wait(400);
+    assert_eq!(moves(&heard), ["b After d"]);
 }
 
 #[test]

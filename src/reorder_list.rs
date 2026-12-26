@@ -177,7 +177,7 @@ impl<K: Clone + Eq + Hash> Asked<K> {
 ///
 /// Rows put in another order by dragging, and only so: there is no handle, and no moving up or down.
 ///
-/// The whole row carries once it has gone 8, by touch once it was held 280 ms, all the chosen ones with it; Escape puts
+/// The whole row carries once it has gone 8, a finger once it has rested 280 ms, all the chosen ones with it; Escape puts
 /// it back. A line shows where it will land.
 ///
 /// ## Parameters
@@ -257,13 +257,12 @@ pub(crate) fn ordered_rows<K: Clone + Eq + Hash + 'static>(
         task: remember(|| None),
         millis: Ditto::motion().standard(),
     };
-    let touch = Ditto::touch();
     let mut takes = Modifier::new();
     if on_move.is_some() {
         let stands = stands.clone();
-        takes = takes.pointer_input(touch, move |scope| {
+        takes = takes.pointer_input_once(move |scope| {
             let (escapes, stands) = (escapes.clone(), stands.clone());
-            carried(scope, escapes, touch, asked, stands, lifted, held, settles)
+            carried(scope, escapes, asked, stands, lifted, held, settles)
         });
     }
     let resting = lifted.with(|lifted| {
@@ -435,7 +434,6 @@ struct Settles {
 fn carried<K: Clone + Eq + Hash + 'static>(
     scope: PointerInputScope,
     escapes: Escapes,
-    touch: bool,
     asked: State<Asked<K>>,
     stands: Stands<K>,
     lifted: State<Option<Lifted<K>>>,
@@ -527,7 +525,7 @@ fn carried<K: Clone + Eq + Hash + 'static>(
             }
         })));
     };
-    carries(scope, escapes, true, touch, on_move, on_end)
+    carries(scope, escapes, true, true, on_move, on_end)
 }
 
 /// The line where what is carried will land, or the row that takes it in.

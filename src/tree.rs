@@ -33,7 +33,8 @@ pub struct TreeItem<K> {
     pub key: K,
     /// Its name.
     pub name: String,
-    /// Takes it out, by the cross that its row has under the pointer and always by touch; without, a row has none.
+    /// Takes it out, by the cross that its row has under the pointer, while it is chosen, and always at
+    /// the larger sizes; without, a row has none.
     pub on_remove: Option<Handler>,
     /// Whether it is locked, or none where it cannot be: its row has a lock, faint while it is not, and shows its
     /// eye at all times.
@@ -890,7 +891,7 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
                     item.key.clone(),
                     item.name.clone(),
                     hidden,
-                    hovered || item.locked.is_some(),
+                    hovered || standing.chosen || item.locked.is_some(),
                 );
             }
             // Its room is kept, so that the detail does not move as the pointer comes.
@@ -900,7 +901,7 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
                 boxed()
                     .modifier(Modifier::new().size(side, side))
                     .children(move || {
-                        if (hovered || Ditto::touch()) && !standing.renaming {
+                        if (hovered || standing.chosen || Ditto::touch()) && !standing.renaming {
                             let on_remove = on_remove.clone();
                             let says = Ditto::words().remove_named(&name);
                             icon_button(DittoIcons::CLOSE, says, move || on_remove.call(()))

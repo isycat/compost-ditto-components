@@ -230,7 +230,9 @@ pub(super) fn samples() -> Vec<Sample> {
                         ("Mailer", Diagrams::mailer()),
                         ("From spreadsheet", Diagrams::sheet_to_cards()),
                     ] {
-                        diagram_tile(name, drawing, nothing).chosen(name == "Mailer");
+                        diagram_tile(name, drawing, nothing)
+                            .chosen(name == "Mailer")
+                            .line(if name == "Mailer" { "FEFCO 0427" } else { "" });
                     }
                 });
                 boxed()

@@ -4,7 +4,7 @@ use std::{hash::Hash, rc::Rc};
 
 use crate::{
     Handler, IconSize, MenuEntry, Moved, Shared, context_menu, icon_button, kit::*,
-    panel::unfolding, property_rows, reorder_list, switch,
+    panel::unfolding, property_rows, reorder_list, switch, with_ink,
 };
 
 /// A thing in an [`item_list`].
@@ -217,14 +217,16 @@ fn piece<K: Clone + Eq + Hash + 'static>(
                 if let Some(settings) = item.settings.clone() {
                     unfolding(lit, move || {
                         let settings = settings.clone();
-                        property_rows(move || settings.call(())).modifier(
-                            Modifier::new().fill_max_width().padding(Padding::new(
-                                Dp(12.0),
-                                Dp(2.0),
-                                Dp(12.0),
-                                Dp(12.0),
-                            )),
-                        );
+                        on_piece(lit, || {
+                            property_rows(move || settings.call(())).modifier(
+                                Modifier::new().fill_max_width().padding(Padding::new(
+                                    Dp(12.0),
+                                    Dp(2.0),
+                                    Dp(12.0),
+                                    Dp(12.0),
+                                )),
+                            );
+                        });
                     });
                 }
             });
@@ -284,7 +286,7 @@ fn piece_row<K: Clone + Eq + Hash + 'static>(
             .modifier(Modifier::new().weight(0.6))
             .item_spacing(Dp(6.0))
             .cross_axis_alignment(CrossAxisAlignment::Center)
-            .children(move || field.call(()));
+            .children(move || on_piece(lit, || field.call(())));
     }
     if !item.value.is_empty() {
         text(item.value.clone())
@@ -321,6 +323,11 @@ fn piece_row<K: Clone + Eq + Hash + 'static>(
                     .size(IconSize::Small);
             }
         });
+}
+
+/// What a program puts on a piece: its text and icons take the lit piece's colour, the quiet ones too.
+fn on_piece<R>(lit: bool, content: impl FnOnce() -> R) -> R {
+    with_ink(lit.then(|| Ditto::colors().on_secondary_container), content)
 }
 
 /// Hides something in the view, or shows it again.

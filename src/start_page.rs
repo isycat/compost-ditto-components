@@ -140,6 +140,7 @@ pub fn diagram(drawing: Diagram, modifier: Option<Modifier>) {
 /// - `modifier` — layout around it.
 /// - `chosen` — whether it is picked.
 /// - `tip` — says more of it while pointed at.
+/// - `line` — stands quietly under the name where it tells presets apart, as a code or a size.
 #[compost]
 pub fn diagram_tile(
     #[prop(into)] name: String,
@@ -148,10 +149,12 @@ pub fn diagram_tile(
     modifier: Option<Modifier>,
     chosen: Option<bool>,
     #[prop(into)] tip: Option<String>,
+    #[prop(into)] line: Option<String>,
 ) {
     let chosen = chosen.unwrap_or(false);
+    let under = line.unwrap_or_default();
     tooltip(tip.unwrap_or_default(), move || {
-        let (name, drawing) = (name.clone(), drawing.clone());
+        let (name, drawing, under) = (name.clone(), drawing.clone(), under.clone());
         column()
             .modifier(Modifier::new().width(Dp(128.0)))
             .item_spacing(Dp(8.0))
@@ -179,16 +182,25 @@ pub fn diagram_tile(
                     .children(move || {
                         diagram(drawing.clone());
                     });
-                text(name.clone())
+                let (name, under) = (name.clone(), under.clone());
+                column()
                     .modifier(Modifier::new().padding(Padding::new(
                         Dp(4.0),
                         Dp::ZERO,
                         Dp::ZERO,
                         Dp::ZERO,
                     )))
-                    .style(heavy(Ditto::types().body))
-                    .color(colors.on_surface)
-                    .lines(2);
+                    .children(move || {
+                        text(name.clone())
+                            .style(heavy(Ditto::types().body))
+                            .color(colors.on_surface)
+                            .lines(2);
+                        if !under.is_empty() {
+                            text(under.clone())
+                                .style(Ditto::types().caption)
+                                .color(colors.on_surface_variant);
+                        }
+                    });
             });
     })
     .modifier(modifier.unwrap_or_default());
@@ -349,6 +361,8 @@ pub struct Preset {
     pub about: String,
     /// Whether it is picked.
     pub chosen: bool,
+    /// Stands under its name where that tells it apart, as a code or a size. The search finds it by this too.
+    pub line: String,
     /// Opens it.
     pub on_open: Handler,
 }
@@ -361,6 +375,7 @@ impl Preset {
             drawing,
             about: String::new(),
             chosen: false,
+            line: String::new(),
             on_open: Handler::new(move |()| on_open()),
         }
     }
@@ -374,6 +389,12 @@ impl Preset {
     /// Whether it is picked.
     pub fn chosen(mut self, chosen: bool) -> Self {
         self.chosen = chosen;
+        self
+    }
+
+    /// Stands under its name where that tells it apart, as a code or a size.
+    pub fn line(mut self, line: impl Into<String>) -> Self {
+        self.line = line.into();
         self
     }
 }
@@ -457,7 +478,9 @@ pub fn start_page(
     let groups_found = move || -> Vec<PresetGroup> {
         (presets.iter().cloned())
             .map(|mut group| {
-                group.presets.retain(|preset| fits(&preset.name));
+                group.presets.retain(|preset| {
+                    fits(&preset.name) || !preset.line.is_empty() && fits(&preset.line)
+                });
                 group
             })
             .filter(|group| !group.presets.is_empty())
@@ -712,7 +735,8 @@ fn preset_tiles(group: PresetGroup) {
                     opens.call(())
                 })
                 .chosen(preset.chosen)
-                .tip(preset.about.clone());
+                .tip(preset.about.clone())
+                .line(preset.line.clone());
             });
         }
     });
