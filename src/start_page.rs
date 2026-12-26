@@ -270,6 +270,9 @@ pub struct RecentDocument {
     pub on_open: Handler,
     /// Stands before one without a picture.
     pub icon: Symbol,
+    /// Stands under the name of one with a picture, where that tells it apart, as its kind. The search finds it by this
+    /// too.
+    pub line: String,
     /// Draws what it looks like.
     pub picture: Option<Handler>,
 }
@@ -290,6 +293,7 @@ impl RecentDocument {
             menu: None,
             on_open: Handler::new(move |()| on_open()),
             icon: DittoIcons::FOLDER_OPEN,
+            line: String::new(),
             picture: None,
         }
     }
@@ -303,6 +307,12 @@ impl RecentDocument {
     /// Stands before one without a picture.
     pub fn icon(mut self, icon: Symbol) -> Self {
         self.icon = icon;
+        self
+    }
+
+    /// Stands under the name of one with a picture, as its kind.
+    pub fn line(mut self, line: impl Into<String>) -> Self {
+        self.line = line.into();
         self
     }
 
@@ -421,7 +431,8 @@ fn heading(under: Modifier, level: u32) -> Modifier {
 ///
 /// At the left stand its mark, its name, what it is for and up to three actions, then what more it has there; at the
 /// right the recent documents, the presets and the program's own cards. Typing anywhere filters both, and Enter opens
-/// the first.
+/// the first. Many groups of presets stand side by side under one name, each with a small one of its own; without it each
+/// has a large one.
 ///
 /// ## Parameters
 ///
@@ -440,6 +451,7 @@ fn heading(under: Modifier, level: u32) -> Modifier {
 /// - `side` — more under the actions.
 /// - `below` — the program's own cards, under the presets.
 /// - `beside` — a panel beside the tiles, with the settings of a preset that has some.
+/// - `presets_name` — the one name over all groups of presets.
 #[compost]
 pub fn start_page(
     #[prop(into)] name: String,
@@ -456,7 +468,9 @@ pub fn start_page(
     side: Option<RenderSlot>,
     below: Option<RenderSlot>,
     beside: Option<RenderSlot>,
+    #[prop(into)] presets_name: Option<String>,
 ) {
+    let presets_name = presets_name.unwrap_or_default();
     let query = remember(String::new);
     let typing = remember(|| false);
     let page = remember(FocusRequester::new).get();
@@ -468,10 +482,13 @@ pub fn start_page(
     let fits = move |name: &str| {
         query.with(|asked| asked.is_empty() || match_score(name, asked).is_some())
     };
-    let nothing_there = recent.iter().all(|document| !fits(&document.name));
+    let found = move |document: &RecentDocument| {
+        fits(&document.name) || !document.line.is_empty() && fits(&document.line)
+    };
+    let nothing_there = !recent.iter().any(found);
     let documents_found = move || -> Vec<RecentDocument> {
         (recent.iter())
-            .filter(|document| fits(&document.name))
+            .filter(|document| found(document))
             .cloned()
             .collect()
     };
@@ -544,6 +561,7 @@ pub fn start_page(
             let (name, line, mark) = (name.clone(), line.clone(), mark.clone());
             let (actions, documents, groups) = (actions.clone(), documents.clone(), groups.clone());
             let (recent_name, search) = (recent_name.clone(), search.clone());
+            let presets_name = presets_name.clone();
             row()
                 .modifier(Modifier::new().fill_max_size())
                 .children(move || {
@@ -590,11 +608,13 @@ pub fn start_page(
                         });
                     let (documents, groups) = (documents.clone(), groups.clone());
                     let (recent_name, search) = (recent_name.clone(), search.clone());
+                    let presets_name = presets_name.clone();
                     boxed()
                         .modifier(Modifier::new().weight(1.0).fill_max_height())
                         .children(move || {
                             let (documents, groups) = (documents.clone(), groups.clone());
                             let (recent_name, search) = (recent_name.clone(), search.clone());
+                            let presets_name = presets_name.clone();
                             column()
                                 .modifier(
                                     Modifier::new()
@@ -641,10 +661,17 @@ pub fn start_page(
                                         })
                                         .color(Ditto::colors().on_surface_variant);
                                     }
-                                    for group in &groups {
-                                        key(group.name.clone(), || {
-                                            preset_tiles(group.clone());
-                                        });
+                                    if !presets_name.is_empty() {
+                                        if !groups.is_empty() {
+                                            presets_together(presets_name.clone(), groups.clone());
+                                        }
+                                    } else {
+                                        for group in &groups {
+                                            key(group.name.clone(), || {
+                                                page_heading(group.name.clone());
+                                                preset_tiles(group.clone(), Dp(16.0));
+                                            });
+                                        }
                                     }
                                     if let Some(below) = below {
                                         below.render();
@@ -718,16 +745,44 @@ fn tiles(gap: Dp, content: RenderSlot) {
 }
 
 #[compost]
-fn preset_tiles(group: PresetGroup) {
-    text(group.name)
+fn presets_together(name: String, groups: Vec<PresetGroup>) {
+    page_heading(name);
+    flow_row()
+        .item_spacing(Dp(28.0))
+        .line_spacing(Dp(22.0))
+        .children(move || {
+            for group in &groups {
+                let group = group.clone();
+                key(group.name.clone(), || {
+                    column().item_spacing(Dp(10.0)).children(move || {
+                        if !group.name.is_empty() {
+                            text(group.name.clone())
+                                .modifier(heading(Modifier::new(), 2))
+                                .style(Ditto::types().heading)
+                                .color(Ditto::colors().primary);
+                        }
+                        preset_tiles(group.clone(), Dp(12.0));
+                    });
+                });
+            }
+        });
+}
+
+#[compost]
+fn page_heading(name: String) {
+    text(name)
         .modifier(heading(
             Modifier::new().padding(Padding::new(Dp::ZERO, Dp(32.0), Dp::ZERO, Dp(14.0))),
             2,
         ))
         .style(Ditto::types().headline)
         .color(Ditto::colors().on_surface);
+}
+
+#[compost]
+fn preset_tiles(group: PresetGroup, apart: Dp) {
     let presets = group.presets;
-    tiles(Dp(16.0), move || {
+    tiles(apart, move || {
         for preset in &presets {
             let opens = preset.on_open.clone();
             key(preset.name.clone(), || {
@@ -879,6 +934,7 @@ fn recent_tile(document: RecentDocument) {
                     .ground(colors.card);
                 let opens = shown.on_open.clone();
                 let (name, picture) = (shown.name.clone(), shown.picture.clone());
+                let line = shown.line.clone();
                 column()
                     .modifier(pressable(Modifier::new().width(wide), look, move || {
                         opens.call(())
@@ -898,10 +954,20 @@ fn recent_tile(document: RecentDocument) {
                                     picture.call(());
                                 }
                             });
-                        text(name.clone())
+                        let (name, line) = (name.clone(), line.clone());
+                        column()
                             .modifier(Modifier::new().padding_symmetric(Dp(14.0), Dp(10.0)))
-                            .style(heavy(Ditto::types().body))
-                            .color(colors.on_surface);
+                            .item_spacing(Dp(2.0))
+                            .children(move || {
+                                text(name.clone())
+                                    .style(heavy(Ditto::types().body))
+                                    .color(colors.on_surface);
+                                if !line.is_empty() {
+                                    text(line.clone())
+                                        .style(Ditto::types().caption)
+                                        .color(colors.on_surface_variant);
+                                }
+                            });
                     });
                 if !shown.missing {
                     return;

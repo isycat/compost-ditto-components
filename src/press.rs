@@ -4,7 +4,10 @@ use std::{rc::Rc, time::Duration};
 
 use compost_components::modifier::{ModifierExt as _, Outline};
 use compost_foundation::{
-    modifier::{ClickableArgs, InteractionState, ModifierExt as _, SelectableArgs, ToggleableArgs},
+    modifier::{
+        ClickableArgs, CombinedClickableArgs, InteractionState, ModifierExt as _, SelectableArgs,
+        ToggleableArgs,
+    },
     shape_def::Shape,
 };
 use compost_ui::{
@@ -79,6 +82,7 @@ impl Pressable {
 #[derive(Clone)]
 enum Take {
     Press(Callback),
+    Hold(String, Callback, Callback),
     Choose(bool, Callback),
     Switch(bool, CallbackWith<bool>),
     Own(Rc<Taken>),
@@ -134,6 +138,20 @@ pub(crate) fn pressed(
     })
 }
 
+/// [`pressable`] where a long press does something else, which `holds` names.
+pub(crate) fn holdable(
+    under: Modifier,
+    look: Pressable,
+    holds: String,
+    on_hold: impl Into<Callback>,
+    on_click: impl Into<Callback>,
+) -> Modifier {
+    under.push_build(Pressed {
+        look,
+        take: Take::Hold(holds, on_hold.into(), on_click.into()),
+    })
+}
+
 struct Pressed {
     look: Pressable,
     take: Take,
@@ -166,6 +184,18 @@ impl BuildModifierNode for Pressed {
                 focus_requester: Some(focus),
                 ..ClickableArgs::default()
             }),
+            Take::Hold(holds, on_hold, on_click) => {
+                ground.combined_clickable(CombinedClickableArgs {
+                    on_click: Some(on_click),
+                    on_long_click: Some(on_hold),
+                    enabled,
+                    role,
+                    description: Some(holds),
+                    interaction_state: Some(source),
+                    focus_requester: Some(focus),
+                    ..CombinedClickableArgs::default()
+                })
+            }
             Take::Choose(selected, on_click) => ground.selectable(SelectableArgs {
                 selected,
                 on_click,

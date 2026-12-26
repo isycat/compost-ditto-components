@@ -265,7 +265,7 @@ pub fn read_value(
                 suffix: unit.clone(),
                 quiet: Ditto::colors().on_surface_variant,
                 size: Ditto::types().body.font_size * 0.9,
-                written: unit.is_empty(),
+                written: true,
             };
             let drawn = drawn.filter(&value);
             text(drawn.text().to_owned()).spans(drawn.spans().to_vec());

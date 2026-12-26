@@ -8,7 +8,13 @@ use compost_ui::{
     popup::popup_depth, provide_context,
 };
 
-use crate::{answer_row, drawing::Backdrop, floating_content, icon_button, kit::*, scroll_column};
+use crate::{
+    answer_row,
+    drawing::{Backdrop, Shade},
+    floating_content, icon_button,
+    kit::*,
+    scroll_column,
+};
 
 /// How wide a [`dialog`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,147 +236,151 @@ pub fn dialog_frame(
             } else {
                 rounded(Dp(18.0))
             };
-            let grounded = Modifier::new()
-                .offset(
-                    Dp::from_pixels_f32(by.get().x.round()),
-                    Dp::from_pixels_f32(by.get().y.round()),
-                )
-                .on_layout_size_changed(move |now: PxSize| {
-                    size.set_if_changed(now);
-                })
-                .scale(0.96 + 0.04 * opened.value())
-                .on_key_event(move |event| {
-                    if !event.is_key_down() {
-                        return false;
-                    }
-                    match event.named() {
-                        Some(NamedKey::Enter) => {
-                            if let Some(on_enter) = on_enter {
-                                on_enter.call();
-                            }
+            provide_context(Shade(Ditto::colors().scrim), || {
+                let grounded = Modifier::new()
+                    .offset(
+                        Dp::from_pixels_f32(by.get().x.round()),
+                        Dp::from_pixels_f32(by.get().y.round()),
+                    )
+                    .on_layout_size_changed(move |now: PxSize| {
+                        size.set_if_changed(now);
+                    })
+                    .scale(0.96 + 0.04 * opened.value())
+                    .on_key_event(move |event| {
+                        if !event.is_key_down() {
+                            return false;
                         }
-                        Some(NamedKey::Escape) => on_close.call(),
-                        _ => return false,
-                    }
-                    true
-                })
-                // Tab goes round in it, and a field that lets go of the keyboard leaves it to the dialog.
-                .focus_properties(FocusProperties::new().exit(keys).keeps_focus(true))
-                .focus_traversal_policy(
-                    FocusTraversalPolicy::linear()
-                        .wrap(true)
-                        .tab_navigation(true),
-                )
-                .focus_group(None)
-                .focus_requester(keys)
-                .focus_target()
-                .floating_in(Floating::Dialog, shape);
-            let sized = if touch {
-                grounded.fill_max_width()
-            } else {
-                grounded
-                    .then(modifier.clone())
-                    .size_in(None, Some(Dp(1400.0)), None, None)
-            };
-            boxed().modifier(sized).children(move || {
-                let (title, under) = (title.clone(), under.clone());
-                floating_content(move || {
+                        match event.named() {
+                            Some(NamedKey::Enter) => {
+                                if let Some(on_enter) = on_enter {
+                                    on_enter.call();
+                                }
+                            }
+                            Some(NamedKey::Escape) => on_close.call(),
+                            _ => return false,
+                        }
+                        true
+                    })
+                    // Tab goes round in it, and a field that lets go of the keyboard leaves it to the dialog.
+                    .focus_properties(FocusProperties::new().exit(keys).keeps_focus(true))
+                    .focus_traversal_policy(
+                        FocusTraversalPolicy::linear()
+                            .wrap(true)
+                            .tab_navigation(true),
+                    )
+                    .focus_group(None)
+                    .focus_requester(keys)
+                    .focus_target()
+                    .floating_in(Floating::Dialog, shape);
+                let sized = if touch {
+                    grounded.fill_max_width()
+                } else {
+                    grounded
+                        .then(modifier.clone())
+                        .size_in(None, Some(Dp(1400.0)), None, None)
+                };
+                boxed().modifier(sized).children(move || {
                     let (title, under) = (title.clone(), under.clone());
-                    // With no title, what it holds begins at its top, under the cross.
-                    if title.is_empty() {
-                        boxed().children(move || {
-                            column().children_shared(content);
-                            if closes {
-                                let corner = Modifier::new().align(Alignment::TopEnd);
-                                boxed().modifier(corner.padding_all(Dp(14.0))).children(
-                                    move || {
+                    floating_content(move || {
+                        let (title, under) = (title.clone(), under.clone());
+                        // With no title, what it holds begins at its top, under the cross.
+                        if title.is_empty() {
+                            boxed().children(move || {
+                                column().children_shared(content);
+                                if closes {
+                                    let corner = Modifier::new().align(Alignment::TopEnd);
+                                    boxed().modifier(corner.padding_all(Dp(14.0))).children(
+                                        move || {
+                                            let close = Ditto::words().close();
+                                            icon_button(DittoIcons::CLOSE, close, move || {
+                                                on_close.call()
+                                            });
+                                        },
+                                    );
+                                }
+                            });
+                            return;
+                        }
+                        column().children(move || {
+                            let (title, under) = (title.clone(), under.clone());
+                            let mut head = Modifier::new().fill_max_width().size_in(
+                                None,
+                                None,
+                                Some(Dp(56.0)),
+                                None,
+                            );
+                            if !touch {
+                                head = head.pointer_input_once(move |mut scope| async move {
+                                    detect_drag_gestures(
+                                        &mut scope,
+                                        DragGestureConfig::default(),
+                                        |_| {},
+                                        |_, _, moved| {
+                                            // Its heading stays where it can be taken hold of again.
+                                            let far = |room: Px, size: Px| {
+                                                ((room.to_f32() - size.to_f32()) / 2.0).max(0.0)
+                                            };
+                                            let across = far(room.get().width, size.get().width);
+                                            let down = far(room.get().height, size.get().height);
+                                            by.set(PxPosition::from_f32_xy(
+                                                (by.get().x + moved.x).clamp(-across, across),
+                                                (by.get().y + moved.y).clamp(-down, down),
+                                            ));
+                                        },
+                                        |_, _| {},
+                                        || {},
+                                    )
+                                    .await;
+                                });
+                            }
+                            row()
+                                .modifier(head.padding(Padding::new(
+                                    Dp(24.0),
+                                    Dp(12.0),
+                                    Dp(14.0),
+                                    Dp(8.0),
+                                )))
+                                .item_spacing(Dp(8.0))
+                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                .children(move || {
+                                    let (title, under) = (title.clone(), under.clone());
+                                    if let Some(mark) = mark {
+                                        let beside =
+                                            Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO);
+                                        boxed()
+                                            .modifier(Modifier::new().padding(beside))
+                                            .children_shared(mark);
+                                    }
+                                    column().modifier(Modifier::new().weight(1.0)).children(
+                                        move || {
+                                            text(title.clone())
+                                                .style(Ditto::types().headline)
+                                                .color(Ditto::colors().on_surface)
+                                                .lines(3);
+                                            if !under.is_empty() {
+                                                text(under.clone())
+                                                    .color(Ditto::colors().on_surface_variant);
+                                            }
+                                        },
+                                    );
+                                    if let Some(heading) = heading {
+                                        heading.render();
+                                    }
+                                    if closes {
                                         let close = Ditto::words().close();
                                         icon_button(DittoIcons::CLOSE, close, move || {
                                             on_close.call()
                                         });
-                                    },
-                                );
+                                    }
+                                });
+                            content.render();
+                            if let Some(foot) = foot {
+                                let edges = Padding::new(Dp(24.0), Dp(12.0), Dp(20.0), Dp(20.0));
+                                boxed()
+                                    .modifier(Modifier::new().fill_max_width().padding(edges))
+                                    .children_shared(foot);
                             }
                         });
-                        return;
-                    }
-                    column().children(move || {
-                        let (title, under) = (title.clone(), under.clone());
-                        let mut head = Modifier::new().fill_max_width().size_in(
-                            None,
-                            None,
-                            Some(Dp(56.0)),
-                            None,
-                        );
-                        if !touch {
-                            head = head.pointer_input_once(move |mut scope| async move {
-                                detect_drag_gestures(
-                                    &mut scope,
-                                    DragGestureConfig::default(),
-                                    |_| {},
-                                    |_, _, moved| {
-                                        // Its heading stays where it can be taken hold of again.
-                                        let far = |room: Px, size: Px| {
-                                            ((room.to_f32() - size.to_f32()) / 2.0).max(0.0)
-                                        };
-                                        let across = far(room.get().width, size.get().width);
-                                        let down = far(room.get().height, size.get().height);
-                                        by.set(PxPosition::from_f32_xy(
-                                            (by.get().x + moved.x).clamp(-across, across),
-                                            (by.get().y + moved.y).clamp(-down, down),
-                                        ));
-                                    },
-                                    |_, _| {},
-                                    || {},
-                                )
-                                .await;
-                            });
-                        }
-                        row()
-                            .modifier(head.padding(Padding::new(
-                                Dp(24.0),
-                                Dp(12.0),
-                                Dp(14.0),
-                                Dp(8.0),
-                            )))
-                            .item_spacing(Dp(8.0))
-                            .cross_axis_alignment(CrossAxisAlignment::Center)
-                            .children(move || {
-                                let (title, under) = (title.clone(), under.clone());
-                                if let Some(mark) = mark {
-                                    let beside =
-                                        Padding::new(Dp::ZERO, Dp::ZERO, Dp(4.0), Dp::ZERO);
-                                    boxed()
-                                        .modifier(Modifier::new().padding(beside))
-                                        .children_shared(mark);
-                                }
-                                column().modifier(Modifier::new().weight(1.0)).children(
-                                    move || {
-                                        text(title.clone())
-                                            .style(Ditto::types().headline)
-                                            .color(Ditto::colors().on_surface)
-                                            .lines(3);
-                                        if !under.is_empty() {
-                                            text(under.clone())
-                                                .color(Ditto::colors().on_surface_variant);
-                                        }
-                                    },
-                                );
-                                if let Some(heading) = heading {
-                                    heading.render();
-                                }
-                                if closes {
-                                    let close = Ditto::words().close();
-                                    icon_button(DittoIcons::CLOSE, close, move || on_close.call());
-                                }
-                            });
-                        content.render();
-                        if let Some(foot) = foot {
-                            let edges = Padding::new(Dp(24.0), Dp(12.0), Dp(20.0), Dp(20.0));
-                            boxed()
-                                .modifier(Modifier::new().fill_max_width().padding(edges))
-                                .children_shared(foot);
-                        }
                     });
                 });
             });

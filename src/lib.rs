@@ -8,6 +8,7 @@ mod action_bar;
 mod anchor_picker;
 mod axis_field;
 mod badge;
+mod bottom_bar;
 mod breadcrumbs;
 mod bug_report;
 mod button;
@@ -113,6 +114,7 @@ pub use axis_field::{
     triple_field,
 };
 pub use badge::{Tone, badge, count_badge, state_dot};
+pub use bottom_bar::bottom_bar;
 pub use breadcrumbs::{Crumb, breadcrumbs};
 pub use bug_report::{Attached, Feedback, Said, bug_report};
 pub use button::{Action, ButtonKind, action_row, answer_row, button, page_button, split_button};

@@ -172,7 +172,8 @@ pub fn checkbox(
 
 /// # check_row
 ///
-/// A [`checkbox`] with its name beside it, all of which presses.
+/// A [`checkbox`] with its name beside it, all of which presses. Before the name may stand a dot in the colour of what it
+/// marks, as a layer's.
 ///
 /// ## Parameters
 ///
@@ -181,6 +182,7 @@ pub fn checkbox(
 /// - `on_change` — told what it becomes.
 /// - `modifier` — layout around it.
 /// - `enabled` — whether it can be pressed now.
+/// - `dot` — the colour of the dot before its name.
 #[compost]
 pub fn check_row(
     #[prop(into)] words: String,
@@ -188,6 +190,7 @@ pub fn check_row(
     on_change: CallbackWith<bool>,
     modifier: Option<Modifier>,
     enabled: Option<bool>,
+    dot: Option<Color>,
 ) {
     let pressed = switchable(
         toggled(
@@ -209,6 +212,12 @@ pub fn check_row(
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             tick_box(on);
+            if let Some(dot) = dot {
+                let across = Modifier::new().padding_symmetric(Dp(4.0), Dp::ZERO);
+                boxed().modifier(
+                    (across.size(Dp(8.0), Dp(8.0))).background_with_shape(dot, Shape::CAPSULE),
+                );
+            }
             text(words.clone());
         });
 }

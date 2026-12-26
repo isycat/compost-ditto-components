@@ -42,6 +42,10 @@ pub(super) fn samples() -> Vec<Sample> {
                         .busy(true);
                 });
                 page_button("Export", nothing).icon(DittoIcons::DOWNLOAD);
+                button("Cut", nothing).keys(words(&["C"])).picture(|| {
+                    let line = Modifier::new().width(Dp(18.0)).height(Dp(2.0));
+                    boxed().modifier(line.background(Ditto::colors().error));
+                });
             });
         }),
         Sample::new("IconButton", 76, || {
@@ -173,6 +177,7 @@ pub(super) fn samples() -> Vec<Sample> {
                 check_row("3 of 5", Marked::Mixed, heard);
                 check_row("Outline", true, heard);
                 check_row("Bore", false, heard);
+                check_row("Cut", true, heard).dot(Ditto::colors().error);
             });
         }),
         Sample::new("ModeSelector", 80, || {

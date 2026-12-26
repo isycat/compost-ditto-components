@@ -6,7 +6,7 @@ Every part is the same part `compose-lib-ditto` has for Compose: the same names,
 part misbehaves, the fault is most likely Compost's, and is mended there.
 
 This version follows compose-lib commit
-[`65e28c9`](https://github.com/isycat/compose-lib/commit/65e28c9), with the code editor, the press pad and the time ruler
+[`82bb01f`](https://github.com/isycat/compose-lib/commit/82bb01f), with the code editor, the press pad and the time ruler
 of [`979d545`](https://github.com/isycat/compose-lib/commit/979d545). `DITTO_PICTURES=<directory> cargo test gallery`
 draws every part as compose-lib's `GalleryTest` does, to compare the two.
 

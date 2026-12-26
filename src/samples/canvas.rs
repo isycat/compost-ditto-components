@@ -294,7 +294,7 @@ pub(super) fn samples() -> Vec<Sample> {
             boxed()
                 .modifier(Modifier::new().size(Dp(680.0), Dp(300.0)))
                 .children(|| {
-                    let origin = PxPosition::from_f32_xy(60.0, 60.0);
+                    let origin = PxPosition::from_f32_xy(120.0, 60.0);
                     let chosen = FloatRect {
                         x: 20.0,
                         y: 5.0,

@@ -18,7 +18,6 @@ use crate::{
 };
 
 const HANDLE: f64 = 4.0;
-const SMALL_HANDLE: f64 = 16.0;
 
 /// `value` without the last digits a sum of steps leaves.
 fn plain(value: f64) -> f64 {
@@ -43,7 +42,7 @@ fn plain(value: f64) -> f64 {
 /// - `stops` — pull it in from near by.
 /// - `from` — where the fill starts, for a setting with a middle.
 /// - `enabled` — whether it can be moved.
-/// - `small` — its size in a popover.
+/// - `small` — makes its row as high as a panel's or a popover's others, which the handle passes a little above and below.
 #[compost]
 pub fn slider(
     value: f64,
@@ -67,12 +66,13 @@ pub fn slider(
     let small = small.unwrap_or(false);
     let held = remember(|| None::<f64>);
     let shown = held.get().unwrap_or(value).clamp(min, max);
-    let handle = if small { SMALL_HANDLE } else { HANDLE };
     let focus = remember(FocusRequester::new).get();
     let mut track = focus_ring(
-        Modifier::new()
-            .weight(1.0)
-            .height(Dp(if small { 20.0 } else { 44.0 })),
+        Modifier::new().weight(1.0).height(if small {
+            Ditto::sizes().control
+        } else {
+            Dp(44.0)
+        }),
         rounded(Dp(8.0)),
         focus,
     )
@@ -88,7 +88,6 @@ pub fn slider(
         let slide = Slide {
             limits,
             step,
-            handle: Dp(handle),
             held,
             now: latest(value),
             set: on_set,
@@ -131,7 +130,7 @@ pub fn slider(
         .alpha(if enabled { 1.0 } else { OFF });
     row()
         .modifier(dimmed)
-        .item_spacing(Dp(24.0))
+        .item_spacing(Dp(8.0))
         .cross_axis_alignment(CrossAxisAlignment::Center)
         .children(move || {
             let share = |of: f64| ((of - min) / (max - min)).clamp(0.0, 1.0) as f32;
@@ -139,12 +138,16 @@ pub fn slider(
             let colors = Ditto::colors();
             canvas(move |scope: DrawScope| {
                 let on = colors.primary;
-                draw_track(&scope, [at, start], small, on, colors.track);
+                draw_track(&scope, [at, start], on, colors.track);
             })
             .modifier(track.clone());
             text(reading.clone())
                 .modifier(Modifier::new().width(Dp(if small { 44.0 } else { 56.0 })))
-                .style(Ditto::types().page)
+                .style(if small {
+                    Ditto::types().body
+                } else {
+                    Ditto::types().page
+                })
                 .align(TextAlign::Start);
         });
 }
@@ -158,7 +161,6 @@ struct Stops(Vec<f64>);
 struct Slide {
     limits: Limits,
     step: f64,
-    handle: Dp,
     held: State<Option<f64>>,
     now: Latest<f64>,
     set: CallbackWith<f64>,
@@ -182,7 +184,7 @@ impl Slide {
         let Some(mut down) = scope.await_first_down(pass, left, wanted).await else {
             return;
         };
-        let handle = self.handle.to_pixels_f32();
+        let handle = Dp(HANDLE).to_pixels_f32();
         let room = down.size.width.to_f32() - handle;
         let first = self.now.get();
         let mut at = None;
@@ -225,25 +227,12 @@ impl Slide {
     }
 }
 
-fn draw_track(scope: &DrawScope, [at, from]: [f32; 2], small: bool, on: Color, off: Color) {
-    let handle = Dp(if small { SMALL_HANDLE } else { HANDLE }).to_pixels_f32();
+fn draw_track(scope: &DrawScope, [at, from]: [f32; 2], on: Color, off: Color) {
+    let handle = Dp(HANDLE).to_pixels_f32();
     let middle = scope.height / 2.0;
     let place = |share: f32| handle / 2.0 + (scope.width - handle) * share;
     let x = place(at);
     let start = if from <= 0.0 { 0.0 } else { place(from) };
-    if small {
-        let height = Dp(6.0).to_pixels_f32();
-        let top = middle - height / 2.0;
-        scope.draw_round_rect([0.0, top], [scope.width, height], height / 2.0, off);
-        scope.draw_round_rect(
-            [start.min(x), top],
-            [(x - start).abs(), height],
-            height / 2.0,
-            on,
-        );
-        scope.draw_circle([x, middle], handle / 2.0, on);
-        return;
-    }
     let height = Dp(16.0).to_pixels_f32();
     let clear = Dp(5.0).to_pixels_f32() + handle / 2.0;
     let piece = |left: f32, right: f32, color: Color| {

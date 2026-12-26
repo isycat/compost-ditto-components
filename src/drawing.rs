@@ -289,6 +289,7 @@ impl DittoModifier for Modifier {
         let filled = if blurred {
             clipped
                 .kept_backdrop_blur(Dp(24.0), shape)
+                .background(Shade::current())
                 .background(colors.dialog)
         } else {
             clipped.background(colors.glass)
@@ -328,6 +329,16 @@ impl Backdrop {
     /// Whether what is called here is in what is kept: a dialog there cannot blur it, being part of it.
     fn holds_this(self) -> bool {
         self.within.is_some_and(|depth| popup_depth() <= depth)
+    }
+}
+
+/// What shades the window under a dialog: it lies on what the dialog blurs, and so dims that too.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Shade(pub(crate) Color);
+
+impl Shade {
+    fn current() -> Color {
+        compost_ui::use_context::<Self>().map_or(Color::TRANSPARENT, |shade| shade.get().0)
     }
 }
 

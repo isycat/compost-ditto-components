@@ -294,6 +294,12 @@ pub trait DittoWords {
     fn new_tab(&self) -> String {
         "New tab".into()
     }
+    fn open_documents(&self) -> String {
+        "Open documents".into()
+    }
+    fn new_document(&self) -> String {
+        "New".into()
+    }
     fn close_others(&self) -> String {
         "Close others".into()
     }

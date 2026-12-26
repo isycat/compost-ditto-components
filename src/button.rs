@@ -7,7 +7,8 @@ use compost_ui::{
 };
 
 use crate::{
-    Along, Handler, MenuEntry, icon_button, kit::*, loading_mark, menu, theme::SEMI_BOLD, tooltip,
+    Along, Handler, MenuEntry, icon_button, keycaps, kit::*, loading_mark, menu, theme::SEMI_BOLD,
+    tooltip,
 };
 
 /// How a button stands out. A place has one [`Main`](Self::Main).
@@ -81,7 +82,8 @@ pub(crate) fn settle() -> AnimationSpec {
 ///
 /// Something that happens when pressed, named by its verb and as wide as its words.
 ///
-/// While its work runs it keeps its width and turns the loading mark; pressing it then asks to stop.
+/// While its work runs it keeps its width and turns the loading mark; pressing it then asks to stop. Where the icon alone
+/// wouldn't tell, it takes a picture in its place, and it shows the keys that press it where they are what is worked with.
 ///
 /// ## Parameters
 ///
@@ -93,6 +95,8 @@ pub(crate) fn settle() -> AnimationSpec {
 /// - `enabled` — whether it can be pressed now.
 /// - `busy` — its work runs.
 /// - `tip` — says why, where it cannot be pressed.
+/// - `keys` — what presses it from the keys.
+/// - `picture` — stands in the icon's place, as a sample of the line it makes.
 #[compost]
 pub fn button(
     #[prop(into)] words: String,
@@ -103,6 +107,8 @@ pub fn button(
     enabled: Option<bool>,
     busy: Option<bool>,
     #[prop(into)] tip: Option<String>,
+    keys: Option<Vec<String>>,
+    picture: Option<RenderSlot>,
 ) {
     sized_button(
         Label {
@@ -116,7 +122,9 @@ pub fn button(
         modifier.unwrap_or_default(),
         enabled.unwrap_or(true),
         tip.unwrap_or_default(),
-    );
+    )
+    .keys_optional(keys)
+    .picture_optional(picture);
 }
 
 /// # page_button
@@ -168,7 +176,15 @@ pub(crate) struct Label {
 }
 
 #[compost]
-fn sized_button(label: Label, on_click: Callback, modifier: Modifier, enabled: bool, tip: String) {
+fn sized_button(
+    label: Label,
+    on_click: Callback,
+    modifier: Modifier,
+    enabled: bool,
+    tip: String,
+    keys: Option<Vec<String>>,
+    picture: Option<RenderSlot>,
+) {
     tooltip(tip, move || {
         button_face(label.clone(), move |face: Face| {
             let look = Pressable::new(face.shape)
@@ -176,7 +192,9 @@ fn sized_button(label: Label, on_click: Callback, modifier: Modifier, enabled: b
                 .source(face.source)
                 .ground(face.ground);
             pressable(face.under, look, on_click)
-        });
+        })
+        .keys_optional(keys.clone())
+        .picture_optional(picture);
     })
     .modifier(modifier);
 }
@@ -191,7 +209,13 @@ pub(crate) struct Face {
 
 /// A button as it is drawn, `press` making it one.
 #[compost]
-pub(crate) fn button_face(label: Label, press: CallbackWith<Face, Modifier>) {
+pub(crate) fn button_face(
+    label: Label,
+    press: CallbackWith<Face, Modifier>,
+    keys: Option<Vec<String>>,
+    picture: Option<RenderSlot>,
+) {
+    let keys = keys.unwrap_or_default();
     let source = remember(InteractionState::new);
     let kind = label.kind;
     let large = label.large;
@@ -228,7 +252,26 @@ pub(crate) fn button_face(label: Label, press: CallbackWith<Face, Modifier>) {
         )
         .alignment(Alignment::Center)
         .children(move || {
-            button_label(label.clone());
+            if keys.is_empty() && picture.is_none() {
+                button_label(label.clone());
+                return;
+            }
+            let (mut label, keys) = (label.clone(), keys.clone());
+            if picture.is_some() {
+                label.icon = None;
+            }
+            row()
+                .item_spacing(Dp(6.0))
+                .cross_axis_alignment(CrossAxisAlignment::Center)
+                .children(move || {
+                    if let Some(picture) = picture {
+                        picture.render();
+                    }
+                    button_label(label.clone());
+                    if !keys.is_empty() && !Ditto::touch() {
+                        keycaps(keys.clone());
+                    }
+                });
         });
 }
 

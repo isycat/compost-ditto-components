@@ -7,9 +7,10 @@ use compost_ui::{
 };
 
 use crate::{
-    BarPlace, Crumb, Diagrams, DittoIcons, DocumentTab, History, NavPlace, Preset, PresetGroup,
-    RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, TabPlaces, TabSet,
-    TitleWindow, Tool, action_bar, breadcrumbs, button, field, first_run,
+    BarPlace, Crumb, Diagrams, DittoIcons, DocumentTab, History, MenuItem, NavPlace, Preset,
+    PresetGroup, RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, TabPlaces,
+    TabSet, TitleWindow, Tool, action_bar, bottom_bar, breadcrumbs, button, ditto_theme, field,
+    first_run,
     kit::*,
     nav_pages, preferences,
     room::{Heard, Room, notes},
@@ -546,6 +547,90 @@ fn typing_on_the_start_page_filters_and_enter_opens() {
     assert!(!room.says("Flange"));
     room.key(NamedKey::Enter);
     assert_eq!(*heard.borrow(), ["Hinge pin"]);
+}
+
+#[test]
+fn a_narrow_window_lists_its_documents_under_the_name_of_the_one_in_front() {
+    let (heard, says) = notes();
+    let mut room = Room::sized(390, 600, move || {
+        let says: Says = Rc::new(says.clone());
+        ditto_theme(move || {
+            let says = says.clone();
+            narrow(says);
+        })
+        .touch(true)
+        .reduce_motion(true);
+    });
+    assert!(!room.says("ditto"));
+    room.click_on("Open documents");
+    room.click_on("Close Hinge");
+    assert!(!room.says("Close Hinge"));
+    room.click_on("New");
+    assert!(!room.says("Close Gearbox"));
+    room.click_on("Menu");
+    room.click_on("Start");
+    room.click_on("Undo Fillet");
+    let undo = room.middle("Undo Fillet");
+    room.finger_down(undo);
+    room.wait(600);
+    room.finger_up();
+    room.click_on("Extrude");
+    assert_eq!(*heard.borrow(), ["new", "home", "undo 1", "undo 2"]);
+}
+
+#[compost]
+fn narrow(says: Rc<dyn Fn(String)>) {
+    let open = remember(|| vec!["Gearbox", "Hinge"]);
+    let hears = move |word: &'static str| {
+        let says = says.clone();
+        move || says(word.to_owned())
+    };
+    let steps = ["Fillet", "Extrude", "Sketch"].map(str::to_owned).to_vec();
+    column()
+        .modifier(Modifier::new().fill_max_size())
+        .children(move || {
+            let tabs = (open.get().into_iter())
+                .map(|name| {
+                    DocumentTab::new(name, name, DittoIcons::VIEW_IN_AR)
+                        .on_close(move || open.with_mut(|open| open.retain(|one| *one != name)))
+                })
+                .collect();
+            let set = TabSet::new(tabs, Some("Gearbox"), |_| {}).on_add(hears("new"));
+            title_bar("ditto")
+                .menu(|| vec![MenuItem::new("Save", || {}).into()])
+                .on_home(hears("home"))
+                .on_search(|| {})
+                .tabs(set);
+            spacer().modifier(Modifier::new().weight(1.0));
+            let undone = hears.clone();
+            let on_undo = move |steps: usize| match steps {
+                1 => undone("undo 1")(),
+                2 => undone("undo 2")(),
+                _ => undone("undo more")(),
+            };
+            bottom_bar().history(History::new(steps.clone(), Vec::new(), on_undo, |_| {}));
+        });
+}
+
+#[test]
+fn groups_of_presets_stand_side_by_side_under_one_name() {
+    let group = |(name, presets): (&str, &[&str])| PresetGroup {
+        name: name.to_owned(),
+        presets: (presets.iter())
+            .map(|&preset| Preset::new(preset, Diagrams::page(), || {}))
+            .collect(),
+    };
+    let groups = [
+        ("Pages", ["Page"].as_slice()),
+        ("Labels", &["Address labels", "Stickers"]),
+    ];
+    let (room, _) = shown(move |_| {
+        let groups = groups.map(group).to_vec();
+        start_page("ditto", "", DittoIcons::HOME, vec![], vec![], groups)
+            .presets_name("New from a preset");
+    });
+    assert!(room.says("New from a preset"));
+    assert_eq!(room.bounds("Pages").y0, room.bounds("Labels").y0);
 }
 
 #[test]

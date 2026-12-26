@@ -13,8 +13,8 @@ use compost_ui::{
 };
 
 use crate::{
-    DittoColors, Escapes, Key, Measure, MenuItem, carry::carries, context_menu, handles::point,
-    kit::*, on_model_field, theme::SEMI_BOLD, written_number,
+    DittoColors, Escapes, Key, Measure, MenuItem, carry::carries, context_menu, kit::*,
+    on_model_field, theme::SEMI_BOLD, written_number,
 };
 
 /// A line across the page at a place of a ruler.
@@ -59,8 +59,9 @@ impl PartialEq for dyn GuideActions {
 
 /// # rulers
 ///
-/// Rulers along the top and the left of a page's view, straight on it with no ground of their own. They measure in units
-/// of `per_unit` pixels from 0,0 at `origin`, a place of the view, so that they move with the page.
+/// Rulers along the top of a page's view and beside the page's left edge, straight on it with no ground of their own. They
+/// measure in units of `per_unit` pixels from 0,0 at `origin`, a place of the view and the page's own corner, so that they
+/// move with the page. Where the page's left edge is out of sight that ruler stays at the view's.
 ///
 /// They lie over the whole view, and take presses only on themselves and on their `guides`.
 ///
@@ -77,7 +78,8 @@ impl PartialEq for dyn GuideActions {
 /// - `units` — what a right press offers to measure in.
 /// - `on_unit` — takes the unit pressed there.
 /// - `clear` — what panels take of the view: they stop there.
-/// - `depth` — from 18, where the numbers stand beside the ticks, to 36, which it is unless said otherwise.
+/// - `depth` — how deep the top one is: from 18, where the numbers stand beside the ticks, to 36, which it is unless said
+///   otherwise.
 #[compost]
 pub fn rulers(
     origin: PxPosition,
@@ -107,10 +109,20 @@ pub fn rulers(
         let inset = PxPosition::from_f32_xy(clear.left.to_pixels_f32(), clear.top.to_pixels_f32());
         let most = |axis: AxisConstraint| axis.max.unwrap_or(axis.min).to_f32();
         let room = [most(constraints.width), most(constraints.height)];
+        let wide = BESIDE.to_px().to_f32();
+        let edge = origin.x - inset.x;
+        // Its ticks end so far from the page, or it stays at the edge of the view.
+        let left = if edge < 0.0 || edge > room[0] {
+            0.0
+        } else {
+            (edge - Dp(16.0).to_pixels_f32() - wide).round().max(0.0)
+        };
         let scale = Scale {
             origin: origin - inset,
             per_unit,
             depth: depth.to_pixels_f32(),
+            left,
+            wide,
         };
         lines(guides.clone(), scale).carried_optional(carried.get());
         if let Some(on_guides) = &on_guides {
@@ -132,15 +144,13 @@ pub fn rulers(
         }
         for across in [true, false] {
             let stands = if across {
-                Modifier::new()
-                    .padding(Padding::new(depth, Dp::ZERO, Dp::ZERO, Dp::ZERO))
-                    .fill_max_width()
-                    .height(depth)
+                Modifier::new().fill_max_width().height(depth)
             } else {
                 Modifier::new()
+                    .offset(Dp::from_pixels_f32(left), Dp::ZERO)
                     .padding(Padding::new(Dp::ZERO, depth, Dp::ZERO, Dp::ZERO))
                     .fill_max_height()
-                    .width(depth)
+                    .width(BESIDE)
             };
             let (units, on_guides) = (units.clone(), on_guides.clone());
             // A guide dragged down out of the top one lies level; one out of the left one is upright.
@@ -166,13 +176,13 @@ pub fn rulers(
         }
         let open = (guides.iter()).find(|guide| typed.with(|key| key.as_ref() == Some(&guide.key)));
         if let (Some(open), Some(on_guides)) = (open.cloned(), on_guides.clone()) {
-            let at = Dp::from_pixels_f32(scale.pixel(open.upright, open.at).round());
-            let (beside, along) = (at + Dp(24.0), depth + Dp(24.0));
+            let at = scale.pixel(open.upright, open.at).round();
             let (x, y) = if open.upright {
-                (beside, along)
+                (at, scale.depth.round())
             } else {
-                (along, beside)
+                (left + wide, at)
             };
+            let [x, y] = [x, y].map(|edge| Dp::from_pixels_f32(edge) + Dp(24.0));
             let unit = unit.clone();
             boxed()
                 .modifier(Modifier::new().offset(x, y))
@@ -201,27 +211,32 @@ struct CarriedGuide {
     guide: Option<Guide>,
 }
 
-/// Where the page is under the rulers.
+/// How wide the ruler beside the page is: its longest ticks, and before them its numbers.
+const BESIDE: Dp = Dp(56.0);
+
+/// Where the page is under the rulers: the top one `depth` deep, the other `wide` from `left` on.
 #[derive(Clone, Copy, PartialEq)]
 struct Scale {
     origin: PxPosition,
     per_unit: f32,
     depth: f32,
+    left: f32,
+    wide: f32,
 }
 
 impl Scale {
-    fn start(self, across: bool) -> f32 {
+    fn zero(self, across: bool) -> f32 {
         if across { self.origin.x } else { self.origin.y }
     }
 
     fn pixel(self, across: bool, value: f64) -> f32 {
-        self.start(across) + (value * f64::from(self.per_unit)) as f32
+        self.zero(across) + (value * f64::from(self.per_unit)) as f32
     }
 
     /// The value under `at`, to the finest round step that a pixel can tell.
     fn value(self, across: bool, at: PxPosition) -> f64 {
         let step = number_step(self.per_unit, 1.0);
-        let along = if across { at.x } else { at.y } - self.start(across);
+        let along = if across { at.x } else { at.y } - self.zero(across);
         let steps = (f64::from(along / self.per_unit) / step + 0.5).floor();
         // Divided rather than multiplied by a fraction, so that 0.3 is no 0.30000000000000004.
         if step >= 1.0 {
@@ -231,8 +246,22 @@ impl Scale {
         }
     }
 
+    /// Whether a guide dropped `at` is back in its ruler, or past it.
     fn on_ruler(self, across: bool, at: PxPosition) -> bool {
-        (if across { at.x } else { at.y }) < self.depth
+        if across {
+            at.x < self.left + self.wide
+        } else {
+            at.y < self.depth
+        }
+    }
+
+    /// Where the guides begin that run along the other way.
+    fn start(self, upright: bool) -> f32 {
+        if upright {
+            self.depth
+        } else {
+            self.left + self.wide
+        }
     }
 }
 
@@ -244,9 +273,9 @@ fn lines(guides: Vec<Guide>, carried: Option<CarriedGuide>, scale: Scale) {
             let on = at.floor() + 0.5;
             let [wide, tall] = [scope.width, scope.height];
             let (from, to) = if upright {
-                ([on, scale.depth], [on, tall])
+                ([on, scale.start(true)], [on, tall])
             } else {
-                ([scale.depth, on], [wide, on])
+                ([scale.start(false), on], [wide, on])
             };
             scope.draw_line(from, to, CanvasPaint::stroke(color, 1.0));
         };
@@ -279,7 +308,7 @@ fn guide_grip(
     let now = latest((guide.clone(), scale));
     let half = Dp(3.5).to_pixels_f32();
     let at = Dp::from_pixels_f32((scale.pixel(guide.upright, guide.at) - half).round());
-    let start = Dp::from_pixels_f32(scale.depth.round());
+    let start = Dp::from_pixels_f32(scale.start(guide.upright).round());
     let stands = if guide.upright {
         Modifier::new()
             .offset(at, start)
@@ -359,7 +388,7 @@ fn ruler(
         (f64::from(from), f64::from(from + wide))
     });
     let stands = Modifier::new().fill_max_size();
-    // Its own start is the other ruler's depth into the view.
+    // The one beside the page starts so far into the view.
     let stands = if on_guides.is_none() {
         stands
     } else {
@@ -367,9 +396,13 @@ fn ruler(
             let end = Rc::new(std::cell::Cell::new(PxPosition::ZERO));
             let to = end.clone();
             let on_move = move |by: PxPosition, press: PxPosition| {
-                let depth = seen.get().depth;
-                let start = if across { [depth, 0.0] } else { [0.0, depth] };
-                to.set(press + by + PxPosition::from_f32_xy(start[0], start[1]));
+                let seen = seen.get();
+                let start = if across {
+                    PxPosition::ZERO
+                } else {
+                    PxPosition::from_f32_xy(seen.left, seen.depth)
+                };
+                to.set(press + by + start);
                 on_carry.call(Some(CarriedGuide {
                     upright: !across,
                     at: to.get(),
@@ -418,26 +451,19 @@ fn ruler(
                 .clip_to_bounds()
                 .draw_behind(move |scope: DrawScope| {
                     let at = pointer.call(());
-                    marks.draw(&turned_along(&scope, across, scale.depth), &colors, at);
+                    marks.draw(&scope, &colors, at);
                 }),
         );
     })
     .modifier(modifier);
 }
 
-/// Draws a ruler as the top one is, from its own start; the left one is that one turned to read upwards.
-fn turned_along(scope: &DrawScope, across: bool, depth: f32) -> DrawScope {
-    if across {
-        scope.clone()
-    } else {
-        scope.rotated(-90.0, [depth / 2.0, depth / 2.0])
-    }
-}
-
-/// A ruler's ticks and numbers, along x: turned, the left one runs backwards, from 0 to minus its length.
+/// A ruler's ticks and numbers, which stand upright on both.
 struct Marks {
     across: bool,
     scale: Scale,
+    /// How far into the view it begins.
+    from: f32,
     ends: Option<(f64, f64)>,
     small: bool,
     step: f64,
@@ -475,18 +501,20 @@ impl Marks {
                 (at, measurer.measure_style(&words, strong))
             })
             .collect();
-        let start = scale.start(across);
-        let ticks = |at: f32| f64::from((at - start) / scale.per_unit) / step * parts as f64;
+        let zero = scale.zero(across);
+        let from = if across { 0.0 } else { scale.depth };
+        let ticks = |at: f32| f64::from((at - zero) / scale.per_unit) / step * parts as f64;
         let mut marks = Self {
             across,
             scale,
+            from,
             ends,
             small: scale.depth < Dp(30.0).to_pixels_f32(),
             step,
             parts,
             pill: Dp(36.0).to_pixels_f32(),
             pills,
-            first: ticks(scale.depth).floor() as i64,
+            first: ticks(from).floor() as i64,
             last: ticks(length).ceil() as i64,
             numbers: Vec::new(),
         };
@@ -500,74 +528,91 @@ impl Marks {
             // One that would touch a pill is left out.
             .filter(|(value, text)| {
                 !marks.pills.iter().any(|(at, _)| {
-                    let apart = (marks.x(*at) - marks.x(*value)).abs();
-                    !marks.small && apart < (marks.pill + width(text)) / 2.0 + 4.0
+                    let apart = (marks.along(*at) - marks.along(*value)).abs();
+                    let least = if across {
+                        (marks.pill + width(text)) / 2.0 + 4.0
+                    } else {
+                        Dp(18.0).to_pixels_f32() / 2.0 + height(text) / 2.0
+                    };
+                    !marks.small && apart < least
                 })
             })
             .collect();
         marks
     }
 
-    fn x(&self, value: f64) -> f32 {
-        let (at, depth) = (self.scale.pixel(self.across, value), self.scale.depth);
-        if self.across {
-            at - depth
-        } else {
-            depth - (at - depth)
-        }
+    fn along(&self, value: f64) -> f32 {
+        self.scale.pixel(self.across, value) - self.from
     }
 
     fn draw(&self, scope: &DrawScope, colors: &DittoColors, pointer: Option<PxPosition>) {
         let px = |dp: f64| Dp(dp).to_pixels_f32();
-        let foot = self.scale.depth - px(2.0);
+        let across = self.across;
+        // Where the ticks end, and beside the page where they begin.
+        let foot = if across {
+            self.scale.depth - px(2.0)
+        } else {
+            self.scale.wide
+        };
+        let head = foot - px(12.0);
         let middle = px(11.0);
+        // A place along the ruler and one toward the page, as a place of the drawing.
+        let place = |along: f32, toward: f32| {
+            if across {
+                [along, toward]
+            } else {
+                [toward, along]
+            }
+        };
         if let Some((from, to)) = self.ends {
-            let (a, b) = (self.x(from), self.x(to));
+            let (a, b) = (self.along(from), self.along(to));
             scope.draw_rect(
-                [a.min(b), foot - px(10.0)],
-                [(b - a).abs(), px(10.0)],
+                place(a.min(b), foot - px(10.0)),
+                place((b - a).abs(), px(10.0)),
                 colors.primary.with_alpha(0.28),
             );
         }
         for tick in self.first..=self.last {
-            let on = self.x(tick as f64 * self.step / self.parts as f64).floor() + 0.5;
+            let on = (self.along(tick as f64 * self.step / self.parts as f64)).floor() + 0.5;
             let tall = px(if tick % self.parts == 0 { 12.0 } else { 6.0 });
             let line = CanvasPaint::stroke(colors.outline, 1.0);
-            scope.draw_line([on, foot - tall], [on, foot], line);
+            scope.draw_line(place(on, foot - tall), place(on, foot), line);
         }
         for (value, text) in &self.numbers {
-            let at = if self.small {
-                [self.x(*value) + px(3.0), 0.0]
+            let along = self.along(*value);
+            let at = if !across {
+                [head - px(6.0) - width(text), along - height(text) / 2.0]
+            } else if self.small {
+                [along + px(3.0), 0.0]
             } else {
-                [
-                    self.x(*value) - width(text) / 2.0,
-                    middle - height(text) / 2.0,
-                ]
+                [along - width(text) / 2.0, middle - height(text) / 2.0]
             };
             scope.draw_text(text, at, colors.on_surface_variant);
         }
         if !self.small {
             for (value, text) in &self.pills {
-                let left = self.x(*value) - self.pill / 2.0;
+                let along = self.along(*value);
                 let wide = self.pill.max(width(text) + px(12.0));
-                let (at, size) = ([left, middle - px(9.0)], [wide, px(18.0)]);
-                scope.draw_round_rect(at, size, px(9.0), colors.primary);
-                let at = [
-                    left + (wide - width(text)) / 2.0,
-                    middle - height(text) / 2.0,
-                ];
+                let high = px(18.0);
+                let [x, y] = if across {
+                    [along - self.pill / 2.0 + wide / 2.0, middle]
+                } else {
+                    [head - px(2.0) - wide / 2.0, along]
+                };
+                let corner = [x - wide / 2.0, y - high / 2.0];
+                scope.draw_round_rect(corner, [wide, high], high / 2.0, colors.primary);
+                let at = [x - width(text) / 2.0, y - height(text) / 2.0];
                 scope.draw_text(text, at, colors.on_primary);
             }
         }
         if let Some(pointer) = pointer {
-            let depth = self.scale.depth;
-            let on = if self.across {
-                pointer.x - depth
+            let on = if across {
+                pointer.x
             } else {
-                depth - (pointer.y - depth)
+                pointer.y - self.from
             };
             let line = CanvasPaint::stroke(colors.primary, 1.0);
-            scope.draw_line(point(PxPosition::from_f32_xy(on, 0.0)), [on, foot], line);
+            scope.draw_line(place(on, 0.0), place(on, foot), line);
         }
     }
 }

@@ -12,12 +12,14 @@ use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestur
 use compost_ui::{
     PxPosition,
     modifier::FocusModifierExt as _,
+    provide_context,
     winit::keyboard::{KeyCode, PhysicalKey},
     with_frame_time,
 };
 
 use crate::{
     Handler, PointerMoves,
+    drawing::Shade,
     field::{found, marked, match_score},
     floating_content, keycap,
     kit::*,
@@ -394,14 +396,16 @@ pub fn quick_search_by(
             let taken = Modifier::new().pointer_input_once(|mut scope| async move {
                 detect_double_tap_gestures(&mut scope, TapHandlers::default()).await;
             });
-            quick_search_box(move |query| find.call(query), on_close, placeholder.clone())
-                .modifier(taken)
-                .quick(quick.clone())
-                .used_optional(used)
-                .state(state.clone())
-                .nothing(move |query| nothing.call(query))
-                .tag_optional(tag.clone())
-                .on_preview_key_optional(on_preview_key);
+            provide_context(Shade(shade), || {
+                quick_search_box(move |query| find.call(query), on_close, placeholder.clone())
+                    .modifier(taken)
+                    .quick(quick.clone())
+                    .used_optional(used)
+                    .state(state.clone())
+                    .nothing(move |query| nothing.call(query))
+                    .tag_optional(tag.clone())
+                    .on_preview_key_optional(on_preview_key);
+            });
         });
 }
 

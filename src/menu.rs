@@ -26,9 +26,10 @@ use compost_ui::{
 };
 
 use crate::{
-    Along, Handler, Side,
+    Along, Handler, IconSize, Side,
+    bottom_bar::unsaved_dot,
     carry::TOUCH_SLOP,
-    floating_content,
+    floating_content, icon_button,
     kit::*,
     layers::layer,
     place::{Beside, within},
@@ -133,6 +134,9 @@ pub struct MenuItem {
     pub font: Option<&'static str>,
     /// Does it.
     pub on_click: Handler,
+    /// Closes what the row stands for, by a cross at its end that leaves the menu open.
+    pub(crate) on_close: Option<Handler>,
+    pub(crate) unsaved: bool,
 }
 
 impl MenuItem {
@@ -154,6 +158,8 @@ impl MenuItem {
             about: String::new(),
             font: None,
             on_click: Handler::new(move |()| on_click()),
+            on_close: None,
+            unsaved: false,
         }
     }
 
@@ -1445,6 +1451,15 @@ fn menu_row_face(
             }
             if item.submenu.is_some() {
                 icon(DittoIcons::ARROW_RIGHT).size(Dp(18.0)).tint(quiet);
+            }
+            if item.unsaved {
+                unsaved_dot(ink);
+            }
+            if let Some(on_close) = item.on_close.clone() {
+                let says = Ditto::words().close_named(&item.words);
+                icon_button(DittoIcons::CLOSE, says, move || on_close.call(()))
+                    .size(IconSize::Small)
+                    .tint(quiet);
             }
         });
 }

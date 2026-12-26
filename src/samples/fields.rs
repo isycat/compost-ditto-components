@@ -187,15 +187,21 @@ pub(super) fn samples() -> Vec<Sample> {
             })
             .gap(16.0);
         }),
-        Sample::new("Slider", 84, || {
-            line(|| {
-                text("Brightness")
-                    .modifier(Modifier::new().width(Dp(80.0)))
-                    .style(Ditto::types().page);
-                slider(70.0, heard, Limits::new(0.0, 100.0), "Brightness", "70%")
-                    .modifier(Modifier::new().width(Dp(420.0)));
-            })
-            .gap(24.0);
+        Sample::new("Slider", 150, || {
+            column().item_spacing(Dp(20.0)).children(|| {
+                let limits = Limits::new(0.0, 100.0);
+                line(move || {
+                    text("Brightness")
+                        .modifier(Modifier::new().width(Dp(80.0)))
+                        .style(Ditto::types().page);
+                    slider(70.0, heard, limits, "Brightness", "70%")
+                        .modifier(Modifier::new().width(Dp(420.0)));
+                })
+                .gap(24.0);
+                ground(268.0, move || {
+                    slider(72.0, heard, limits, "Fold", "72%").small(true);
+                });
+            });
         }),
         Sample::new("SelectField", 270, || {
             row().item_spacing(Dp(28.0)).children(|| {

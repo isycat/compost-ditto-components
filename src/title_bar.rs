@@ -17,6 +17,7 @@ use compost_ui::{
 
 use crate::{
     Handler, IconSize, MenuEntry, MenuItem, TabSet,
+    bottom_bar::phone_title,
     carry::TOUCH_SLOP,
     icon_button, keycaps,
     kit::*,
@@ -185,16 +186,16 @@ impl TitleMenu {
     }
 }
 
-/// How tall a [`title_bar`] and a row of [`tabs`] is.
+/// How tall a [`title_bar`] is.
 pub fn title_bar_height() -> Dp {
-    Dp(if Ditto::touch() { 48.0 } else { 40.0 })
+    Dp(if Ditto::touch() { 56.0 } else { 40.0 })
 }
 
 const SEARCH: Dp = Dp(260.0);
 /// As much of a program's name as the bar shows.
 const MOST_NAME: Dp = Dp(320.0);
 /// Kept free between the tabs and the search, to take hold of the window by.
-const DRAG: Dp = Dp(48.0);
+pub(crate) const DRAG: Dp = Dp(48.0);
 
 /// # title_bar
 ///
@@ -202,6 +203,10 @@ const DRAG: Dp = Dp(48.0);
 /// search it has, undo and redo with their histories, and the window's own buttons.
 ///
 /// As the window narrows the name goes first, then the search becomes an icon, then the tabs get narrower and scroll.
+///
+/// Under 600 wide, the theme's `touch`, it holds the mark, the menu, the open document's name and the search as an icon.
+/// The name opens the list of the tabs, home is the menu's first entry, and the history and the actions are not in it: the
+/// program gives them to a [`bottom_bar`](crate::bottom_bar()).
 ///
 /// ## Parameters
 ///
@@ -284,7 +289,11 @@ pub fn title_bar(
         .unwrap_or_default()
         .fill_max_width()
         .height(title_bar_height())
-        .background(Ditto::colors().surface_container);
+        .background(if Ditto::touch() {
+            Ditto::colors().surface
+        } else {
+            Ditto::colors().surface_container
+        });
     stands = match &window {
         Some(window) if window.handles_caption() => tells_caption(stands, window.clone()),
         None if !waiting => stands,
@@ -313,8 +322,12 @@ pub fn title_bar(
     };
     box_with_constraints(move |given: Constraint| {
         let most = given.width.max.map_or(Dp(f64::INFINITY), Dp::from);
-        let name_shows = bar.mark.is_none() || most >= wished + search_wide + named + DRAG;
-        bar_row(bar.clone(), name_shows, most >= wished + search_wide + DRAG);
+        if Ditto::touch() {
+            narrow_bar(bar.clone());
+        } else {
+            let name_shows = bar.mark.is_none() || most >= wished + search_wide + named + DRAG;
+            bar_row(bar.clone(), name_shows, most >= wished + search_wide + DRAG);
+        }
         if let Some(window) = &bar.window {
             window.top_edge();
         }
@@ -344,6 +357,32 @@ struct Bar {
     own: OwnButtons,
     doors: Modifier,
     actions: RenderSlot,
+}
+
+/// The bar of a window under 600 wide.
+#[compost]
+fn narrow_bar(bar: Bar) {
+    let (window, own) = (bar.window.clone().filter(|_| bar.draws_buttons), bar.own);
+    phone_title(
+        bar.name,
+        bar.at_home,
+        bar.search_keys,
+        bar.doors,
+        bar.waiting,
+        move || {
+            if let Some(window) = window.clone() {
+                window_buttons(window, own.clone());
+            }
+        },
+    )
+    .mark_optional(bar.mark)
+    .mark_tint_optional(bar.mark_tint)
+    .window_optional(bar.window)
+    .menu_optional(bar.menu)
+    .menu_state_optional(bar.menu_state)
+    .on_home_optional(bar.on_home)
+    .tabs_optional(bar.tabs)
+    .on_search_optional(bar.on_search);
 }
 
 #[compost]
@@ -410,33 +449,11 @@ fn bar_row(bar: Bar, name_shows: bool, search_shows: bool) {
                     }
                 });
             if let Some(entries) = entries {
-                let opened = remember(|| false);
-                let state = (menu_state.clone())
-                    .unwrap_or_else(|| TitleMenu::new(opened.get(), move |to| opened.set(to)));
-                let (owned, doors) = (takes_presses(Modifier::new(), &presses), doors.clone());
-                boxed().modifier(owned).children(move || {
-                    let TitleMenu {
-                        open,
-                        on_open,
-                        letters,
-                        tag,
-                        opened,
-                    } = state.clone();
-                    let turns = on_open.clone();
-                    icon_button(DittoIcons::MENU, Ditto::words().menu(), move || {
-                        turns.call(!open);
-                    })
-                    .modifier(doors.clone())
-                    .on(open);
-                    if open {
-                        let letters = letters
-                            .map(|letters| CallbackWith::new(move |words| letters.call(words)));
-                        menu(move || on_open.call(false), move || entries.call(()))
-                            .letters_optional(letters)
-                            .tag_optional(tag)
-                            .opened(opened);
-                    }
-                });
+                let owned = takes_presses(Modifier::new(), &presses);
+                title_menu_button(doors.clone(), owned, IconSize::Normal, move || {
+                    entries.call(())
+                })
+                .given_optional(menu_state.clone());
             }
             if let Some(on_home) = on_home {
                 icon_button(DittoIcons::HOME, words.home(), move || on_home.call())
@@ -510,27 +527,69 @@ fn bar_row(bar: Bar, name_shows: bool, search_shows: bool) {
                     });
             }
             if let Some(window) = window.clone().filter(|_| draws_buttons) {
-                let stands = own.0.clone();
-                let owned = takes_presses(Modifier::new(), &Some(window.clone()))
-                    .on_layout_coordinates(move |here: LayoutCoordinates| stands.set(Some(here)));
-                row().modifier(owned).children(move || {
-                    let wide = window.button_width();
-                    let words = Ditto::words();
-                    let (puts, turns, ends) = (window.clone(), window.clone(), window.clone());
-                    let away = move || puts.minimise();
-                    window_button(wide, DittoIcons::REMOVE, words.minimise(), away);
-                    let (symbol, says) = if window.maximised() {
-                        (DittoIcons::FILTER_NONE, words.put_back())
-                    } else {
-                        (DittoIcons::CROP_SQUARE, words.maximise())
-                    };
-                    window_button(wide, symbol, says, move || turns.toggle_maximised())
-                        .size(Dp(14.0));
-                    let close = move || ends.close();
-                    window_button(wide, DittoIcons::CLOSE, words.close(), close).closes(true);
-                });
+                window_buttons(window, own.clone());
             }
         });
+}
+
+/// Opens the menu, by the program's own `given` state where it opens it itself too.
+#[compost]
+pub(crate) fn title_menu_button(
+    doors: Modifier,
+    owned: Modifier,
+    size: IconSize,
+    entries: CallbackWith<(), Vec<MenuEntry>>,
+    given: Option<TitleMenu>,
+) {
+    let opened = remember(|| false);
+    let state = given.unwrap_or_else(|| TitleMenu::new(opened.get(), move |to| opened.set(to)));
+    boxed().modifier(owned).children(move || {
+        let TitleMenu {
+            open,
+            on_open,
+            letters,
+            tag,
+            opened,
+        } = state.clone();
+        let turns = on_open.clone();
+        icon_button(DittoIcons::MENU, Ditto::words().menu(), move || {
+            turns.call(!open);
+        })
+        .modifier(doors.clone())
+        .size(size)
+        .on(open);
+        if open {
+            let letters =
+                letters.map(|letters| CallbackWith::new(move |words| letters.call(words)));
+            menu(move || on_open.call(false), move || entries.call(()))
+                .letters_optional(letters)
+                .tag_optional(tag)
+                .opened(opened);
+        }
+    });
+}
+
+/// The buttons the bar draws for the window.
+#[compost]
+fn window_buttons(window: Rc<dyn TitleWindow>, own: OwnButtons) {
+    let stands = own.0.clone();
+    let owned = takes_presses(Modifier::new(), &Some(window.clone()))
+        .on_layout_coordinates(move |here: LayoutCoordinates| stands.set(Some(here)));
+    row().modifier(owned).children(move || {
+        let wide = window.button_width();
+        let words = Ditto::words();
+        let (puts, turns, ends) = (window.clone(), window.clone(), window.clone());
+        let away = move || puts.minimise();
+        window_button(wide, DittoIcons::REMOVE, words.minimise(), away);
+        let (symbol, says) = if window.maximised() {
+            (DittoIcons::FILTER_NONE, words.put_back())
+        } else {
+            (DittoIcons::CROP_SQUARE, words.maximise())
+        };
+        window_button(wide, symbol, says, move || turns.toggle_maximised()).size(Dp(14.0));
+        let close = move || ends.close();
+        window_button(wide, DittoIcons::CLOSE, words.close(), close).closes(true);
+    });
 }
 
 /// What opens the search, drawn as the field it leads to.
@@ -765,7 +824,7 @@ fn tells_caption(under: Modifier, window: Rc<dyn TitleWindow>) -> Modifier {
     })
 }
 
-fn takes_presses(under: Modifier, window: &Option<Rc<dyn TitleWindow>>) -> Modifier {
+pub(crate) fn takes_presses(under: Modifier, window: &Option<Rc<dyn TitleWindow>>) -> Modifier {
     let Some(window) = window.clone().filter(|window| window.handles_caption()) else {
         return under;
     };

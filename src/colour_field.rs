@@ -78,7 +78,7 @@ pub fn colour_field(
         Paint::None | Paint::Mixed => None,
     };
     let words = match paint {
-        Paint::Solid(color) => hex_of(color, opacity),
+        Paint::Solid(color) => hex_of(color, opacity && color.a < 1.0),
         Paint::None => Ditto::words().none(),
         Paint::Mixed => String::new(),
     };

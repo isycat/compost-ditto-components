@@ -5,10 +5,10 @@ use std::rc::Rc;
 use super::{Sample, heard, nothing, rows};
 use crate::{
     BarPlace, Choice, Crumb, Diagrams, DocumentTab, Fact, History, NavPlace, Preset, PresetGroup,
-    RecentDocument, Setting, SettingsPage, SettingsSection, SplitPlace, StartAction, TabLook,
-    TabSet, TitleWindow, Tone, Tool, about, action_bar, breadcrumbs, button, button_group, diagram,
-    diagram_tile, first_run, kit::*, nav_rail, preferences, split, start_page, status_line, switch,
-    tabs, title_bar,
+    RecentDocument, Scheme, Setting, SettingsPage, SettingsSection, SplitPlace, StartAction,
+    TabLook, TabSet, TitleWindow, Tone, Tool, about, action_bar, bottom_bar, breadcrumbs, button,
+    button_group, diagram, diagram_tile, ditto_theme, first_run, kit::*, nav_rail, preferences,
+    split, start_page, status_line, switch, tabs, title_bar,
 };
 
 #[compost]
@@ -171,6 +171,47 @@ pub(super) fn samples() -> Vec<Sample> {
             let line = "Precise parts, from sketch to solid";
             about("dittoCAD", line, "0.9.4", DittoIcons::HOME, nothing).on_copy(nothing);
         }),
+        Sample::new("AboutFacts", 460, || {
+            let facts = [
+                ("Graphics", "Example card"),
+                ("Java", "Example version"),
+                ("Kotlin", "Example version"),
+            ];
+            let line = "Example line on what it is for";
+            about("moonshine", line, "0.9.4", DittoIcons::HOME, nothing)
+                .on_copy(nothing)
+                .facts(
+                    facts
+                        .map(|(what, says)| (what.into(), says.into()))
+                        .to_vec(),
+                );
+        }),
+        Sample::new("StartPagePresets", 900, || {
+            let recent = RecentDocument::new("Example page", "", nothing)
+                .line("Page")
+                .picture(|| {
+                    diagram(Diagrams::page());
+                });
+            let group = |name: &str, presets: &[(&str, &str)]| PresetGroup {
+                name: name.to_owned(),
+                presets: (presets.iter())
+                    .map(|&(name, line)| Preset::new(name, Diagrams::page(), nothing).line(line))
+                    .collect(),
+            };
+            let cards = [
+                ("Card sheet", "63 × 88 mm, 9 on A4"),
+                ("Tarot sheet", "70 × 120 mm, 4 on A4"),
+            ];
+            let presets = vec![
+                group("Pages", &[("Page", "A4, 210 × 297 mm")]),
+                group("Labels", &[("Address labels", "63.5 × 38.1 mm")]),
+                group("Cards", &cards),
+            ];
+            let line = "Pages, cards, stickers and folded boxes, to print and cut.";
+            let mark = DittoIcons::JOIN_INNER;
+            start_page("dittoPRINT", line, mark, vec![], vec![recent], presets)
+                .presets_name("New from a preset");
+        }),
         Sample::new("Tabs", 200, || {
             rows(|| {
                 tabs_on(520.0, TabLook::Filled);
@@ -185,6 +226,28 @@ pub(super) fn samples() -> Vec<Sample> {
                 bar(460.0);
             })
             .gap(8.0);
+        }),
+        Sample::new("PhoneBar", 420, || {
+            ditto_theme(|| {
+                column()
+                    .modifier(
+                        (Modifier::new().width(Dp(390.0)).height(Dp(400.0)))
+                            .background(Ditto::colors().surface),
+                    )
+                    .children(|| {
+                        title_bar("dittoCAD")
+                            .mark(DittoIcons::JOIN_INNER)
+                            .menu(Vec::new)
+                            .on_home(nothing)
+                            .tabs(open_tabs(TabLook::Filled))
+                            .on_search(nothing);
+                        spacer().modifier(Modifier::new().weight(1.0));
+                        let steps = vec!["Extrude".to_owned()];
+                        bottom_bar().history(History::new(steps, Vec::new(), heard, heard));
+                    });
+            })
+            .scheme(Scheme::Dark)
+            .touch(true);
         }),
         Sample::new("NavRail", 320, || {
             let places = vec![

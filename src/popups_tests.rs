@@ -1,10 +1,17 @@
 //! What dialogs, quick search and the date picker do with the keys and presses they get.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    time::Duration,
+};
+
+use compost_components::CompostComponents;
+use compost_ui::testing::UiTest;
 
 use crate::{
     Day, Days, SearchItem, SearchState, SearchUse, Status, behind_popups, date_field,
-    date_range_picker, dialog, field,
+    date_range_picker, dialog, dialog_frame, dialog_layer, ditto_theme, field,
     kit::*,
     quick_search, quick_search_by,
     room::{Heard, Room, notes},
@@ -55,6 +62,55 @@ fn a_dialog_in_what_lies_behind_dialogs_blurs_nothing() {
     });
     room.click_on("Save");
     assert_eq!(*heard.borrow(), ["main"]);
+}
+
+/// The shade under a dialog dims what it blurs too: over a white page it is no lighter than the shaded page lets it be.
+#[test]
+fn a_dialog_over_white_is_as_dark_as_the_shade_makes_it() {
+    let wanted = Rc::new(Cell::new([0.0; 3]));
+    let told = wanted.clone();
+    let mut test = UiTest::new()
+        .viewport(500, 320)
+        .scale_factor(1.0)
+        .auto_advance(false)
+        .rendered(CompostComponents)
+        .content(move || {
+            let told = told.clone();
+            ditto_theme(move || {
+                let colors = Ditto::colors();
+                let over = |under: [f32; 3], color: Color| {
+                    let own = color.to_srgba8().map(|part| f32::from(part) / 255.0);
+                    [0, 1, 2].map(|at| under[at] * (1.0 - color.a) + own[at] * color.a)
+                };
+                told.set(over(over([1.0; 3], colors.scrim), colors.dialog));
+                dialog_layer(
+                    || {
+                        dialog_frame(
+                            "",
+                            || {},
+                            || {
+                                spacer().modifier(Modifier::new().size(Dp(300.0), Dp(200.0)));
+                            },
+                        );
+                    },
+                    || {
+                        let whole = Modifier::new().fill_max_size();
+                        boxed().modifier(whole.background(Color::WHITE));
+                    },
+                );
+            })
+            .reduce_motion(true);
+        });
+    for _ in 0..12 {
+        test.advance(Duration::from_millis(100));
+        test.frame();
+    }
+    let pixels = test.read_pixels();
+    let middle = (160 * 500 + 250) * 4;
+    for (at, wanted) in wanted.get().into_iter().enumerate() {
+        let off = f32::from(pixels[middle + at]) - wanted * 255.0;
+        assert!(off.abs() <= 2.0, "{off} off");
+    }
 }
 
 #[test]

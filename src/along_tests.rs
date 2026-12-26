@@ -28,10 +28,14 @@ impl GuideActions for Guides {
 
 /// 0,0 of the page is 100,100 into the view, at 2 pixels to a millimetre; an upright guide stands at 50.
 fn a_page() -> (Room, Heard) {
+    a_page_at(100.0)
+}
+
+fn a_page_at(x: f32) -> (Room, Heard) {
     let heard = Heard::default();
     let guides: Rc<dyn GuideActions> = Rc::new(Guides(heard.clone()));
     let room = Room::keyed(600, 400, move || {
-        let origin = PxPosition::from_f32_xy(100.0, 100.0);
+        let origin = PxPosition::from_f32_xy(x, 100.0);
         rulers(origin, 2.0, Measure::MILLIMETRES)
             .guides(vec![Guide::new("g", true, 50.0)])
             .on_guides(guides.clone());
@@ -43,7 +47,7 @@ fn a_page() -> (Room, Heard) {
 fn a_guide_is_dragged_out_of_either_ruler() {
     let (mut room, heard) = a_page();
     room.drag([300.0, 10.0], [320.0, 200.0]);
-    room.drag([10.0, 300.0], [180.0, 310.0]);
+    room.drag([40.0, 300.0], [180.0, 310.0]);
     assert_eq!(*heard.borrow(), ["add level 50", "add upright 40"]);
 }
 
@@ -54,6 +58,13 @@ fn a_guide_moves_and_goes_back_into_its_ruler() {
     assert_eq!(*heard.borrow(), ["move g 70"]);
     room.drag([200.0, 250.0], [10.0, 250.0]);
     assert_eq!(heard.borrow()[1..], ["remove g"]);
+}
+
+#[test]
+fn with_the_page_out_of_sight_the_ruler_stays_at_the_views_edge() {
+    let (mut room, heard) = a_page_at(-40.0);
+    room.drag([10.0, 300.0], [180.0, 310.0]);
+    assert_eq!(*heard.borrow(), ["add upright 110"]);
 }
 
 #[test]

@@ -21,6 +21,7 @@ use compost_ui::{
 
 use crate::{
     Escapes, Handler, IconSize, MenuEntry, MenuItem,
+    bottom_bar::unsaved_dot,
     carry::carries,
     context_menu,
     drawing::Elevation,
@@ -30,7 +31,7 @@ use crate::{
     middle::middle_pressed,
     nav_rail::place_key,
     press::{DOUBLE_TAP, choosable},
-    title_bar_height, tooltip,
+    tooltip,
 };
 
 /// An open document, or another thing with a tab of its own.
@@ -293,7 +294,7 @@ impl TabSet {
     }
 
     /// Where `tab` lies, while another goes by the same name.
-    fn placed(&self, tab: &DocumentTab) -> String {
+    pub(crate) fn placed(&self, tab: &DocumentTab) -> String {
         let shared = (self.tabs.iter()).any(|one| one.key != tab.key && one.name == tab.name);
         if shared {
             tab.directory.clone()
@@ -331,7 +332,7 @@ impl TabSet {
 }
 
 /// Slanted while the next one opened replaces it.
-fn style_of(style: TextStyle, tab: &DocumentTab) -> TextStyle {
+pub(crate) fn style_of(style: TextStyle, tab: &DocumentTab) -> TextStyle {
     TextStyle {
         italic: tab.passing,
         ..style
@@ -476,7 +477,7 @@ impl Drop for Left {
 /// - `modifier` — layout around it.
 #[compost]
 pub fn tabs(set: TabSet, modifier: Option<Modifier>) {
-    let height = title_bar_height();
+    let height = Dp(if Ditto::touch() { 48.0 } else { 40.0 });
     let measurer = remember(TextMeasurer::default);
     let style = Ditto::types().label;
     let natural: Vec<f64> = measurer.with(|measurer| {
@@ -782,11 +783,7 @@ fn tab_of(tab: DocumentTab, set: TabSet, modifier: Modifier) {
                     tab_face(tab.clone(), directory.clone(), ink, move || {
                         let hovered = source.with(InteractionState::is_hovered);
                         if own.unsaved && !(hovered && own.on_close.is_some()) {
-                            boxed().modifier(
-                                Modifier::new()
-                                    .size(Dp(8.0), Dp(8.0))
-                                    .background_with_shape(ink, Shape::CAPSULE),
-                            );
+                            unsaved_dot(ink);
                         } else if let Some(on_close) =
                             own.on_close.clone().filter(|_| front || hovered)
                         {
@@ -810,7 +807,7 @@ fn tab_of(tab: DocumentTab, set: TabSet, modifier: Modifier) {
 }
 
 /// What a right press on `tab` offers.
-fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
+pub(crate) fn entries_of(tab: DocumentTab, set: TabSet) -> Handler<(), Vec<MenuEntry>> {
     Handler::new(move |()| {
         let words = Ditto::words();
         let mut entries = Vec::new();
