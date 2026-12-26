@@ -35,7 +35,8 @@ pub struct TreeItem<K> {
     pub name: String,
     /// Takes it out, by the cross that its row has under the pointer and always by touch; without, a row has none.
     pub on_remove: Option<Handler>,
-    /// Whether it is locked, or none where it cannot be: its row has a lock, faint while it is not.
+    /// Whether it is locked, or none where it cannot be: its row has a lock, faint while it is not, and shows its
+    /// eye at all times.
     pub locked: Option<bool>,
     /// Locks it, or unlocks it, by that lock.
     pub on_lock: Handler<bool>,
@@ -171,7 +172,7 @@ impl<K> TreeItem<K> {
     }
 }
 
-/// How much of an open lock is seen: enough to find it, and less than what is locked.
+/// How much is seen of the lock of a row that is not locked: enough to find it, and less than of one that is.
 const UNLOCKED: f32 = 0.45;
 
 /// What a tree does for its rows.
@@ -872,18 +873,25 @@ fn tree_line<K: Clone + Eq + Hash + 'static>(
             }
             if let Some(locked) = item.locked {
                 let words = Ditto::words();
-                let (symbol, says) = if locked {
-                    (DittoIcons::LOCK, words.unlock(&item.name))
+                let says = if locked {
+                    words.unlock(&item.name)
                 } else {
-                    (DittoIcons::LOCK_OPEN_RIGHT, words.lock(&item.name))
+                    words.lock(&item.name)
                 };
                 let on_lock = item.on_lock.clone();
-                icon_button(symbol, says, move || on_lock.call(!locked))
+                icon_button(DittoIcons::LOCK, says, move || on_lock.call(!locked))
                     .modifier(Modifier::new().alpha(if locked { 1.0 } else { UNLOCKED }))
-                    .size(IconSize::Small);
+                    .size(IconSize::Small)
+                    .tint_optional(locked.then_some(colors.primary));
             }
             if let Some(hidden) = item.hidden {
-                tree_eye(walk, item.key.clone(), item.name.clone(), hidden, hovered);
+                tree_eye(
+                    walk,
+                    item.key.clone(),
+                    item.name.clone(),
+                    hidden,
+                    hovered || item.locked.is_some(),
+                );
             }
             // Its room is kept, so that the detail does not move as the pointer comes.
             if let Some(on_remove) = &item.on_remove {

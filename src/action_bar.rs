@@ -25,6 +25,7 @@ use crate::{
     Along, DittoMotion, Escapes, Handler, IconSize, MenuEntry, MenuItem, Side,
     carry::{TOUCH_SLOP, carries},
     context_menu, floating_content, icon_button,
+    keycap::written,
     kit::*,
     layers::layer,
     menu::{MenuEntries, menu, menu_body},
@@ -123,7 +124,7 @@ impl Tool {
         let on_pick = self.on_pick.clone();
         let mut item = MenuItem::new(self.name.clone(), move || on_pick.call(()))
             .icon(self.icon)
-            .keys(self.keys.join("+"))
+            .keys(written(&self.keys))
             .enabled(self.enabled)
             .why(self.why.clone());
         item.icon_color = self.color;

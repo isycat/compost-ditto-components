@@ -621,7 +621,7 @@ fn tools(picking: Picking) {
     let search = remember(FocusRequester::new).get();
     let keys = |mac: &str, others: &str| -> Vec<String> {
         if on_mac() {
-            vec!["Cmd".into(), mac.into()]
+            vec!["⌘".into(), mac.into()]
         } else {
             vec!["Alt".into(), others.into()]
         }
@@ -666,13 +666,17 @@ fn tools(picking: Picking) {
                     )
                     .modifier(Modifier::new().fill_max_width());
                 });
-            let first = if on_mac() { "Cmd" } else { "Ctrl" };
+            let make = if on_mac() {
+                ["⇧", "⌘", "N"]
+            } else {
+                ["Ctrl", "Shift", "N"]
+            };
             icon_button(
                 DittoIcons::CREATE_NEW_FOLDER,
                 words.new_directory(),
                 move || picking.make(),
             )
-            .keys([first, "Shift", "N"].map(str::to_owned).to_vec())
+            .keys(make.map(str::to_owned).to_vec())
             .enabled(browser.directory().is_some());
             let hidden = browser.shows_hidden();
             let (symbol, says) = if hidden {
@@ -681,7 +685,7 @@ fn tools(picking: Picking) {
                 (DittoIcons::VISIBILITY_OFF, words.show_hidden_files())
             };
             let keys: &[&str] = if on_mac() {
-                &["Cmd", "Shift", "."]
+                &["⇧", "⌘", "."]
             } else {
                 &["Ctrl", "H"]
             };
@@ -1183,6 +1187,11 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
     } else {
         colors.on_surface
     };
+    let beside = if chosen {
+        ink
+    } else {
+        colors.on_surface_variant
+    };
     let ground = if chosen {
         colors.secondary_container
     } else if source.with(InteractionState::is_hovered) {
@@ -1265,11 +1274,11 @@ fn file_row(picking: Picking, entry: FileEntry, at: usize) {
             text(written.clone().unwrap_or_default())
                 .modifier(Modifier::new().width(DATE))
                 .style(quiet)
-                .color(colors.on_surface_variant);
+                .color(beside);
             text(sized.clone().unwrap_or_default())
                 .modifier(Modifier::new().width(SIZE))
                 .style(quiet)
-                .color(colors.on_surface_variant)
+                .color(beside)
                 .align(TextAlign::End);
         });
 }

@@ -498,3 +498,16 @@ fn a_rows_lock_locks_without_choosing_and_one_press_on_the_row_still_chooses() {
     room.click_on("Unlock Alpha");
     assert_eq!(*heard.borrow(), ["locked true", "chosen 1", "locked false"]);
 }
+
+#[test]
+fn a_row_that_can_be_locked_shows_its_eye_without_the_pointer_too() {
+    let room = Room::of(|| {
+        let rows = vec![
+            TreeItem::new("a", "Alpha").hidden(false),
+            TreeItem::new("b", "Beta").locked(false).hidden(false),
+        ];
+        tree(rows, HashSet::new(), |_| {});
+    });
+    assert!(room.labelled("Hide Alpha").is_none());
+    assert!(room.labelled("Hide Beta").is_some());
+}

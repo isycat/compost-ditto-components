@@ -6,8 +6,8 @@ Every part is the same part `compose-lib-ditto` has for Compose: the same names,
 part misbehaves, the fault is most likely Compost's, and is mended there.
 
 This version follows compose-lib commit
-[`979d545`](https://github.com/isycat/compose-lib/commit/979d545), but for the violet fill of selected things and the `track` colour, which
-follow the design standard ahead of it. `DITTO_PICTURES=<directory> cargo test gallery`
+[`6c48901`](https://github.com/isycat/compose-lib/commit/6c48901), with the code editor, the press pad and the time ruler
+of [`979d545`](https://github.com/isycat/compose-lib/commit/979d545). `DITTO_PICTURES=<directory> cargo test gallery`
 draws every part as compose-lib's `GalleryTest` does, to compare the two.
 
 ## Setup

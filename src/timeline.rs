@@ -742,7 +742,7 @@ impl Paper {
         };
         let tall = px(24.0);
         let (at, wide) = ([x, middle - tall / 2.0], to - x);
-        let ground = (moment.color).map_or(colors.secondary_container, |own| own.with_alpha(0.6));
+        let ground = (moment.color).map_or(colors.track, |own| own.with_alpha(0.6));
         scope.draw_round_rect(at, [wide, tall], px(6.0), ground);
         if lit {
             scope.draw_round_rect(

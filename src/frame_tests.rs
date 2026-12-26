@@ -473,6 +473,61 @@ fn the_search_of_preferences_finds_rows_of_every_page() {
     assert_eq!(*heard.borrow(), ["General"]);
 }
 
+/// The words sought stand first, whatever page they are on, and a name that only has their letters last.
+#[test]
+fn the_search_of_preferences_has_the_words_itself_first() {
+    let (room, _) = shown(|_| {
+        let page = |key: &str, names: &[&str]| {
+            let settings = names.iter().map(|&name| Setting::new(name, || {}));
+            let section = SettingsSection::new(format!("Section of {key}"), settings.collect());
+            SettingsPage::new(key, key, DittoIcons::TUNE, vec![section])
+        };
+        let colours = Setting::new("Colours", || {}).about("Of the theme");
+        let help = SettingsSection::new("", vec![colours]);
+        let pages = vec![
+            page("Keyboard", &["Select to the document start"]),
+            page("Look", &["Panels", "Subthemes", "Themed icons"]),
+            page("Code", &["Import a theme", "Font"]),
+            SettingsPage::new("Help", "Help", DittoIcons::TUNE, vec![help]),
+        ];
+        preferences(pages, "Keyboard", |_| {}).query("Theme ");
+    });
+    let names = [
+        "Import a theme",
+        "Themed icons",
+        "Subthemes",
+        "Colours",
+        "Select to the document start",
+    ];
+    let tops = names.map(|name| room.bounds(name).y0);
+    assert!(tops.is_sorted(), "{tops:?}");
+    assert!(!room.says("Font") && !room.says("Panels"));
+}
+
+/// The bar of a long list of pages has a lane beside the rows: the lit one ends before it, as wide as with no bar.
+#[test]
+fn the_bar_of_the_list_of_preferences_stands_beside_its_rows() {
+    let (mut room, _) = shown(|_| {
+        let page = |at: usize| {
+            let setting = Setting::new(format!("Setting {at}"), || {});
+            let section = SettingsSection::new("", vec![setting]);
+            SettingsPage::new(
+                format!("page {at}"),
+                format!("Page {at}"),
+                DittoIcons::TUNE,
+                vec![section],
+            )
+        };
+        preferences((0..40).map(page).collect(), "page 0", |_| {});
+    });
+    let top = |room: &Room| room.bounds("Page 39").y0;
+    let before = top(&room);
+    // Its lane takes the press, at the list's edge, and goes there.
+    room.click(214.0, 600.0);
+    room.ui.frames(3);
+    assert!(top(&room) < before - 100.0, "{} from {before}", top(&room));
+}
+
 #[test]
 fn typing_on_the_start_page_filters_and_enter_opens() {
     let (mut room, heard) = shown(|says| {

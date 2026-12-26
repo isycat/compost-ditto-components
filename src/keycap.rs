@@ -105,3 +105,30 @@ pub fn key_sequence(steps: Vec<Vec<String>>, modifier: Option<Modifier>) {
             }
         });
 }
+
+/// `keys` held together in one line, as a menu writes them: “Ctrl+Shift+S”, and a Mac's signs with nothing between,
+/// “⇧⌘S”.
+pub(crate) fn written(keys: &[String]) -> String {
+    let signs = |held: &[String]| held.iter().all(|key| MAC_MODIFIERS.contains(&key.as_str()));
+    match keys {
+        [held @ .., _] if !held.is_empty() && signs(held) => keys.concat(),
+        _ => keys.join("+"),
+    }
+}
+
+const MAC_MODIFIERS: [&str; 4] = ["⌃", "⌥", "⇧", "⌘"];
+
+#[cfg(test)]
+mod tests {
+    use super::written;
+
+    #[test]
+    fn a_macs_signs_have_nothing_between_them() {
+        let says =
+            |keys: &[&str]| written(&keys.iter().map(|&key| key.to_owned()).collect::<Vec<_>>());
+        assert_eq!(says(&["⇧", "⌘", "S"]), "⇧⌘S");
+        assert_eq!(says(&["Ctrl", "Shift", "S"]), "Ctrl+Shift+S");
+        assert_eq!(says(&["R"]), "R");
+        assert_eq!(says(&[]), "");
+    }
+}

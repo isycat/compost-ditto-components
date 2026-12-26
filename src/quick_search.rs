@@ -10,14 +10,14 @@ use compost_components::md3::{
 };
 use compost_foundation::pointer_gestures::{TapHandlers, detect_double_tap_gestures};
 use compost_ui::{
-    PointerEventPass, PxPosition,
+    PxPosition,
     modifier::FocusModifierExt as _,
     winit::keyboard::{KeyCode, PhysicalKey},
     with_frame_time,
 };
 
 use crate::{
-    Handler,
+    Handler, PointerMoves,
     field::{found, marked, match_score},
     floating_content, keycap,
     kit::*,
@@ -439,6 +439,7 @@ pub(crate) fn quick_search_box(
     };
     let shown = finds(query.clone());
     let list = remember_lazy_list_state();
+    let mouse = PointerMoves::remember();
     let keys = remember(FocusRequester::new).get();
     launch((), async move { keys.request_focus() });
     let count = shown.len();
@@ -530,7 +531,8 @@ pub(crate) fn quick_search_box(
     let sized = modifier
         .unwrap_or_default()
         .size_in(None, Some(Dp(600.0)), None, None)
-        .fill_max_width();
+        .fill_max_width()
+        .then(mouse.over());
     boxed()
         .modifier(sized.floating(Floating::Dialog).on_preview_key_event(hears))
         .children(move || {
@@ -625,6 +627,7 @@ pub(crate) fn quick_search_box(
                                             item.clone(),
                                             query.clone(),
                                             at == chosen.get(),
+                                            mouse,
                                             move || {
                                                 chosen.set_if_changed(at);
                                             },
@@ -683,6 +686,7 @@ fn search_row(
     item: SearchItem,
     query: String,
     lit: bool,
+    mouse: PointerMoves,
     on_point: Callback,
     on_click: Callback,
     number: Option<usize>,
@@ -701,17 +705,7 @@ fn search_row(
     let pointed = Modifier::new()
         .fill_max_width()
         .height(ROW)
-        .pointer_input_once(move |mut scope| async move {
-            loop {
-                let event = scope.await_pointer_event(PointerEventPass::Main).await;
-                if event.is_cancelled() {
-                    return;
-                }
-                if event.is_move() && event.is_pointer_inside() {
-                    on_point.call();
-                }
-            }
-        });
+        .then(mouse.row(on_point));
     let look = Pressable::new(rounded(Dp(12.0))).ground(ground);
     row()
         .modifier(

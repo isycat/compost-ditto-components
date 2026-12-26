@@ -316,3 +316,43 @@ fn a_selected_text_is_typed_over() {
     room.typed("n");
     assert_eq!(room.typed_in().as_deref(), Some("n"));
 }
+
+/// Opened, typed in or stepped through under a mouse at rest, quick search keeps the row its keys chose; the mouse
+/// chooses as it moves.
+#[test]
+fn a_resting_mouse_chooses_nothing_in_quick_search() {
+    let open = Rc::new(RefCell::new(None));
+    let kept = Rc::new(RefCell::new(None));
+    let (opens, keeps) = (open.clone(), kept.clone());
+    let mut room = Room::sized(900, 700, move || {
+        let shown = remember(|| false);
+        *opens.borrow_mut() = Some(shown);
+        let state = SearchState::remember("", false, |_| 0);
+        *keeps.borrow_mut() = Some(state.clone());
+        if shown.get() {
+            let find = |query: String| {
+                let names = (0..40).map(|at| format!("Row {at}"));
+                let found = names.filter(|name| name.contains(&query));
+                found.map(|name| SearchItem::new(name, || {})).collect()
+            };
+            quick_search_by(find, || {}).state(state);
+        }
+    });
+    let state = kept.borrow().clone().expect("a state");
+    room.move_to(450.0, 300.0);
+    open.borrow().expect("whether it is open").set(true);
+    room.ui.frames(3);
+    assert_eq!(state.chosen(), 0, "as it opens");
+    room.typed("1");
+    room.ui.frames(3);
+    assert_eq!(state.chosen(), 0, "as a letter is typed");
+    room.key(NamedKey::Backspace);
+    for _ in 0..20 {
+        room.key(NamedKey::ArrowDown);
+    }
+    room.ui.frames(3);
+    assert_eq!(state.chosen(), 20, "as the list moves on under it");
+    room.move_to(450.0, 301.0);
+    room.move_to(450.0, 302.0);
+    assert_ne!(state.chosen(), 20, "moved, it chooses the row it is on");
+}

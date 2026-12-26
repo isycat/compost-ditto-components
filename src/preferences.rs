@@ -88,11 +88,65 @@ impl Setting {
         self
     }
 
-    fn is_found(&self, query: &str) -> bool {
-        match_score(&self.name, query).is_some()
-            || self.others.iter().any(|other| holds(other, query))
-            || holds(&self.about, query)
+    /// How well `query` finds it, best first: its words whole in the name, at the start of a word there, inside one, in
+    /// its other words or its help, or only its letters in the name one after another; none where it does not.
+    fn found_by(&self, query: &str) -> Option<FoundBy> {
+        let query = query.trim();
+        let (name, sought): (Vec<char>, Vec<char>) =
+            (self.name.chars().collect(), query.chars().collect());
+        let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+        let word = |at: usize| name.get(at).is_some_and(|letter| letter.is_alphanumeric());
+        let named = (0..(name.len() + 1).saturating_sub(sought.len()))
+            .filter(|&at| (sought.iter().zip(&name[at..])).all(|(&a, &b)| same(a, b)))
+            .map(|at| {
+                if at > 0 && word(at - 1) {
+                    FoundBy::Inside
+                } else if word(at + sought.len()) {
+                    FoundBy::WordStart
+                } else {
+                    FoundBy::Word
+                }
+            })
+            .min();
+        named.or_else(|| {
+            if self.others.iter().any(|other| holds(other, query)) || holds(&self.about, query) {
+                Some(FoundBy::OtherWords)
+            } else {
+                match_score(&self.name, query).map(|_| FoundBy::Letters)
+            }
+        })
     }
+}
+
+/// How a setting is found, the best first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FoundBy {
+    Word,
+    WordStart,
+    Inside,
+    OtherWords,
+    Letters,
+}
+
+/// The settings of `section` that `query` finds, best first, those of one group together; and how well the best is found.
+fn hits_in(section: &SettingsSection, query: &str) -> Option<(Vec<Setting>, FoundBy)> {
+    let mut groups: Vec<Vec<(&Setting, FoundBy)>> = Vec::new();
+    for setting in &section.settings {
+        let Some(by) = setting.found_by(query) else {
+            continue;
+        };
+        match (groups.iter_mut()).find(|group| group[0].0.group == setting.group) {
+            Some(group) => group.push((setting, by)),
+            None => groups.push(vec![(setting, by)]),
+        }
+    }
+    for group in &mut groups {
+        group.sort_by_key(|(_, by)| *by);
+    }
+    groups.sort_by_key(|group| group[0].1);
+    let best = groups.first()?[0].1;
+    let hits = groups.into_iter().flatten();
+    Some((hits.map(|(setting, _)| setting.clone()).collect(), best))
 }
 
 fn holds(words: &str, query: &str) -> bool {
@@ -245,6 +299,8 @@ const RESET_END: Dp = Dp(640.0);
 const SETTING_NAME: Dp = Dp(214.0);
 /// How far in the list a page under another stands.
 const NEST: f64 = 16.0;
+/// Beside the rows of the list of pages, as wide as a [`scrollbar`]'s lane, which stands there.
+const LIST_SIDE: Dp = Dp(12.0);
 
 /// How wide a setting's field is on a page, close behind its name: a choice, a number, a slider.
 pub const SETTING_WIDTH: Dp = Dp(280.0);
@@ -255,7 +311,7 @@ pub const SETTING_WIDTH: Dp = Dp(280.0);
 /// open one under its name, and the page itself, in one column.
 ///
 /// Everything applies at once. The pages every program has come first, in the same order. The search shows the matching
-/// settings of every page together.
+/// settings of every page together, those with its words in their names first.
 ///
 /// ## Parameters
 ///
@@ -384,7 +440,7 @@ fn page_list(pages: Vec<SettingsPage>, listed: Listed, sought: String, foot: Str
                 .width(Dp(220.0))
                 .fill_max_height()
                 .background(Ditto::colors().surface_low)
-                .padding_symmetric(Dp(12.0), Dp(16.0)),
+                .padding(Padding::new(LIST_SIDE, Dp(16.0), Dp::ZERO, Dp(16.0))),
         )
         .children(move || {
             let seek = listed.seek;
@@ -393,7 +449,7 @@ fn page_list(pages: Vec<SettingsPage>, listed: Listed, sought: String, foot: Str
                 Modifier::new().fill_max_width().padding(Padding::new(
                     Dp::ZERO,
                     Dp::ZERO,
-                    Dp::ZERO,
+                    LIST_SIDE,
                     Dp(10.0),
                 )),
             );
@@ -403,11 +459,14 @@ fn page_list(pages: Vec<SettingsPage>, listed: Listed, sought: String, foot: Str
                 .children(move || {
                     let list = remember_scroll_state();
                     let (pages, listed) = (pages.clone(), listed.clone());
+                    // The bar's lane is the room beside the rows, never over the lit one.
+                    let beside = Padding::new(Dp::ZERO, Dp::ZERO, LIST_SIDE, Dp::ZERO);
                     column()
                         .modifier(
                             Modifier::new()
                                 .fill_max_size()
-                                .vertical_scroll(list.controller()),
+                                .vertical_scroll(list.controller())
+                                .padding(beside),
                         )
                         .item_spacing(Dp(2.0))
                         .children(move || page_names(&pages, &listed, 0));
@@ -418,7 +477,7 @@ fn page_list(pages: Vec<SettingsPage>, listed: Listed, sought: String, foot: Str
                     .modifier(Modifier::new().padding(Padding::new(
                         Dp(10.0),
                         Dp(8.0),
-                        Dp(10.0),
+                        Dp(10.0) + LIST_SIDE,
                         Dp::ZERO,
                     )))
                     .style(Ditto::types().caption)
@@ -787,13 +846,10 @@ fn found(
     modifier: Modifier,
     on_open: CallbackWith<String>,
 ) {
-    let found: Vec<SettingsSection> = (pages.iter())
+    let mut found: Vec<(SettingsSection, FoundBy)> = (pages.iter())
         .flat_map(|page| page.sections.iter().map(move |section| (page, section)))
         .filter_map(|(page, section)| {
-            let hits: Vec<_> = (section.settings.iter())
-                .filter(|setting| setting.is_found(&query))
-                .cloned()
-                .collect();
+            let hits = hits_in(section, &query);
             let called = if section.name.is_empty() {
                 &page.name
             } else {
@@ -810,15 +866,22 @@ fn found(
                 let section: String = first.chain(letters).collect();
                 format!("{}, {section}", page.name)
             };
-            (!hits.is_empty() || more.is_some()).then_some(SettingsSection {
+            if hits.is_none() && more.is_none() {
+                return None;
+            }
+            let (settings, by) = hits.unwrap_or((Vec::new(), FoundBy::Inside));
+            let section = SettingsSection {
                 name,
-                settings: hits,
+                settings,
                 list: section.list,
                 action: None,
                 more,
-            })
+            };
+            Some((section, by))
         })
         .collect();
+    found.sort_by_key(|(_, by)| *by);
+    let found: Vec<SettingsSection> = found.into_iter().map(|(section, _)| section).collect();
     // A page with a layout of its own is opened, as nothing of it can be shown here.
     let whole: Vec<SettingsPage> = (pages.into_iter())
         .filter(|page| {

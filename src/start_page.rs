@@ -111,7 +111,7 @@ pub fn diagram(drawing: Diagram, modifier: Option<Modifier>) {
         let scaled = scope.scaled(scope.width / 96.0, scope.height / 72.0, [0.0; 2]);
         for mark in drawing.0.iter() {
             if mark.ink == Ink::Part {
-                scaled.draw_path(&mark.path, colors.primary_container);
+                scaled.draw_path(&mark.path, colors.track);
             }
             let color = if mark.ink == Ink::Line {
                 colors.on_surface_variant

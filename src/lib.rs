@@ -69,6 +69,7 @@ mod path_field;
 mod pick_field;
 mod place;
 mod platform;
+mod pointer_moves;
 mod preferences;
 mod press;
 mod press_pad;
@@ -178,6 +179,7 @@ pub use parameters::{NamedIn, Parameters, with_parameters};
 pub use path_field::{Reference, path_field, reference_field};
 pub use pick_field::{Pick, pick_field, picker_grid};
 pub use place::{Along, Side};
+pub use pointer_moves::PointerMoves;
 pub use preferences::{
     SETTING_WIDTH, Setting, SettingsPage, SettingsSection, preferences, settings_page_body,
 };

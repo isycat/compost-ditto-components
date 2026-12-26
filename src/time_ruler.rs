@@ -59,7 +59,7 @@ pub fn time_ruler(
                         let ground = if lit.contains(&cell) {
                             colors.tertiary
                         } else if cell < before {
-                            colors.primary_container
+                            colors.track
                         } else {
                             Ditto::raised()
                         };

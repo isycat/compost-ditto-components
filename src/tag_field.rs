@@ -172,7 +172,7 @@ pub fn tag_field(
                             let look = Modifier::new()
                                 .alpha(if blinks { 0.4 } else { 1.0 })
                                 .height(height)
-                                .background_with_shape(colors.secondary_container, CHIP)
+                                .background_with_shape(colors.track, CHIP)
                                 .inside_line(Dp(1.0), line, CHIP);
                             let own = tag.clone();
                             key(at, || {
