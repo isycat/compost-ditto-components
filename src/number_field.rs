@@ -969,7 +969,7 @@ fn draw_frame(scope: &DrawScope, look: &Resting, colors: &DittoColors, radius: D
         scope.clipped(&inside, |scope| {
             if let Some(fill) = fill {
                 let across = (wide - 2.0 * inset) * fill.min(1.0);
-                let ground = colors.primary_container.with_alpha(FIELD_FILL);
+                let ground = colors.track.with_alpha(FIELD_FILL);
                 scope.draw_rect([inset; 2], [across, high], ground);
                 let start = px(4.0);
                 if across > start {

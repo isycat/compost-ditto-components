@@ -139,7 +139,7 @@ fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
                         Modifier::new()
                             .fill_max_height()
                             .fill_max_width_fraction(fill.clamp(0.0, 1.0))
-                            .background(colors.primary_container.with_alpha(FIELD_FILL)),
+                            .background(colors.track.with_alpha(FIELD_FILL)),
                     )
                     .children(move || {
                         if ring != Ring::Focused && ring != Ring::Wrong {

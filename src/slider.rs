@@ -139,7 +139,7 @@ pub fn slider(
             let colors = Ditto::colors();
             canvas(move |scope: DrawScope| {
                 let on = colors.primary;
-                draw_track(&scope, [at, start], small, on, colors.primary_container);
+                draw_track(&scope, [at, start], small, on, colors.track);
             })
             .modifier(track.clone());
             text(reading.clone())

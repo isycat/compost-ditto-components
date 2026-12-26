@@ -12,7 +12,7 @@ pub struct DittoColors {
     pub primary: Color,
     /// Text and icons on primary.
     pub on_primary: Color,
-    /// The active tool, the lit row in a popup, the filled part of a number field. The same as `secondary_container`: everything chosen has one colour.
+    /// The active tool, the lit row in a popup. The same as `secondary_container`: everything chosen has one colour.
     pub primary_container: Color,
     /// Text and icons on primaryContainer.
     pub on_primary_container: Color,
@@ -20,6 +20,8 @@ pub struct DittoColors {
     pub secondary_container: Color,
     /// Text and icons on secondaryContainer.
     pub on_secondary_container: Color,
+    /// Fills that are not a selection: a switch that is off, the rest of a slider or a progress bar, the filled part of a number field.
+    pub track: Color,
     /// Second voice: things that come from outside, such as a board, a remote, a linked document.
     pub tertiary: Color,
     /// Ground of tertiary badges.
@@ -154,10 +156,11 @@ pub(crate) fn argb(value: u32) -> Color {
 pub static DARK_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors {
     primary: argb(0xFFBCB1F1),
     on_primary: argb(0xFF1F1650),
-    primary_container: argb(0xFF37364B),
+    primary_container: argb(0xFF4A3A6E),
     on_primary_container: argb(0xFFE4DDFF),
-    secondary_container: argb(0xFF37364B),
+    secondary_container: argb(0xFF4A3A6E),
     on_secondary_container: argb(0xFFE4DDFF),
+    track: argb(0xFF37364B),
     tertiary: argb(0xFF9FD0E0),
     tertiary_container: argb(0xFF1E4652),
     on_tertiary_container: argb(0xFFC7ECF9),
@@ -229,6 +232,7 @@ pub static LIGHT_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors {
     on_primary_container: argb(0xFF1D1A33),
     secondary_container: argb(0xFFE4DEF6),
     on_secondary_container: argb(0xFF1D1A33),
+    track: argb(0xFFE4DEF6),
     tertiary: argb(0xFF2E6574),
     tertiary_container: argb(0xFFC7ECF9),
     on_tertiary_container: argb(0xFF001F27),
@@ -300,6 +304,7 @@ pub static CONTRAST_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors
     on_primary_container: argb(0xFFFFFFFF),
     secondary_container: argb(0xFF45435F),
     on_secondary_container: argb(0xFFFFFFFF),
+    track: argb(0xFF45435F),
     tertiary: argb(0xFFBDEEFF),
     tertiary_container: argb(0xFF123C48),
     on_tertiary_container: argb(0xFFFFFFFF),

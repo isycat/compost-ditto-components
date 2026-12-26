@@ -272,7 +272,7 @@ pub fn progress_bar(progress: Progress, modifier: Option<Modifier>) {
         let mut within = compost_components::canvas::CanvasPath::new();
         within.add_round_rect([0.0, 0.0], [width, height], [round; 4]);
         scope.clipped(&within, |scope| {
-            scope.draw_rect([0.0, 0.0], [width, height], colors.primary_container);
+            scope.draw_rect([0.0, 0.0], [width, height], colors.track);
             let (from, long) = if share.is_some() {
                 (0.0, width * told)
             } else {

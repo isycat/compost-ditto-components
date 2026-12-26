@@ -65,15 +65,8 @@ pub fn switch(
     let colors = Ditto::colors();
     let fast = AnimationSpec::tween(Ditto::motion().fast());
     let lit = on == Marked::On;
-    let track = animate_color_as_state(
-        if lit {
-            colors.primary
-        } else {
-            colors.secondary_container
-        },
-        fast,
-    )
-    .value();
+    let track =
+        animate_color_as_state(if lit { colors.primary } else { colors.track }, fast).value();
     let knob = animate_color_as_state(
         match on {
             Marked::Mixed => colors.outline,
