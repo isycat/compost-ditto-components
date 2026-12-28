@@ -4,7 +4,6 @@ use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
     rc::Rc,
-    time::Instant,
 };
 
 use compost_components::canvas::{CanvasPaint, DrawScope};
@@ -14,6 +13,7 @@ use compost_ui::{
     MOUSE_POINTER_ID, MeasurementError, PointerEvent, PointerEventPass, PointerId,
     PointerInputScope, PressKeyEventType, Px, PxPosition,
     layout::{MeasureScope, PlacementResult, PlacementScope, layout},
+    time::Instant,
 };
 
 use crate::{
