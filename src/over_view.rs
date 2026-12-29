@@ -21,7 +21,7 @@ use crate::{
     Along, ButtonKind, Handler, IconSize, MenuEntry, Side, button, floating_content, icon_button,
     kit::*,
     menu,
-    panel::{heading_height, panel_title},
+    panel::{heading_height, heading_light, panel_title},
     panel_tabs::{TAB_SIDE, panel_tab_item},
 };
 
@@ -299,7 +299,7 @@ fn second_heading(
     on_tab: Option<CallbackWith<usize>>,
 ) {
     let start = Ditto::sizes().padding.0 - if tabs.is_empty() { 0.0 } else { TAB_SIDE.0 };
-    let stands = Modifier::new().fill_max_width().height(heading_height());
+    let stands = heading_light(Modifier::new().fill_max_width().height(heading_height()));
     row()
         .modifier(carried(stands, on_drag).padding(Padding::new(
             Dp(start),

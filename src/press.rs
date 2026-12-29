@@ -82,6 +82,7 @@ impl Pressable {
 #[derive(Clone)]
 enum Take {
     Press(Callback),
+    Words(Callback),
     Hold(String, Callback, Callback),
     Choose(bool, Callback),
     Switch(bool, CallbackWith<bool>),
@@ -97,6 +98,19 @@ pub fn pressable(under: Modifier, look: Pressable, on_click: impl Into<Callback>
     under.push_build(Pressed {
         look,
         take: Take::Press(on_click.into()),
+    })
+}
+
+/// [`pressable`] for words that lie on the surface itself, in no box of their own: a name in a row, a heading. No tone
+/// comes under the pointer, as its edges would touch the words.
+pub(crate) fn words_pressable(
+    under: Modifier,
+    look: Pressable,
+    on_click: impl Into<Callback>,
+) -> Modifier {
+    under.push_build(Pressed {
+        look,
+        take: Take::Words(on_click.into()),
     })
 }
 
@@ -174,9 +188,10 @@ impl BuildModifierNode for Pressed {
             .background_with_shape(look.ground, look.shape)
             .clip_shape(look.shape);
         let role = Some(look.role);
+        let toned = !matches!(self.take, Take::Words(_));
         let taking = match self.take.clone() {
             Take::Own(takes) => return Some(takes(ground, source, focus)),
-            Take::Press(on_click) => ground.clickable(ClickableArgs {
+            Take::Press(on_click) | Take::Words(on_click) => ground.clickable(ClickableArgs {
                 on_click,
                 enabled,
                 role,
@@ -215,7 +230,11 @@ impl BuildModifierNode for Pressed {
                 ..ToggleableArgs::default()
             }),
         };
-        Some(state_layer(taking, source))
+        Some(if toned {
+            state_layer(taking, source)
+        } else {
+            taking
+        })
     }
 }
 

@@ -1,6 +1,7 @@
 //! The frame every value sits in.
 
 use crate::{
+    DittoColors,
     kit::*,
     press::{OFF, SMALL},
     tooltip, with_ink,
@@ -11,6 +12,7 @@ use crate::{
 pub(crate) enum Ring {
     Rest,
     Pointed,
+    Dragged,
     Focused,
     Warned,
     Wrong,
@@ -30,11 +32,21 @@ impl Ring {
         }
     }
 
-    fn line(self) -> (Color, Dp) {
+    /// This one, or that of a value being dragged where nothing is wrong with it.
+    pub(crate) const fn dragged(self, dragged: bool) -> Self {
+        if dragged && !matches!(self, Self::Wrong) {
+            Self::Dragged
+        } else {
+            self
+        }
+    }
+
+    fn line(self, axis: Option<Color>) -> (Color, Dp) {
         let colors = Ditto::colors();
         match self {
             Self::Rest => (colors.edge, Dp(1.0)),
             Self::Pointed => (colors.outline, Dp(1.0)),
+            Self::Dragged => (axis.unwrap_or(colors.primary), Dp(1.0)),
             Self::Focused => (colors.primary, Dp(2.0)),
             Self::Warned => (colors.warning, Dp(1.0)),
             Self::Wrong => (colors.error, Dp(2.0)),
@@ -42,7 +54,26 @@ impl Ring {
     }
 }
 
-pub(crate) const FIELD_FILL: f32 = 0.52;
+const FIELD_FILL: f32 = 0.52;
+
+/// And while it is dragged.
+const FIELD_FILL_DRAGGED: f32 = 0.78;
+
+/// The fill of a field, and the line at its foot, which is brighter while the value is `pointed` at or `dragged`.
+pub(crate) fn fill_colors(colors: &DittoColors, pointed: bool, dragged: bool) -> (Color, Color) {
+    let strength = if dragged {
+        FIELD_FILL_DRAGGED
+    } else {
+        FIELD_FILL
+    };
+    // Only a line that is quieter at rest has any brighter to go.
+    let line = if (pointed || dragged) && colors.field_line.a < 1.0 {
+        colors.primary.with_alpha(0.95)
+    } else {
+        colors.field_line
+    };
+    (colors.field_fill.with_alpha(strength), line)
+}
 
 /// The frame every value sits in: its ground, its ring drawn inside so that nothing moves, and its slots from left to
 /// right: the axis's edge, `lead`, `content`, `trail`. `fill` is where the value stands in its range, 0 to 1, always
@@ -68,7 +99,7 @@ pub(crate) fn field_frame(
     let sizes = Ditto::sizes();
     let radius = sizes.field_radius;
     let shape = rounded(radius);
-    let (line, width) = ring.line();
+    let (line, width) = ring.line(axis);
     let height = height.unwrap_or(sizes.control);
     let lines = lines.unwrap_or(false);
     let side = side.unwrap_or(sizes.field_padding);
@@ -127,7 +158,11 @@ pub(crate) fn field_frame(
 
 #[compost]
 fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
-    let colors = Ditto::colors();
+    let (ground, foot) = fill_colors(
+        &Ditto::colors(),
+        ring == Ring::Pointed,
+        ring == Ring::Dragged,
+    );
     boxed()
         .modifier(
             Modifier::new()
@@ -142,7 +177,7 @@ fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
                         Modifier::new()
                             .fill_max_height()
                             .fill_max_width_fraction(fill.clamp(0.0, 1.0))
-                            .background(colors.track.with_alpha(FIELD_FILL)),
+                            .background(ground),
                     )
                     .children(move || {
                         if ring != Ring::Focused && ring != Ring::Wrong {
@@ -152,7 +187,7 @@ fn track(ring: Ring, fill: f32, shape: Shape, axis: Option<Color>) {
                                     .padding(Padding::new(Dp(4.0), Dp::ZERO, Dp::ZERO, Dp::ZERO))
                                     .fill_max_width()
                                     .height(Dp(2.0))
-                                    .background(colors.primary),
+                                    .background(foot),
                             );
                         }
                     });

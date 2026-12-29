@@ -1,15 +1,19 @@
 //! Where panels and bars go when they are dragged, and what a held tool and a question do.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use compost_ui::PressKeyEventType;
+use compost_components::CompostComponents;
+use compost_ui::{
+    KeyboardEvent, MOUSE_POINTER_ID, PressKeyEventType, PxPosition, testing::UiTest,
+    winit::event::ElementState,
+};
 
 use crate::{
-    Answer, BarEdge, BarPlace, DittoIcons, Edge, MenuEntry, MenuItem, MenuPart, MenuSetting,
-    PanelPlaces, PanelSpec, Pickable, Side, Tool, ToolStock, ViewBarGroup, action_bar, check_row,
-    field, icon_button,
+    Answer, BarEdge, BarPlace, DittoIcons, Edge, Limits, MenuEntry, MenuItem, MenuPart,
+    MenuSetting, PanelPlaces, PanelSpec, Pickable, Scheme, Side, Tool, ToolStock, ViewBarGroup,
+    action_bar, check_row, ditto_theme, field, icon_button,
     kit::*,
-    number_field, one_off_panel, panel_area,
+    number_field, one_off_panel, panel, panel_area,
     panel_area::{Landing, Placed, Slot},
     prompt,
     room::{Heard, Kept, Room, notes},
@@ -243,33 +247,282 @@ fn a_one_off_panel_applies_by_enter_and_cancels_by_its_button() {
     assert_eq!(heard.borrow().last().map(String::as_str), Some("cancel"));
 }
 
-#[test]
-fn a_slow_second_press_on_a_headings_name_types_another() {
-    let (heard, says) = notes();
+/// One panel, Cube, at the left, that can be renamed and has a button in its heading.
+fn cube() -> (Room, Heard, Rc<RefCell<Option<PanelPlaces>>>) {
     let kept = Rc::new(RefCell::new(None));
     let keeps = kept.clone();
-    let mut room = Room::sized(1000, 700, move || {
+    let (room, heard) = shown(move |says| {
         let places = PanelPlaces::remember(&["a"], &[], None);
         *keeps.borrow_mut() = Some(places);
-        let cube = PanelSpec::new("a", "Cube", || {}).on_rename(says.clone());
+        let acts = says.clone();
+        let cube = PanelSpec::new("a", "Cube", || {
+            text("In it");
+        })
+        .on_rename(move |name| says(name))
+        .actions(move || {
+            let acts = acts.clone();
+            icon_button(DittoIcons::ADD, "Add", move || acts("add".into()));
+        });
         panel_area(places, vec![cube]);
     });
-    room.wait(400);
-    room.press(50.0, 34.0);
-    room.let_go(50.0, 34.0);
-    room.press(50.0, 34.0);
-    room.let_go(50.0, 34.0);
-    assert!(slot_of(&kept, "a").folded, "two quick presses fold it");
-    assert_eq!(room.typed_in(), None);
-    room.wait(2000);
+    (room, heard, kept)
+}
+
+#[test]
+fn a_headings_name_is_typed_anew_by_f2_and_from_its_menu() {
+    let (mut room, heard, kept) = cube();
+    room.focus_on("Cube");
+    room.key(NamedKey::F2);
+    // In its name's field, a press and the keys are that one's own.
     room.click_on("Cube");
-    room.wait(600);
-    room.click_on("Cube");
-    room.wait(600);
+    room.key(NamedKey::Space);
+    assert!(!slot_of(&kept, "a").folded);
     room.written_over("Crate");
     room.key(NamedKey::Enter);
     assert_eq!(*heard.borrow(), ["Crate"]);
     assert_eq!(room.typed_in(), None);
+    assert!(!slot_of(&kept, "a").folded);
+
+    let [x, y] = room.middle("Cube");
+    room.click_with(PressKeyEventType::Right, x, y);
+    room.click_on("Rename");
+    assert_eq!(room.typed_in().as_deref(), Some("Cube"));
+}
+
+/// At once, as the button is let go: on the name, the empty middle, the arrow and beside that, up to the edge that sizes
+/// the column.
+#[test]
+fn one_press_anywhere_on_a_heading_folds_it() {
+    let (mut room, heard, kept) = cube();
+    let folded = || slot_of(&kept, "a").folded;
+    let at = room
+        .all("Cube")
+        .into_iter()
+        .find_map(|node| (node.role() == Role::Button).then(|| node.bounds().expect("a place")));
+    let at = at.expect("the heading is a button");
+    let middle = f64::midpoint(at.y0, at.y1) as f32;
+    let (left, right) = (at.x0 as f32, at.x1 as f32);
+    for x in [
+        left + 1.0,
+        left + 20.0,
+        left + 120.0,
+        right - 20.0,
+        right - 8.0,
+    ] {
+        let before = folded();
+        room.press(x, middle);
+        assert_eq!(folded(), before, "at {x}");
+        room.let_go(x, middle);
+        assert_eq!(folded(), !before, "at {x}");
+        assert_eq!(room.says("In it"), before, "at {x}");
+        // Folded, it is only its name and the arrow.
+        assert_eq!(room.says("Add"), before, "at {x}");
+    }
+    assert!(folded());
+    room.press(left + 20.0, middle);
+    room.let_go(left + 20.0, middle);
+    // A press on its button does only what that does, and one that moves away folds nothing.
+    room.click_on("Add");
+    assert_eq!(*heard.borrow(), ["add"]);
+    assert!(!folded());
+    room.press(left + 100.0, middle);
+    room.move_to(left + 109.0, middle);
+    room.move_to(left + 100.0, middle);
+    room.let_go(left + 100.0, middle);
+    assert!(!folded());
+}
+
+#[test]
+fn the_keys_fold_a_panel_by_its_heading() {
+    let (mut room, heard, kept) = cube();
+    let folded = || slot_of(&kept, "a").folded;
+    let presses = |room: &Room| {
+        let tree = room.ui.accessibility_snapshot().expect("a tree");
+        let buttons = tree
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.role() == Role::Button);
+        buttons.count()
+    };
+    // The heading and its Add: the arrow is none.
+    assert_eq!(presses(&room), 2);
+    room.focus_on("Cube");
+    for key in [NamedKey::Enter, NamedKey::Space] {
+        room.key(key);
+        assert!(folded(), "{key:?}");
+        room.key(key);
+        assert!(!folded(), "{key:?}");
+    }
+    room.key(NamedKey::Tab);
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["add"]);
+    assert!(!folded());
+}
+
+/// What is drawn of a panel's heading, and of a full field and one half way in it.
+struct Drawn {
+    test: UiTest<'static>,
+}
+
+const ROOM: [u32; 2] = [340, 160];
+
+impl Drawn {
+    fn of(scheme: Scheme) -> Self {
+        let test = UiTest::new()
+            .viewport(ROOM[0], ROOM[1])
+            .scale_factor(1.0)
+            .auto_advance(false)
+            .rendered(CompostComponents)
+            .content(move || {
+                ditto_theme(|| {
+                    let ground = Modifier::new().fill_max_size().background(Color::BLACK);
+                    boxed().modifier(ground).children(|| {
+                        panel("Cube", || {
+                            for value in [100.0, 50.0] {
+                                number_field(value, |_| {}, "")
+                                    .modifier(Modifier::new().width(Dp(204.0)))
+                                    .limits(Limits::new(0.0, 100.0));
+                            }
+                        })
+                        .modifier(Modifier::new().padding_all(Dp(20.0)).width(Dp(300.0)))
+                        .on_fold(|_| {})
+                        .actions(|| {
+                            icon_button(DittoIcons::ADD, "Add", || {});
+                        });
+                    });
+                })
+                .scheme(scheme)
+                .reduce_motion(true);
+            });
+        let mut drawn = Self { test };
+        drawn.settle();
+        drawn
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.test.advance(Duration::from_millis(100));
+            self.test.frame();
+        }
+    }
+
+    fn point(&mut self, x: f32, y: f32) {
+        let at = PxPosition::from_f32_xy(x, y);
+        self.test.pointer_move(MOUSE_POINTER_ID, at);
+        self.settle();
+    }
+
+    fn pixels(&mut self) -> impl Fn(u32, u32) -> [u8; 3] + use<> {
+        let pixels = self.test.read_pixels();
+        move |x, y| {
+            let at = ((y * ROOM[0] + x) * 4) as usize;
+            [0, 1, 2].map(|part| pixels[at + part])
+        }
+    }
+}
+
+fn near(one: [u8; 3], other: [u8; 3]) -> bool {
+    (0..3).all(|part| one[part].abs_diff(other[part]) <= 2)
+}
+
+fn over(under: [u8; 3], color: Color, alpha: f32) -> [u8; 3] {
+    let own = color.to_srgba8();
+    [0, 1, 2].map(|part| {
+        (f32::from(under[part]) * (1.0 - alpha) + f32::from(own[part]) * alpha).round() as u8
+    })
+}
+
+/// It fades from the top edge to nothing half way down, from side to side, on its buttons and its arrow too.
+#[test]
+fn a_headings_light_fades_and_is_no_band() {
+    let mut drawn = Drawn::of(Scheme::Dark);
+    let rest = drawn.pixels();
+    let primary = Scheme::Dark.colors().primary;
+    let mut seen = Vec::new();
+    // The name, the empty middle, the button and the arrow.
+    for x in [45.0, 180.0, 268.0, 300.0] {
+        drawn.point(x, 40.0);
+        let lit = drawn.pixels();
+        for across in [40, 150, 230, 312] {
+            let top = over(rest(across, 21), primary, 0.05);
+            assert!(near(lit(across, 21), top), "{:?} at {x}", lit(across, 21));
+            assert!(lit(across, 21) != rest(across, 21), "at {x}");
+            for down in [40, 50] {
+                assert_eq!(lit(across, down), rest(across, down), "at {x}");
+            }
+        }
+        seen.push(lit(300, 38));
+    }
+    // Its arrow has no ground and no colour of its own under the pointer.
+    assert!(seen.iter().all(|one| *one == seen[0]), "{seen:?}");
+    drawn.point(180.0, 80.0);
+    assert_eq!(drawn.pixels()(150, 21), rest(150, 21));
+}
+
+#[test]
+fn the_ring_of_a_heading_lies_within_its_edges() {
+    let mut drawn = Drawn::of(Scheme::Dark);
+    let rest = drawn.pixels();
+    for state in [ElementState::Pressed, ElementState::Released] {
+        let tab = KeyboardEvent::named(NamedKey::Tab, state);
+        drawn.test.inject_key_event(tab);
+    }
+    drawn.settle();
+    let ringed = drawn.pixels();
+    let primary = over([0; 3], Scheme::Dark.colors().primary, 1.0);
+    for (x, y) in [(150, 22), (150, 53), (23, 38), (316, 38)] {
+        assert!(
+            near(ringed(x, y), primary),
+            "{:?} at {x}, {y}",
+            ringed(x, y)
+        );
+    }
+    for (x, y) in [(150, 20), (150, 26), (150, 55), (18, 38)] {
+        assert_eq!(ringed(x, y), rest(x, y), "at {x}, {y}");
+    }
+}
+
+/// How far along a number stands is seen by its fill, not only by the line at its foot.
+#[test]
+fn a_full_field_reads_as_filled() {
+    for scheme in [Scheme::Dark, Scheme::Light, Scheme::Contrast] {
+        let colors = scheme.colors();
+        let mut drawn = Drawn::of(scheme);
+        let pixel = drawn.pixels();
+        // The first is full, the second half way: its right half is the well alone. 38 apart, 32 high.
+        let (full, half) = (60, 98);
+        let well = pixel(200, half);
+        let fill = over(well, colors.field_fill, 0.52);
+        assert!(
+            near(pixel(200, full), fill),
+            "{scheme:?} {:?}",
+            pixel(200, full)
+        );
+        assert!(
+            near(pixel(100, half), fill),
+            "{scheme:?} {:?}",
+            pixel(100, half)
+        );
+        let line = over(fill, colors.field_line, colors.field_line.a);
+        for (x, y) in [(200, full + 24), (100, half + 24)] {
+            assert!(near(pixel(x, y), line), "{scheme:?} {:?}", pixel(x, y));
+        }
+    }
+}
+
+/// The tab in front folds what they share, and another comes to the front, open.
+#[test]
+fn tabs_in_one_heading_fold_and_come_forward() {
+    let (mut room, places) = panels();
+    room.drag([100.0, 34.0], [930.0, 34.0]);
+    let slot = slot_of(&places, "a");
+    assert_eq!(slot.keys, ["c", "a"]);
+    assert_eq!(slot.front, "a");
+    room.click_on("Panel a");
+    assert!(slot_of(&places, "a").folded);
+    room.click_on("Panel c");
+    let slot = slot_of(&places, "a");
+    assert_eq!((slot.front.as_str(), slot.folded), ("c", false));
 }
 
 #[test]

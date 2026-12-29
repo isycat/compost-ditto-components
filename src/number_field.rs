@@ -18,7 +18,7 @@ use compost_ui::{
 use crate::{
     AnyMaths, DittoColors, Escapes, Handler, Measure, Shared,
     field::with_reason,
-    frame::{FIELD_FILL, Ring, field_button, field_frame},
+    frame::{Ring, field_button, field_frame, fill_colors},
     kit::*,
     lines::Lines,
     press::OFF,
@@ -134,6 +134,32 @@ impl Limits {
         (next / fine).round_ties_even() * fine
     }
 
+    /// Whether its fill's end is dragged, and so stays under the pointer.
+    fn slides(self) -> bool {
+        self.fills && !self.stepped && self.max > self.min
+    }
+
+    /// What stands at `part` of the way for a drag over `room`, in which a step may be `coarsest` at most: whole `step`s,
+    /// or round numbers as fine as that takes where a step is wider, so the fill's end stays under the pointer. No finer
+    /// than `decimals`.
+    fn slid(self, part: f64, room: f64, step: f64, decimals: usize, coarsest: f64) -> f64 {
+        let part = part.clamp(0.0, 1.0);
+        if self.bent() {
+            return self
+                .curved(self.min, part, decimals)
+                .clamp(self.min, self.max);
+        }
+        let most = (self.max - self.min) * coarsest / room.max(1.0);
+        let fine = if step <= most {
+            step
+        } else {
+            round_below(most)
+                .max(10_f64.powi(-(decimals as i32)))
+                .min(step)
+        };
+        ((self.at(part) / fine).round_ties_even() * fine).clamp(self.min, self.max)
+    }
+
     pub(crate) fn hold(self, value: f64) -> f64 {
         if self.soft {
             value
@@ -239,6 +265,21 @@ pub fn number_field(
         .trail_optional(trail);
 }
 
+/// The largest 1, 2 or 5 of a power of ten that is no more than `size`.
+fn round_below(size: f64) -> f64 {
+    let power = 10_f64.powi(size.log10().floor() as i32);
+    let fits = [5.0, 2.0]
+        .into_iter()
+        .find(|nice| nice * power <= size * (1.0 + 1e-9));
+    fits.unwrap_or(1.0) * power
+}
+
+/// How far off a fill is still the one its limits make: as far as rounding takes it.
+const EVEN: f32 = 0.005;
+
+/// What the frame leaves free around the fill.
+const FILL_EDGE: Dp = Dp(2.0);
+
 /// What a drag reads of the field while it goes on.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Now {
@@ -249,8 +290,34 @@ struct Now {
     /// How much of the field's end belongs to the controls there.
     trailing: f32,
     limits: Option<Limits>,
+    /// The limits, where the field's fill stands between them as they say. A program that fills it in a way of its own, as
+    /// a frequency's, says no number for a place: that one goes by the way it is dragged.
+    range: Option<Limits>,
     decimals: usize,
     types: bool,
+}
+
+impl Now {
+    /// The number whose fill ends at `x` in a field `wide`, ten times finer if `slowly`; none where dragging doesn't move
+    /// the fill's end.
+    fn under(&self, x: f32, wide: f32, slowly: bool) -> Option<f64> {
+        let range = self.range.filter(|range| range.slides())?;
+        let finer = if slowly { 10.0 } else { 1.0 };
+        let edge = FILL_EDGE.to_pixels_f32();
+        let room = fill_room(wide);
+        Some(range.slid(
+            f64::from((x - edge) / room),
+            f64::from(room),
+            self.step / finer,
+            self.decimals,
+            f64::from(Dp(4.0).to_pixels_f32()) / finer,
+        ))
+    }
+}
+
+/// How wide a full field's fill is, in one `wide`.
+fn fill_room(wide: f32) -> f32 {
+    (wide - 2.0 * FILL_EDGE.to_pixels_f32()).max(1.0)
 }
 
 /// What a drag, the keys and the wheel do to the number.
@@ -436,7 +503,7 @@ pub(crate) fn number_box(
         }),
     );
 
-    // Dragging: across its own width where it has limits, unless they are stepped, else 4 dp a step.
+    // Dragging: the fill's end goes with the pointer where it has limits, unless they are stepped, else 4 dp a step.
     let per_pixel = match limits {
         Some(limits) if limits.fills && !limits.stepped => {
             (limits.max - limits.min) / f64::from(width.get())
@@ -450,6 +517,8 @@ pub(crate) fn number_box(
         per_pixel,
         trailing: trailing.get(),
         limits,
+        range: limits
+            .filter(|limits| fill.is_none_or(|fill| (fill - limits.filled(value)).abs() < EVEN)),
         decimals,
         types,
     });
@@ -530,7 +599,8 @@ pub(crate) fn number_box(
             fill,
             side,
             source: enabled.then_some(source),
-            pointed: pointed || dragged.get().is_some(),
+            pointed,
+            dragged: dragged.get().is_some(),
         };
         let mut pressed = dragged_over(Modifier::new().fill_max_width());
         if drags {
@@ -611,7 +681,7 @@ pub(crate) fn number_box(
             sized = sized.hover_cursor_icon(CursorIcon::Pointer);
         }
         sized = ranged(sized);
-        let ring = Ring::of(wrong, typing.focused(), pointed || dragged.get().is_some());
+        let ring = Ring::of(wrong, typing.focused(), pointed).dragged(dragged.get().is_some());
         let (text, name, placeholder, result) = (
             text.clone(),
             name.clone(),
@@ -830,6 +900,7 @@ struct Resting {
     side: Dp,
     source: Option<State<InteractionState>>,
     pointed: bool,
+    dragged: bool,
 }
 
 /// A number's field while the keyboard is elsewhere, as one element that draws all of it the way
@@ -988,12 +1059,12 @@ fn draw_frame(scope: &DrawScope, look: &Resting, colors: &DittoColors, radius: D
         scope.clipped(&inside, |scope| {
             if let Some(fill) = fill {
                 let across = (wide - 2.0 * inset) * fill.min(1.0);
-                let ground = colors.track.with_alpha(FIELD_FILL);
+                let (ground, foot) = fill_colors(colors, look.pointed, look.dragged);
                 scope.draw_rect([inset; 2], [across, high], ground);
                 let start = px(4.0);
                 if across > start {
                     let at = [inset + start, tall - 2.0 * inset];
-                    scope.draw_rect(at, [across - start, inset], colors.primary);
+                    scope.draw_rect(at, [across - start, inset], foot);
                 }
             }
             if let Some(axis) = look.axis {
@@ -1002,7 +1073,9 @@ fn draw_frame(scope: &DrawScope, look: &Resting, colors: &DittoColors, radius: D
         });
     }
     let line = px(1.0);
-    let edge = if look.pointed {
+    let edge = if look.dragged {
+        look.axis.unwrap_or(colors.primary)
+    } else if look.pointed {
         colors.outline
     } else {
         colors.edge
@@ -1068,9 +1141,17 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
     };
     let pointer = down.change.pointer_id;
     let escaped = Rc::new(Cell::new(false));
+    let on = Rc::new(Cell::new(false));
+    // Put back as Escape is pressed: the pointer may lie still from then on.
     let escape = Handler::new({
-        let escaped = escaped.clone();
-        move |()| escaped.set(true)
+        let (escaped, on) = (escaped.clone(), on.clone());
+        move |()| {
+            escaped.set(true);
+            if on.replace(false) {
+                moves.dragged.set(None);
+                moves.back.call();
+            }
+        }
     });
     let _held = Held(escapes.clone(), escape.clone(), moves.dragged);
     // How far a press goes and is still one: a finger rolls as it taps.
@@ -1082,8 +1163,10 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
     .to_pixels_f32();
     let mut at = start.x;
     let mut gone = 0.0;
+    // How far the fill's end stands from the pointer: only once Shift has made it go slower.
+    let mut apart = 0.0;
+    let wide = down.size.width.to_f32();
     let mut now = from;
-    let mut on = false;
     loop {
         let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
         if event.is_cancelled() {
@@ -1095,12 +1178,12 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
                 .any(|change| change.pointer_id == pointer && change.is_consumed())
         };
         let near = across.is_none_or(|across| across.abs() <= slop);
-        if !taken(&event) && !on && !escaped.get() && near && !event.is_release() {
+        if !taken(&event) && !on.get() && !escaped.get() && near && !event.is_release() {
             // Until it is a drag, what is around may still make the movement its own, in whichever pass it hears it.
             scope.await_pointer_event(PointerEventPass::Final).await;
         }
         if taken(&event) {
-            if on {
+            if on.get() {
                 moves.dragged.set(None);
                 moves.back.call();
             }
@@ -1118,8 +1201,7 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         }
         let ends = released || cancelled;
         if escaped.get() || cancelled {
-            if on {
-                on = false;
+            if on.replace(false) {
                 moves.dragged.set(None);
                 moves.back.call();
             }
@@ -1130,17 +1212,22 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         }
         let fine = event.key_modifiers.shift_key();
         if released {
-            if on {
+            if on.get() {
                 moves.dragged.set(None);
                 let sum = moves.now.with(|now| now.sum.clone());
                 moves
                     .set
                     .call((now, sum.map(|sum| last_number_changed(&sum, now - from))));
             } else if !moves.now.with(|now| now.types) {
-                if let Some(limits) = moves.now.with(|now| now.limits) {
-                    let here = event.cursor_position.unwrap_or(start);
-                    let share = f64::from(here.x / down.size.width.to_f32()).clamp(0.0, 1.0);
-                    moves.set.call((moves.held.call(limits.at(share)), None));
+                let here = event.cursor_position.unwrap_or(start);
+                let to = moves.now.with(|now| {
+                    now.under(here.x, wide, false).or_else(|| {
+                        let share = f64::from(here.x / wide).clamp(0.0, 1.0);
+                        now.limits.map(|limits| limits.at(share))
+                    })
+                });
+                if let Some(to) = to {
+                    moves.set.call((moves.held.call(to), None));
                 }
             } else {
                 typing.requester.request_focus();
@@ -1155,13 +1242,27 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
         at = here.x;
         gone += f64::from(if fine { moved / 10.0 } else { moved });
         let across = here.x - start.x;
-        if !on && across.abs() > slop {
-            on = true;
+        if on.get() && fine {
+            apart -= moved * 0.9;
+        }
+        if !on.get() && across.abs() > slop {
+            on.set(true);
             // It counts from where it began to be a drag.
-            gone = f64::from(across - across.signum() * slop);
+            gone = f64::from(across - across.signum() * slop) / if fine { 10.0 } else { 1.0 };
+            // With Shift it goes on from where it stood; without, the fill's end comes to the pointer.
+            if let Some(range) = moves.now.with(|now| now.range).filter(|_| fine) {
+                let end = FILL_EDGE.to_pixels_f32() + fill_room(wide) * range.filled(Some(from));
+                apart = end - here.x;
+            }
             escapes.add(escape.clone());
         }
-        if on {
+        if on.get() {
+            // A kept sum changes in its last number, by how far it is dragged.
+            let under = moves.now.with(|now| {
+                (now.sum.is_none())
+                    .then(|| now.under(here.x + apart, wide, fine))
+                    .flatten()
+            });
             let (step, per_pixel) = moves.now.with(|now| (now.step, now.per_pixel));
             let bent = moves
                 .now
@@ -1169,14 +1270,16 @@ async fn drag(mut scope: PointerInputScope, typing: Typing, moves: Moves, escape
                 .filter(|limits| limits.bent() && !limits.stepped);
             // Rounded to the step, so a drag comes to round numbers; what is typed is never rounded.
             let step = if fine { step / 10.0 } else { step };
-            let next = bent.map_or_else(
-                || ((from + gone * per_pixel) / step).round_ties_even() * step,
-                |limits| {
-                    let part = gone / f64::from(down.size.width.to_f32());
-                    limits.curved(from, part, moves.now.with(|now| now.decimals))
-                },
-            );
-            let next = settled(moves.held.call(next));
+            let gone_to = || {
+                bent.map_or_else(
+                    || ((from + gone * per_pixel) / step).round_ties_even() * step,
+                    |limits| {
+                        let part = gone / f64::from(wide);
+                        limits.curved(from, part, moves.now.with(|now| now.decimals))
+                    },
+                )
+            };
+            let next = settled(moves.held.call(under.unwrap_or_else(gone_to)));
             if next != now {
                 now = next;
                 moves.dragged.set(Some(next));

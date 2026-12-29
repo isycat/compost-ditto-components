@@ -392,7 +392,7 @@ fn a_search_emptied_is_left_by_the_next_escape() {
     assert_eq!(left.get(), 2);
 }
 
-/// Across the whole field it goes from the least to the most, and the same way always multiplies by the same.
+/// The number under the pointer, wherever it started: the same way always multiplies by the same.
 #[test]
 fn a_wide_range_is_dragged_by_what_it_multiplies() {
     fn after(from: f64, limits: Limits) -> f64 {
@@ -423,13 +423,11 @@ fn a_wide_range_is_dragged_by_what_it_multiplies() {
         logarithmic: true,
         ..straight
     };
-    let (small, large) = (after(0.1, wide) / 0.1, after(10.0, wide) / 10.0);
-    assert!(small > 2.0, "{small}");
-    assert!(
-        (small * 0.9..=small * 1.1).contains(&large),
-        "{small}, {large}"
-    );
-    assert_eq!(after(90.0, wide), 100.0);
+    // At 115 of 150, its fill ending within 2 of either side.
+    let to = after(0.1, wide);
+    assert_eq!(to, after(10.0, wide));
+    let share = f64::from(wide.filled(Some(to)));
+    assert!((share - 113.0 / 146.0).abs() < 0.01, "{to}");
     // With nothing to multiply from, it is straight.
     let nothing = Limits {
         logarithmic: true,
@@ -965,6 +963,111 @@ fn a_stepped_range_fills_but_drags_by_its_step() {
     }
     room.let_go(63.0, 10.0);
     assert!((spacing.get() - 2.0).abs() < 1e-9, "{}", spacing.get());
+}
+
+/// A field 104 wide, its fill 100, from `from`, that is dragged as `drags` does: what is set.
+fn slid(from: f64, limits: Limits, step: f64, drags: impl FnOnce(&mut Room)) -> f64 {
+    let kept = Kept::new();
+    let keeps = kept.clone();
+    let mut room = Room::of(move || {
+        let value = keeps.here(from);
+        number_field(value.get(), move |now| value.set(now), "Size")
+            .modifier(wide(104.0))
+            .step(step)
+            .limits(limits);
+    });
+    drags(&mut room);
+    kept.get()
+}
+
+/// Past 3 px, wherever it was pressed and whatever it stood at.
+#[test]
+fn a_fills_end_is_dragged_under_the_pointer() {
+    let ranges = [
+        (0.0, 100.0, 1.0),
+        (-100.0, 100.0, 1.0),
+        (0.0, 1.0, 0.1),
+        (0.0, 25.0, 1.0),
+    ];
+    for (min, max, step) in ranges {
+        let limits = Limits::new(min, max);
+        for pressed in [10.0, 90.0] {
+            let to = slid(max, limits, step, |room| {
+                room.drag([pressed, 10.0], [52.0, 10.0])
+            });
+            let share = limits.filled(Some(to));
+            assert!(
+                (share - 0.5).abs() <= 0.025,
+                "{min} to {max}, {pressed}: {to}"
+            );
+        }
+    }
+    let limits = Limits::new(0.0, 100.0);
+    let ends = |x: f32| slid(40.0, limits, 1.0, |room| room.drag([50.0, 10.0], [x, 10.0]));
+    assert_eq!([ends(150.0), ends(-20.0)], [100.0, 0.0]);
+    // Less is a press, which types.
+    assert_eq!(ends(53.0), 40.0);
+    let wide = Limits::new(0.01, 100.0).logarithmic();
+    let to = slid(100.0, wide, 1.0, |room| {
+        room.drag([10.0, 10.0], [52.0, 10.0])
+    });
+    assert!((wide.filled(Some(to)) - 0.5).abs() < 0.01, "{to}");
+}
+
+#[test]
+fn shift_drags_a_fill_from_where_it_stands() {
+    let limits = Limits::new(0.0, 100.0);
+    let to = slid(80.0, limits, 1.0, |room| {
+        room.press(20.0, 10.0);
+        room.holding(ModifiersState::SHIFT, |room| {
+            for x in 21..=60 {
+                room.move_to(x as f32, 10.0);
+            }
+        });
+        // It doesn't leap as Shift is let go.
+        room.move_to(61.0, 10.0);
+        room.let_go(61.0, 10.0);
+    });
+    assert!((82.0..=86.0).contains(&to), "{to}");
+}
+
+/// From 20, pressed at 35% and dragged to 85% of the way.
+#[test]
+fn a_fill_goes_to_the_pointer_and_with_shift_a_tenth_as_far() {
+    let drags = |room: &mut Room| {
+        room.press(37.0, 10.0);
+        room.move_to(40.0, 10.0);
+        for x in [41.0, 60.0, 87.0] {
+            room.move_to(x, 10.0);
+        }
+        room.let_go(87.0, 10.0);
+    };
+    let limits = Limits::new(0.0, 100.0);
+    assert_eq!(slid(20.0, limits, 1.0, drags), 85.0);
+    let slowly = |room: &mut Room| room.holding(ModifiersState::SHIFT, drags);
+    let to = slid(20.0, limits, 1.0, slowly);
+    assert!((24.5..=25.0).contains(&to), "{to}");
+}
+
+/// With the pointer lying still.
+#[test]
+fn escape_puts_a_dragged_number_back_at_once() {
+    let (heard, says) = notes();
+    let mut room = Room::keyed(400, 500, move || {
+        let lives = says.clone();
+        number_field(40.0, |_| {}, "Size")
+            .modifier(wide(104.0))
+            .on_live(move |now: f64| lives(format!("{now}")))
+            .limits(Limits::new(0.0, 100.0));
+    });
+    room.carry([20.0, 10.0], [82.0, 10.0]);
+    assert_eq!(heard.borrow().last().map(String::as_str), Some("80"));
+    room.key(NamedKey::Escape);
+    assert_eq!(heard.borrow().last().map(String::as_str), Some("40"));
+    let count = heard.borrow().len();
+    room.move_to(60.0, 10.0);
+    room.let_go(60.0, 10.0);
+    assert_eq!(heard.borrow().len(), count);
 }
 
 #[test]

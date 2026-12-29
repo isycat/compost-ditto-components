@@ -9,7 +9,8 @@ use compost_ui::{
 
 use crate::{DittoMotion, Escapes, Handler, kit::*};
 
-const LIFT: Dp = Dp(8.0);
+/// How far a press goes before it lifts what it is on.
+pub(crate) const LIFT: Dp = Dp(8.0);
 /// How far a finger that rests may stray.
 pub(crate) const TOUCH_SLOP: Dp = Dp(18.0);
 

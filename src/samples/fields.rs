@@ -112,6 +112,17 @@ pub(super) fn samples() -> Vec<Sample> {
                 });
             });
         }),
+        Sample::new("NumberFill", 110, || {
+            line(|| {
+                for (says, value) in [("Lowest", 0.0), ("Middle", 50.0), ("Highest", 100.0)] {
+                    said(says, 150.0, move || {
+                        number_field(value, heard, says)
+                            .unit(Measure::MILLIMETRES)
+                            .limits(Limits::new(0.0, 100.0));
+                    });
+                }
+            });
+        }),
         Sample::new("SearchField", 74, || {
             line(|| {
                 search_field("", heard, "Find an element")

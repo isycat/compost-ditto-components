@@ -20,8 +20,12 @@ pub struct DittoColors {
     pub secondary_container: Color,
     /// Text and icons on secondaryContainer.
     pub on_secondary_container: Color,
-    /// Fills that are not a selection: a switch that is off, the rest of a slider or a progress bar, the filled part of a number field.
+    /// Fills that are not a selection: a switch that is off, the rest of a slider or a progress bar.
     pub track: Color,
+    /// How far along a number stands in its field, laid on at 52%, 78% while it is dragged. Nothing else.
+    pub field_fill: Color,
+    /// The 2 px line at the foot of `field_fill`, quieter than the number in the dark scheme.
+    pub field_line: Color,
     /// Second voice: things that come from outside, such as a board, a remote, a linked document.
     pub tertiary: Color,
     /// Ground of tertiary badges.
@@ -163,6 +167,8 @@ pub static DARK_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors {
     secondary_container: argb(0xFF4A3A6E),
     on_secondary_container: argb(0xFFE4DDFF),
     track: argb(0xFF37364B),
+    field_fill: argb(0xFF4D456B),
+    field_line: argb(0xFFBCB1F1).with_alpha(0.63),
     tertiary: argb(0xFF9FD0E0),
     tertiary_container: argb(0xFF1E4652),
     on_tertiary_container: argb(0xFFC7ECF9),
@@ -236,6 +242,8 @@ pub static LIGHT_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors {
     secondary_container: argb(0xFFE4DEF6),
     on_secondary_container: argb(0xFF1D1A33),
     track: argb(0xFFE4DEF6),
+    field_fill: argb(0xFFE4DEF6),
+    field_line: argb(0xFF5D50A8),
     tertiary: argb(0xFF2E6574),
     tertiary_container: argb(0xFFC7ECF9),
     on_tertiary_container: argb(0xFF001F27),
@@ -309,6 +317,8 @@ pub static CONTRAST_COLORS: LazyLock<DittoColors> = LazyLock::new(|| DittoColors
     secondary_container: argb(0xFF45435F),
     on_secondary_container: argb(0xFFFFFFFF),
     track: argb(0xFF45435F),
+    field_fill: argb(0xFF45435F),
+    field_line: argb(0xFFD9D0FF),
     tertiary: argb(0xFFBDEEFF),
     tertiary_container: argb(0xFF123C48),
     on_tertiary_container: argb(0xFFFFFFFF),

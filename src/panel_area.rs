@@ -24,8 +24,9 @@ use crate::{
     carry::carries,
     graph::density,
     kit::*,
-    panel::{panel_frame, panel_name, panel_title},
+    panel::{panel_frame, panel_name, panel_title, with_rename},
     popover,
+    press::words_pressable,
 };
 
 /// One of the panels a [`panel_area`] places: a [`panel`](crate::panel()) by its key, under which its place is kept.
@@ -35,7 +36,7 @@ pub struct PanelSpec {
     pub key: String,
     /// What its heading says.
     pub title: String,
-    /// Hears a new title, typed in the heading after a slow second press on it; without, a press there does nothing.
+    /// Hears a new title, typed in the heading: F2 in the panel begins that, and Rename in the heading's menu.
     pub on_rename: Option<Handler<String>>,
     /// Stands before its title.
     pub icon: Option<Symbol>,
@@ -74,7 +75,7 @@ impl PanelSpec {
         }
     }
 
-    /// Lets its title be typed anew in the heading, after a slow second press on it.
+    /// Lets its title be typed anew in the heading, by F2 or from its menu.
     pub fn on_rename(self, renames: impl Fn(String) + 'static) -> Self {
         Self {
             on_rename: Some(Handler::new(renames)),
@@ -943,6 +944,8 @@ fn placed_panel(
         held: remember(|| None),
         escapes: Escapes::current(),
     };
+    let naming = remember_with_key(front.key.clone(), || false);
+    let renames = specs.len() == 1 && front.on_rename.is_some();
     let headed = carrying.handles(Modifier::new(), slot.keys.clone(), true, || 0.0);
     let (words, now, spec) = (Ditto::words(), slot.clone(), front.clone());
     let menu = move || {
@@ -990,6 +993,11 @@ fn placed_panel(
             .menu
             .as_ref()
             .map_or_else(Vec::new, |menu| menu.call(()));
+        let own = if renames {
+            with_rename(own, &words.rename(), move || naming.set(true))
+        } else {
+            own
+        };
         if own.is_empty() {
             every
         } else if spec.named {
@@ -1001,7 +1009,18 @@ fn placed_panel(
     let (key_of, scrolls, content) = (front.key.clone(), front.scrolls, front.content.clone());
     let actions = front.actions.clone();
     let (shown, before, before_ink) = (front.key.clone(), front.icon, front.icon_color);
+    let mut stands = Modifier::new().fill_max_width();
+    if renames {
+        stands = stands.on_key_event(move |event| {
+            let begins = event.is(NamedKey::F2) && event.is_key_down() && !naming.get();
+            if begins {
+                naming.set(true);
+            }
+            begins
+        });
+    }
     panel_frame(
+        front.title.clone(),
         move || {
             if let [lone] = &specs[..] {
                 if let Some(before) = before {
@@ -1015,7 +1034,7 @@ fn placed_panel(
                         .size(Ditto::sizes().small_icon)
                         .tint(before_ink.unwrap_or_else(Ditto::quiet_ink));
                 }
-                panel_name(lone.title.clone(), Modifier::new().weight(1.0))
+                panel_name(lone.title.clone(), naming, Modifier::new().weight(1.0))
                     .on_rename_optional(lone.on_rename.clone());
                 return;
             }
@@ -1041,9 +1060,13 @@ fn placed_panel(
                             let look = Pressable::new(rounded(Dp(4.0)));
                             let to = spec.key.clone();
                             let fronts = move || {
-                                places.change(&to, |slot| slot.front.clone_from(&to));
+                                // The tab in front folds the panel, as its heading does; another comes to the front, open.
+                                places.change(&to, |slot| {
+                                    slot.folded = slot.front == to && !slot.folded;
+                                    slot.front.clone_from(&to);
+                                });
                             };
-                            panel_title(spec.title.clone(), pressable(carried, look, fronts))
+                            panel_title(spec.title.clone(), words_pressable(carried, look, fronts))
                                 .quiet(spec.key != shown);
                         });
                     }
@@ -1051,7 +1074,7 @@ fn placed_panel(
         },
         move || content.call(()),
     )
-    .modifier(Modifier::new().fill_max_width())
+    .modifier(stands)
     .folded(slot.folded)
     .on_fold(move |fold: bool| places.change(&key_of, |slot| slot.folded = fold))
     .headed(headed)

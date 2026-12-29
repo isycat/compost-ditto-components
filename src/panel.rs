@@ -1,21 +1,22 @@
 //! Panels, and what folds.
 
-use std::time::Duration;
-
-use compost_components::animated_visibility::{VisibilityTransition, animated_visibility};
-use compost_foundation::pointer_gestures::{
-    DOUBLE_TAP_TIMEOUT, TapHandlers, detect_double_tap_gestures,
-};
+use compost_components::canvas::{CanvasPaint, DrawScope};
 use compost_ui::{
-    PointerEventPass, PressKeyEventType, PxPosition, modifier::FocusModifierExt as _,
-    provide_context, time::Instant,
+    CursorEventContent, DownRequirement, FocusState, PointerEventPass, PointerInputScope,
+    PressKeyEventType, PxPosition,
+    modifier::{
+        BuildModifierNode, CursorModifierExt as _, FocusModifierExt as _, ModifierBuildContext,
+        ModifierCapabilityExt as _,
+    },
+    provide_context,
+    winit::window::CursorIcon,
 };
 
 use crate::{
-    Handler, MenuEntry, answer_row,
-    carry::TOUCH_SLOP,
-    context_menu, floating_content, icon_button, inline_edit,
-    kit::*,
+    DittoSizes, Handler, IconSize, MenuEntry, MenuItem, answer_row,
+    carry::LIFT,
+    context_menu, ditto_sized, floating_content, inline_edit,
+    kit::{Latest, latest, *},
     place::{PanelAround, tells_where, with_panel_around},
     property_rows, scroll_column,
     typed::KeysBack,
@@ -46,8 +47,9 @@ pub enum Edge {
 /// - `icon` — a picture before its title.
 /// - `docked` — the side of the window it fills.
 /// - `folded` — whether only its heading shows.
-/// - `on_fold` — takes whether it shall be, from its arrow or a double press; without it, it doesn't fold.
-/// - `actions` — at most two small icon buttons, which still work while it is folded.
+/// - `on_fold` — takes whether it shall be, from one press anywhere on its heading, which is one button; its arrow only
+///   shows whether it is open. Without it, it doesn't fold.
+/// - `actions` — at most two icon buttons, which are there while it is open.
 /// - `menu` — whatever else its heading can do, on a right press.
 /// - `scrolls` — false for a list or table that scrolls by itself, which then has the panel's whole width.
 #[compost]
@@ -63,8 +65,9 @@ pub fn panel(
     menu: Option<CallbackWith<(), Vec<MenuEntry>>>,
     scrolls: Option<bool>,
 ) {
+    let name = title.clone();
     let heading = move || heading_words(title.clone(), icon, None);
-    panel_frame(heading, move || content.render())
+    panel_frame(name, heading, move || content.render())
         .modifier(modifier.unwrap_or_default())
         .docked_optional(docked)
         .folded(folded.unwrap_or(false))
@@ -87,69 +90,194 @@ pub(crate) fn panel_title(title: String, modifier: Modifier, quiet: Option<bool>
         });
 }
 
-/// How long after the first press a second one on a panel's name still belongs to it.
-const SECOND_PRESS: Duration = Duration::from_secs(3);
-
-/// The name in a panel's heading. A slow second press on it begins typing another, where `on_rename` hears that; two
-/// quick ones fold the panel.
+/// The name in a panel's heading, typed anew while `naming` says so, where `on_rename` hears that.
 #[compost]
-pub(crate) fn panel_name(title: String, modifier: Modifier, on_rename: Option<Handler<String>>) {
-    let naming = remember(|| false);
-    let Some(on_rename) = on_rename else {
+pub(crate) fn panel_name(
+    title: String,
+    naming: State<bool>,
+    modifier: Modifier,
+    on_rename: Option<Handler<String>>,
+) {
+    let Some(on_rename) = on_rename.filter(|_| naming.get()) else {
         panel_title(title, modifier);
         return;
     };
-    if naming.get() {
-        inline_edit(
-            title,
-            move |name| on_rename.call(name),
-            move |_| naming.set(false),
-        )
-        .modifier(modifier)
-        .style(Ditto::types().panel_title);
-        return;
+    inline_edit(
+        title,
+        move |name| on_rename.call(name),
+        move |_| naming.set(false),
+    )
+    .modifier(modifier)
+    .style(Ditto::types().panel_title);
+}
+
+/// What the program `said` for the menu of a heading that can be renamed, with Rename first of all, but where the program
+/// has one of its own, as a thing's own menu does.
+pub(crate) fn with_rename(
+    said: Vec<MenuEntry>,
+    words: &str,
+    on_rename: impl Fn() + 'static,
+) -> Vec<MenuEntry> {
+    let renames = |entry: &MenuEntry| match entry {
+        MenuEntry::Item(item) => item.words.trim_end_matches(['…', '.']) == words,
+        _ => false,
+    };
+    if said.iter().any(renames) {
+        return said;
     }
-    boxed().modifier(modifier).children(move || {
-        // Only watched, so that the heading still folds the panel and carries it.
-        let watched = Modifier::new().pointer_input_once(move |mut scope| async move {
-            let pass = PointerEventPass::Initial;
-            let mut last = None::<Instant>;
-            loop {
-                let event = scope.await_pointer_event(pass).await;
-                if !event.is_press()
-                    || !event.is_pressed(PressKeyEventType::Left)
-                    || !event.is_pointer_inside()
-                {
-                    continue;
-                }
-                let Some(press) = event.changes.first().cloned() else {
-                    continue;
-                };
-                let from = event.cursor_position.unwrap_or(PxPosition::ZERO);
-                let since = last.map(|last| press.timestamp.saturating_duration_since(last));
-                let mut still = true;
-                loop {
-                    let now = scope.await_pointer_event(pass).await;
-                    if now.is_cancelled() {
-                        break;
-                    }
-                    let at = now.cursor_position.unwrap_or(from);
-                    still &= at.distance_to(from) < TOUCH_SLOP.to_pixels_f32();
-                    if !now.is_pressed(PressKeyEventType::Left) {
-                        break;
-                    }
-                }
-                last = still.then_some(press.timestamp);
-                if still
-                    && since
-                        .is_some_and(|since| (DOUBLE_TAP_TIMEOUT..=SECOND_PRESS).contains(&since))
-                {
-                    naming.set(true);
-                }
-            }
-        });
-        panel_title(title.clone(), watched);
+    let rename = MenuItem::new(words, on_rename).keys("F2");
+    [vec![rename.into()], said].concat()
+}
+
+/// How strong a floating panel's heading lights at its top edge, and how far down it the light has gone.
+const HEADING_LIGHT: f32 = 0.05;
+const LIGHT_REACH: f32 = 0.5;
+
+/// The light on a floating panel's heading while the pointer is anywhere on it, its buttons too: from its top edge, gone
+/// half way down, and never a band. The panel's own shape rounds its corners. It comes and goes at once.
+pub(crate) fn heading_light(under: Modifier) -> Modifier {
+    under.push_build(HeadingLight)
+}
+
+struct HeadingLight;
+
+impl BuildModifierNode for HeadingLight {
+    fn materialize(&self, context: &mut ModifierBuildContext) -> Option<Modifier> {
+        let over = context.state(InteractionState::new);
+        let watched = Modifier::new().hoverable(over, true);
+        if !over.with(InteractionState::is_hovered) {
+            return Some(watched);
+        }
+        let color = Ditto::colors().primary;
+        Some(watched.draw_behind(move |scope: DrawScope| {
+            let stops = [
+                (0.0, color.with_alpha(HEADING_LIGHT)),
+                (LIGHT_REACH, color.with_alpha(0.0)),
+            ];
+            scope.draw_linear_gradient([0.0, 0.0], [0.0, scope.height], &stops);
+        }))
+    }
+}
+
+/// How a panel's heading folds it.
+#[derive(Clone)]
+struct Folding {
+    /// What a screen reader calls it.
+    name: String,
+    /// And what a press does.
+    says: String,
+    /// The newest, so that a panel drawn anew between press and release still hears it.
+    fold: Latest<Option<Callback>>,
+    keys: FocusRequester,
+    /// Which of Enter and Space went down on it.
+    held: State<Option<NamedKey>>,
+}
+
+/// A panel's heading, which folds it at one press, as that is let go: the hand over all of it, and one stop for the keys,
+/// with a ring inside its edges. What is typed in it, or pressed on a button of it, doesn't press it.
+fn folds(under: Modifier, folding: Folding) -> Modifier {
+    let Folding {
+        name,
+        says,
+        fold,
+        keys,
+        held,
+    } = folding;
+    let press = Callback::new(move || {
+        if let Some(fold) = fold.get() {
+            fold.call();
+        }
     });
+    let ringed = if keys.is_focus_visible() {
+        let color = Ditto::colors().primary;
+        // Its middle 3 px within the heading's edges.
+        under.draw_over(move |scope: DrawScope| {
+            let px = |dp: f64| Dp(dp).to_pixels_f32();
+            scope.draw_round_rect(
+                [px(3.0); 2],
+                [scope.width - px(6.0), scope.height - px(6.0)],
+                px(8.0),
+                CanvasPaint::stroke(color, px(2.0)),
+            );
+        })
+    } else {
+        under
+    };
+    ringed
+        .semantics(SemanticsArgs {
+            label: Some(name),
+            role: Some(Role::Button),
+            state_description: Some(says),
+            on_click: Some(press),
+            ..SemanticsArgs::default()
+        })
+        .on_focus_changed(move |_: FocusState| {
+            held.set_if_changed(None);
+        })
+        .on_key_event(move |event| {
+            let pressed = event
+                .named()
+                .filter(|key| matches!(key, NamedKey::Enter | NamedKey::Space));
+            // On one of its buttons, or in its name's field, they are that one's own.
+            if pressed.is_none() || !keys.is_focused() {
+                return false;
+            }
+            // Once, as it is let go, however long it is held.
+            if event.is_key_down() {
+                held.set_if_changed(pressed);
+            } else if held.get() == pressed {
+                held.set(None);
+                press.call();
+            }
+            true
+        })
+        .focus_requester(keys)
+        .focusable()
+        .hover_cursor_icon(CursorIcon::Pointer)
+        .pointer_input_once(move |mut scope| async move {
+            scope
+                .await_each_gesture(move |scope| heading_press(scope, press))
+                .await;
+        })
+}
+
+async fn heading_press(mut scope: PointerInputScope, press: Callback) {
+    let (pass, left) = (PointerEventPass::Main, Some(PressKeyEventType::Left));
+    let Some(mut down) = scope
+        .await_first_down(pass, left, DownRequirement::Unconsumed)
+        .await
+    else {
+        return;
+    };
+    down.consume();
+    let pointer = down.change.pointer_id;
+    let start = down.local_position.unwrap_or(PxPosition::ZERO);
+    loop {
+        let mut event = scope.await_pointer_event(pass).await;
+        if event.is_cancelled() {
+            return;
+        }
+        let Some(change) = (event.changes.iter_mut()).find(|change| change.pointer_id == pointer)
+        else {
+            continue;
+        };
+        if change.is_consumed() || matches!(change.content, CursorEventContent::Cancelled(_)) {
+            return;
+        }
+        let released = matches!(change.content, CursorEventContent::Released(_));
+        if released {
+            change.consume();
+        }
+        // Once it has gone far enough to carry the panel it folds nothing, wherever it is let go.
+        let here = event.cursor_position.unwrap_or(start);
+        if here.distance_to(start) >= LIFT.to_pixels_f32() {
+            return;
+        }
+        if released {
+            press.call();
+            return;
+        }
+    }
 }
 
 /// How high a panel's heading is.
@@ -218,9 +346,10 @@ fn heading_words(title: String, icon: Option<Symbol>, icon_color: Option<Color>)
     panel_title(title, Modifier::new().weight(1.0));
 }
 
-/// A panel, `headed` being the gestures its heading has beyond folding.
+/// A panel called `name`, `headed` being the gestures its heading has beyond folding.
 #[compost]
 pub(crate) fn panel_frame(
+    name: String,
     heading: RenderSlot,
     content: RenderSlot,
     modifier: Option<Modifier>,
@@ -243,33 +372,36 @@ pub(crate) fn panel_frame(
     };
     let headed = headed.unwrap_or_default();
     let entries = move || menu.map_or_else(Vec::new, |menu| menu.call(()));
+    let words = Ditto::words();
+    let folding = Folding {
+        name,
+        says: if folded { words.open() } else { words.fold() },
+        fold: latest(on_fold.map(|on_fold| Callback::new(move || on_fold.call(!folded)))),
+        keys: remember(FocusRequester::new).get(),
+        held: remember(|| None),
+    };
+    let floats = docked.is_none();
     boxed().modifier(ground).children(move || {
-        let headed = headed.clone();
+        let (headed, folding) = (headed.clone(), folding.clone());
         panel_content(around, move || {
-            let headed = headed.clone();
+            let (headed, folding) = (headed.clone(), folding.clone());
             column()
                 .modifier(Modifier::new().fill_max_width())
                 .children(move || {
-                    let headed = headed.clone();
+                    let (headed, folding) = (headed.clone(), folding.clone());
                     context_menu(entries, move || {
                         let mut held = Modifier::new().fill_max_width().height(heading_height());
-                        if let Some(on_fold) = on_fold {
-                            // The taps outside the drag: they keep each press to themselves, and the drag must see it first.
-                            let double = CallbackWith::new(move |_| on_fold.call(!folded));
-                            held = held.pointer_input(
-                                (folded, on_fold),
-                                move |mut scope| async move {
-                                    let taps = TapHandlers {
-                                        on_double_tap: Some(double),
-                                        ..TapHandlers::default()
-                                    };
-                                    detect_double_tap_gestures(&mut scope, taps).await;
-                                },
-                            );
+                        if on_fold.is_some() {
+                            // Outside the drag, which must see each press first.
+                            held = folds(held, folding.clone());
+                        }
+                        held = held.then(headed.clone());
+                        if floats {
+                            held = heading_light(held);
                         }
                         let side = Ditto::sizes().padding.0;
                         row()
-                            .modifier(held.then(headed.clone()).padding(Padding::new(
+                            .modifier(held.padding(Padding::new(
                                 Dp(side),
                                 Dp::ZERO,
                                 Dp(4.0),
@@ -279,12 +411,14 @@ pub(crate) fn panel_frame(
                             .cross_axis_alignment(CrossAxisAlignment::Center)
                             .children(move || {
                                 heading.render();
-                                if let Some(actions) = actions {
-                                    actions.render();
-                                }
-                                if let Some(on_fold) = on_fold {
-                                    fold_button(folded, move || on_fold.call(!folded));
-                                }
+                                ditto_sized(DittoSizes::COMPACT, || {
+                                    if let Some(actions) = actions.filter(|_| !folded) {
+                                        actions.render();
+                                    }
+                                    if on_fold.is_some() {
+                                        fold_mark(folded);
+                                    }
+                                });
                             });
                     });
                     unfolding(!folded, move || {
@@ -315,15 +449,22 @@ fn panel_content(around: PanelAround, content: RenderSlot) {
     floating_content(move || with_panel_around(Some(around), || content.render()));
 }
 
+/// Whether a panel is open: an icon with the room of a button, and none of what makes it one.
 #[compost]
-fn fold_button(folded: bool, on_fold: Callback) {
-    let words = Ditto::words();
-    let (symbol, says) = if folded {
-        (DittoIcons::KEYBOARD_ARROW_DOWN, words.open())
-    } else {
-        (DittoIcons::KEYBOARD_ARROW_UP, words.fold())
-    };
-    icon_button(symbol, says, move || on_fold.call());
+fn fold_mark(folded: bool) {
+    let size = IconSize::Normal;
+    boxed()
+        .modifier(Modifier::new().size(size.across(), size.across()))
+        .alignment(Alignment::Center)
+        .children(move || {
+            icon(if folded {
+                DittoIcons::KEYBOARD_ARROW_DOWN
+            } else {
+                DittoIcons::KEYBOARD_ARROW_UP
+            })
+            .size(size.icon())
+            .tint(Ditto::quiet_ink());
+        });
 }
 
 /// The one line a docked panel has, on the edge that faces the work.
@@ -356,14 +497,12 @@ fn panel_body(content: RenderSlot) {
     );
 }
 
-/// `content` while `open`, which folds away to nothing: at once with reduced motion.
+/// `content` while `open`. It is there and gone at once.
 #[compost]
 pub(crate) fn unfolding(open: bool, content: RenderSlot) {
-    let time = AnimationSpec::tween(Ditto::motion().standard());
-    let folds = VisibilityTransition::resize_from(Alignment::TopStart).animate_with(time);
-    animated_visibility(open, move || content.render())
-        .enter(folds)
-        .exit(folds);
+    if open {
+        content.render();
+    }
 }
 
 /// # popover
@@ -458,13 +597,9 @@ pub fn one_off_panel(
                         .children(move || {
                             let side = Ditto::sizes().padding;
                             let title = title.clone();
+                            let stands = Modifier::new().fill_max_width().height(heading_height());
                             row()
-                                .modifier(
-                                    Modifier::new()
-                                        .fill_max_width()
-                                        .height(heading_height())
-                                        .padding_symmetric(side, Dp::ZERO),
-                                )
+                                .modifier(heading_light(stands).padding_symmetric(side, Dp::ZERO))
                                 .item_spacing(Dp(8.0))
                                 .cross_axis_alignment(CrossAxisAlignment::Center)
                                 .children(move || {
@@ -507,11 +642,7 @@ pub fn one_off_panel(
 /// An arrow that turns over as what it heads folds.
 #[compost]
 pub(crate) fn fold_arrow(open: bool, modifier: Option<Modifier>) {
-    let turn = animate_float_as_state(
-        if open { 0.0 } else { -90.0 },
-        AnimationSpec::tween(Ditto::motion().standard()),
-    )
-    .value();
+    let turn = if open { 0.0 } else { -90.0 };
     icon(DittoIcons::KEYBOARD_ARROW_DOWN)
         .modifier(modifier.unwrap_or_default().rotate(turn))
         .size(Dp(14.0))

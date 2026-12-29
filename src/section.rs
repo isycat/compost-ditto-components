@@ -7,6 +7,7 @@ use compost_ui::{keyboard_modifiers, provide_context, use_context};
 use crate::{
     kit::*,
     panel::{fold_arrow, unfolding},
+    press::words_pressable,
 };
 
 /// Which sections of a kind of panel are folded, by their names. A program keeps one for each kind of panel, and hands
@@ -177,18 +178,7 @@ fn foldable(
         counted.then(|| Shown::new(folds.clone(), name.clone()))
     });
     let open = kept.unwrap_or_else(|| !folds.holds(&name));
-    let source = remember(InteractionState::new);
-    let over = remember(InteractionState::new);
-    let pointed = over.with(InteractionState::is_hovered);
-    let focused = source.with(InteractionState::is_focused);
     let sub = sub.unwrap_or(false);
-    // A sub-section's arrow stands before its name and always shows.
-    let shows = sub || !open || pointed || focused || Ditto::touch();
-    let arrow = animate_float_as_state(
-        if shows { 1.0 } else { 0.0 },
-        AnimationSpec::tween(Ditto::motion().fast()),
-    )
-    .value();
     let words = Ditto::words();
     let says = if open {
         words.fold_named(&name)
@@ -203,14 +193,13 @@ fn foldable(
             let above = if sub { 0.0 } else { 8.0 };
             let least = Dp(if Ditto::touch() { 48.0 } else { 24.0 });
             let (folds, called) = (folds.clone(), name.clone());
-            let look = Pressable::new(rounded(Dp(6.0))).source(source);
+            let look = Pressable::new(rounded(Dp(6.0)));
             let stands = Modifier::new()
                 .fill_max_width()
                 .padding(Padding::new(Dp::ZERO, Dp(above), Dp::ZERO, Dp::ZERO))
                 .then(heading.clone())
-                .hoverable(over, true)
                 .size_in(None, None, Some(least), None);
-            let pressed = pressable(stands, look, move || {
+            let pressed = words_pressable(stands, look, move || {
                 if kept.is_some() {
                     if let Some(on_fold) = on_fold {
                         on_fold.call(!open);
@@ -267,14 +256,12 @@ fn foldable(
                     if let Some(actions) = actions {
                         actions.render();
                     }
-                    // Always in its place, seen or not, so that the buttons before it stay where they are.
                     if !sub {
                         icon(if open {
                             DittoIcons::KEYBOARD_ARROW_UP
                         } else {
                             DittoIcons::KEYBOARD_ARROW_DOWN
                         })
-                        .modifier(Modifier::new().alpha(arrow))
                         .size(Dp(14.0))
                         .tint(quiet);
                     }
