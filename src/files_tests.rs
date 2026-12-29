@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use compost_ui::winit::keyboard::ModifiersState;
+use compost_ui::{PressKeyEventType, winit::keyboard::ModifiersState};
 
 use crate::{
     Disk, FileBrowser, FileChoice, FileKind, FileWork, file_picker,
@@ -474,4 +474,39 @@ fn a_document_is_saved_as_one_file_or_as_a_projects_directory() {
     assert!(!shown.says(".step"));
     shown.room.click_on("Save");
     assert_eq!(shown.heard(), ["/home/parts/gearbox"]);
+}
+
+/// Each directory has a list of its own: what hears the pointer goes over to it, whichever way the directory changed.
+#[test]
+fn presses_in_the_rows_work_after_the_directory_changed() {
+    let buttons = [
+        PressKeyEventType::Left,
+        PressKeyEventType::Middle,
+        PressKeyEventType::Right,
+    ];
+    for button in buttons {
+        let mut all = shown(FileWork::Open, "", step());
+        let press_on = |all: &mut Shown, name: &str| {
+            // A place at the left can have the same name.
+            let rows = all.room.all(name);
+            let row = rows.last().and_then(|row| row.bounds()).expect("a row");
+            let (x, y) = (row.x0 as f32 + 4.0, f64::midpoint(row.y0, row.y1) as f32);
+            all.room.click_with(button, x, y);
+            all.room.ui.frames(4);
+        };
+        let [x, y] = all.room.middle("old");
+        all.room.double_click(x, y);
+        all.room.ui.frames(4);
+        assert_eq!(all.here(), "/home/parts/old");
+        press_on(&mut all, "lid.step");
+        all.click_on("Back");
+        assert_eq!(all.here(), "/home/parts");
+        press_on(&mut all, "old");
+        all.click_on("Up a directory");
+        assert_eq!(all.here(), "/home");
+        press_on(&mut all, "parts");
+        all.click_on("Back");
+        assert_eq!(all.here(), "/home/parts", "{button:?}");
+        press_on(&mut all, "a2.step");
+    }
 }

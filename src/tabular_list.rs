@@ -809,7 +809,7 @@ pub(crate) fn picks_by_drag(
     );
     let line = Ditto::colors().primary;
     under
-        .pointer_input_once(move |mut scope| async move {
+        .pointer_input(list, move |mut scope| async move {
             scope
                 .await_each_gesture(|mut scope| async move {
                     let (pass, left) = (PointerEventPass::Main, PressKeyEventType::Left);

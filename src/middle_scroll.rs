@@ -15,8 +15,9 @@ use crate::{Handler, kit::*};
 /// left to it.
 pub fn middle_scroll(under: Modifier, scroll: impl Into<ScrollState>) -> Modifier {
     let state = scroll.into();
-    middle_scroll_by(
+    middle_scroll_keyed(
         under,
+        state,
         MiddleScroll {
             can_scroll: Handler::new(move |()| {
                 state.can_scroll_forward() || state.can_scroll_backward()
@@ -43,13 +44,21 @@ pub struct MiddleScroll {
 
 /// [`middle_scroll`] for a view that scrolls itself.
 pub fn middle_scroll_by(under: Modifier, what: MiddleScroll) -> Modifier {
+    middle_scroll_keyed(under, (), what)
+}
+
+/// [`middle_scroll_by`] that starts again with another `scrolled`: what the one before scrolled may be gone.
+fn middle_scroll_keyed<K: Clone + PartialEq + 'static>(
+    under: Modifier,
+    scrolled: K,
+    what: MiddleScroll,
+) -> Modifier {
     let pointer = remember(|| None::<CursorIcon>);
     let under = match pointer.get() {
         Some(icon) => under.override_cursor_icon(icon),
         None => under,
     };
-    let what = remember(|| what).get();
-    under.pointer_input_once(move |mut scope| {
+    under.pointer_input(scrolled, move |mut scope| {
         let MiddleScroll {
             can_scroll,
             vertical,
@@ -93,6 +102,7 @@ pub fn middle_scroll_by(under: Modifier, what: MiddleScroll) -> Modifier {
                 let at = std::rc::Rc::new(std::cell::Cell::new(anchor));
                 let mut held = true;
                 let mut dragged_while_held = false;
+                let _shown = Shown(pointer);
                 pointer.set(Some(if vertical {
                     CursorIcon::NsResize
                 } else {
@@ -167,10 +177,20 @@ pub fn middle_scroll_by(under: Modifier, what: MiddleScroll) -> Modifier {
                     }
                 }
                 drop(scrolling);
-                pointer.set(None);
             }
         }
     })
+}
+
+/// Takes the scrolling pointer back however it ends.
+struct Shown(State<Option<CursorIcon>>);
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        if self.0.is_alive() {
+            self.0.set(None);
+        }
+    }
 }
 
 /// Pixels a second at `distance` pixels from where it began, in the direction the pointer went: none within 4 dp, then

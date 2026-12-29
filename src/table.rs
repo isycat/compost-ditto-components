@@ -909,7 +909,7 @@ fn picks_cells<T: Clone + 'static, K: Clone + Eq + Hash + 'static>(
     desk: Desk<T, K>,
     list: LazyListState,
 ) -> Modifier {
-    under.pointer_input_once(move |mut scope| async move {
+    under.pointer_input(list, move |mut scope| async move {
         let last = Cell::new(None);
         scope
             .await_each_gesture(|mut scope| {
