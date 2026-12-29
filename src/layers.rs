@@ -5,7 +5,7 @@ use compost_ui::{
     provide_context, use_context,
 };
 
-use crate::{DittoSizes, ditto_sized, kit::*};
+use crate::{DittoSizes, ditto_sized, kit::*, typed::KeysBack};
 
 /// What a program does with every popup of the parts: menus, tooltips, lists under a field.
 #[derive(Clone, Default, PartialEq)]
@@ -73,7 +73,11 @@ pub(crate) fn layer<P: PopupPositionPolicy + Clone + PartialEq + 'static>(
     shown.child(move || {
         let frame = frame.clone();
         let framed = move || {
-            let compact = move || ditto_sized(DittoSizes::COMPACT, || content.render());
+            let compact = move || {
+                ditto_sized(DittoSizes::COMPACT, || {
+                    provide_context(KeysBack(None), || content.render());
+                });
+            };
             match &frame {
                 Some(frame) => frame.call(RenderSlot::new(compact)),
                 None => compact(),

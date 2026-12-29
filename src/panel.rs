@@ -7,7 +7,8 @@ use compost_foundation::pointer_gestures::{
     DOUBLE_TAP_TIMEOUT, TapHandlers, detect_double_tap_gestures,
 };
 use compost_ui::{
-    PointerEventPass, PressKeyEventType, PxPosition, modifier::FocusModifierExt as _, time::Instant,
+    PointerEventPass, PressKeyEventType, PxPosition, modifier::FocusModifierExt as _,
+    provide_context, time::Instant,
 };
 
 use crate::{
@@ -17,6 +18,7 @@ use crate::{
     kit::*,
     place::{PanelAround, tells_where, with_panel_around},
     property_rows, scroll_column,
+    typed::KeysBack,
 };
 
 /// The edge of the window a docked panel fills.
@@ -448,53 +450,56 @@ pub fn one_off_panel(
         .modifier(heard.focus_requester(keys).focus_target())
         .children(move || {
             let (title, main, cancel) = (title.clone(), main.clone(), cancel.clone());
-            panel_content(around, move || {
-                let (title, main, cancel) = (title.clone(), main.clone(), cancel.clone());
-                column()
-                    .modifier(Modifier::new().fill_max_width())
-                    .children(move || {
-                        let side = Ditto::sizes().padding;
-                        let title = title.clone();
-                        row()
-                            .modifier(
-                                Modifier::new()
-                                    .fill_max_width()
-                                    .height(heading_height())
-                                    .padding_symmetric(side, Dp::ZERO),
-                            )
-                            .item_spacing(Dp(8.0))
-                            .cross_axis_alignment(CrossAxisAlignment::Center)
-                            .children(move || {
-                                if let Some(symbol) = icon {
-                                    crate::icon(symbol).size(Ditto::sizes().small_icon);
-                                }
-                                panel_title(title.clone(), Modifier::new().weight(1.0));
-                            });
-                        column()
-                            .modifier(Modifier::new().weight_with_fill(1.0, false))
-                            .children(move || {
-                                scroll_column(move || {
-                                    property_rows(move || content.render()).modifier(
-                                        Modifier::new()
-                                            .fill_max_width()
-                                            .padding_symmetric(Ditto::sizes().padding, Dp::ZERO),
-                                    );
-                                })
-                                .modifier(Modifier::new().fill_max_width());
-                            });
-                        answer_row(main.clone(), move || on_main.call())
-                            .modifier(Modifier::new().padding(Padding::new(
-                                Dp(side.0),
-                                Dp(16.0),
-                                Dp(side.0),
-                                Dp(side.0),
-                            )))
-                            .on_cancel_optional(on_cancel)
-                            .cancel_optional(cancel.clone())
-                            .enabled(enabled)
-                            .busy(busy.unwrap_or(false))
-                            .aside_shared(aside.unwrap_or_else(RenderSlot::empty));
-                    });
+            provide_context(KeysBack(Some(keys)), move || {
+                panel_content(around, move || {
+                    let (title, main, cancel) = (title.clone(), main.clone(), cancel.clone());
+                    column()
+                        .modifier(Modifier::new().fill_max_width())
+                        .children(move || {
+                            let side = Ditto::sizes().padding;
+                            let title = title.clone();
+                            row()
+                                .modifier(
+                                    Modifier::new()
+                                        .fill_max_width()
+                                        .height(heading_height())
+                                        .padding_symmetric(side, Dp::ZERO),
+                                )
+                                .item_spacing(Dp(8.0))
+                                .cross_axis_alignment(CrossAxisAlignment::Center)
+                                .children(move || {
+                                    if let Some(symbol) = icon {
+                                        crate::icon(symbol).size(Ditto::sizes().small_icon);
+                                    }
+                                    panel_title(title.clone(), Modifier::new().weight(1.0));
+                                });
+                            column()
+                                .modifier(Modifier::new().weight_with_fill(1.0, false))
+                                .children(move || {
+                                    scroll_column(move || {
+                                        property_rows(move || content.render()).modifier(
+                                            Modifier::new().fill_max_width().padding_symmetric(
+                                                Ditto::sizes().padding,
+                                                Dp::ZERO,
+                                            ),
+                                        );
+                                    })
+                                    .modifier(Modifier::new().fill_max_width());
+                                });
+                            answer_row(main.clone(), move || on_main.call())
+                                .modifier(Modifier::new().padding(Padding::new(
+                                    Dp(side.0),
+                                    Dp(16.0),
+                                    Dp(side.0),
+                                    Dp(side.0),
+                                )))
+                                .on_cancel_optional(on_cancel)
+                                .cancel_optional(cancel.clone())
+                                .enabled(enabled)
+                                .busy(busy.unwrap_or(false))
+                                .aside_shared(aside.unwrap_or_else(RenderSlot::empty));
+                        });
+                })
             });
         });
 }

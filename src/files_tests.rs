@@ -510,3 +510,58 @@ fn presses_in_the_rows_work_after_the_directory_changed() {
         press_on(&mut all, "a2.step");
     }
 }
+
+#[test]
+fn the_mouses_own_buttons_go_back_and_forward() {
+    let mut all = shown(FileWork::Open, "", step());
+    all.browser.go(Some("/home/parts/old"));
+    all.room.ui.frames(4);
+    let [x, y] = all.room.middle("Files");
+    all.room.click_with(PressKeyEventType::Back, x, y);
+    all.room.ui.frames(4);
+    assert_eq!(all.here(), "/home/parts");
+    all.room.click_with(PressKeyEventType::Forward, x, y);
+    all.room.ui.frames(4);
+    assert_eq!(all.here(), "/home/parts/old");
+}
+
+#[test]
+fn a_right_press_offers_what_it_falls_on() {
+    let mut all = shown(FileWork::Open, "", step());
+    let [x, y] = all.room.middle("a10.step");
+    all.room.click_with(PressKeyEventType::Right, x, y);
+    all.room.ui.frames(4);
+    assert_eq!(all.chosen(), ["/home/parts/a10.step"]);
+    assert!(all.says("Copy path"));
+    all.click_on("Rename");
+    all.written_over("a11.step");
+    all.key(NamedKey::Enter);
+    assert!(
+        all.names().contains(&"a11.step".to_owned()),
+        "{:?}",
+        all.names()
+    );
+}
+
+#[test]
+fn a_right_press_on_a_directory_opens_it() {
+    let mut all = shown(FileWork::Open, "", step());
+    let [x, y] = all.room.middle("old");
+    all.room.click_with(PressKeyEventType::Right, x, y);
+    all.room.ui.frames(4);
+    assert_eq!(all.room.all("Open").len(), 2, "the row's and the dialog's");
+    all.room.key(NamedKey::ArrowDown);
+    all.key(NamedKey::Enter);
+    assert_eq!(all.here(), "/home/parts/old");
+}
+
+#[test]
+fn a_right_press_beside_the_files_offers_what_the_directory_can() {
+    let mut all = shown(FileWork::Open, "", step());
+    let [x, y] = all.room.middle("a10.step");
+    all.room.click_with(PressKeyEventType::Right, x, y + 150.0);
+    all.room.ui.frames(4);
+    assert!(!all.says("Copy path") && all.chosen().is_empty());
+    all.click_on("Show hidden files");
+    assert!(all.names().contains(&".git".to_owned()));
+}

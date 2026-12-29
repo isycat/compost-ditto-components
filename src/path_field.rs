@@ -93,6 +93,7 @@ pub fn path_field(
                     .enabled(enabled)
                     .source(source)
                     .on_key(move |event: KeyEvent| offered.keyed(&event))
+                    .leaves(true)
                     .chosen(Chosen::NameWithoutEnding);
                     if resting {
                         md3::text::text(path.clone())

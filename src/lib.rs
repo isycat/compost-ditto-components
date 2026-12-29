@@ -275,6 +275,8 @@ pub struct Readme;
 #[cfg(test)]
 mod along_tests;
 #[cfg(test)]
+mod enter_tests;
+#[cfg(test)]
 mod fields_tests;
 #[cfg(test)]
 mod files_tests;

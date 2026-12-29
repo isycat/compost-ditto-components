@@ -17,7 +17,7 @@ use crate::{
     kit::*,
     quick_search, quick_search_by,
     room::{Heard, Room, notes},
-    search_menu, status_bubble,
+    search_menu, status_bubble, title_bar,
 };
 
 fn day(text: &str) -> Day {
@@ -644,4 +644,48 @@ fn quick_search_shows_whole_what_its_keys_reach() {
         assert_eq!(at.y1 - at.y0, tall, "row {row}");
         assert!(at.y0 >= field.y1 && at.y1 <= 660.0, "row {row}: {at:?}");
     }
+}
+
+/// A title bar with a menu of three, open, that writes down which is lit and which is chosen.
+fn opened_title_menu() -> (Room, Heard) {
+    let (heard, says) = notes();
+    let mut room = Room::of(move || {
+        let says = says.clone();
+        title_bar("ditto").menu(move || {
+            let entries = ["Keymap", "Typing", "Device", "Firmware tools"].map(|name| {
+                let (runs, lights) = (says.clone(), says.clone());
+                MenuItem::new(name, move || runs(format!("run {name}")))
+                    .on_lit(move || lights(name.to_owned()))
+                    .into()
+            });
+            entries.to_vec()
+        });
+    });
+    room.click_on("Menu");
+    room.ui.frames(3);
+    heard.borrow_mut().clear();
+    (room, heard)
+}
+
+#[test]
+fn a_letter_goes_to_the_entry_it_begins() {
+    let (mut room, heard) = opened_title_menu();
+    room.letter("t");
+    room.key(NamedKey::Enter);
+    assert_eq!(*heard.borrow(), ["Typing", "run Typing"]);
+}
+
+#[test]
+fn the_mouse_takes_the_light_from_the_keys() {
+    let (mut room, heard) = opened_title_menu();
+    room.key(NamedKey::ArrowUp);
+    let [x, y] = room.middle("Device");
+    room.move_to(x, y);
+    room.move_to(x + 3.0, y + 1.0);
+    assert_eq!(heard.borrow()[..2], ["Firmware tools", "Device"]);
+    room.key(NamedKey::Enter);
+    assert_eq!(
+        heard.borrow().last().map(String::as_str),
+        Some("run Device")
+    );
 }

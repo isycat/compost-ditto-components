@@ -64,6 +64,9 @@ pub trait DittoWords {
     fn remove(&self) -> String {
         "Remove".into()
     }
+    fn rename(&self) -> String {
+        "Rename".into()
+    }
     fn search(&self) -> String {
         "Search".into()
     }

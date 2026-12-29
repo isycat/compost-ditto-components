@@ -37,9 +37,14 @@ pub(crate) enum Chosen {
     None,
 }
 
-/// One value being typed: its text, and what every kind of field does alike with it. Enter keeps it and stays, Tab and
-/// leaving keep it, Escape puts the old one back and, pressed again, leaves. A value set from outside waits while
-/// typing.
+/// Takes the keyboard as a field in it lets go of it by a key, where that would else go to nothing. It holds for fields of
+/// the same window, not for those of a popup over it, which [`layer`] sees to.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct KeysBack(pub Option<FocusRequester>);
+
+/// One value being typed: its text, and what every kind of field does alike with it. Enter keeps it, and in a value's
+/// field leaves; Tab and leaving keep it, Escape puts the old one back and, pressed again, leaves. A value set from outside
+/// waits while typing.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Typing {
     pub field: State<TextInputValue>,
@@ -53,6 +58,7 @@ pub(crate) struct Typing {
     keep: State<CallbackWith<String>>,
     draft: State<CallbackWith<Option<String>>>,
     pub requester: FocusRequester,
+    back: Option<FocusRequester>,
 }
 
 impl Typing {
@@ -68,6 +74,7 @@ impl Typing {
             keep: remember(CallbackWith::default_value),
             draft: remember(CallbackWith::default_value),
             requester: remember(FocusRequester::new).get(),
+            back: use_context::<KeysBack>().and_then(|back| back.get().0),
         }
     }
 
@@ -126,6 +133,14 @@ impl Typing {
 
     pub(crate) fn leave(self) {
         self.requester.clear_focus();
+    }
+
+    /// Leaves by a key: the keyboard goes to what is around the field.
+    pub(crate) fn give_back(self) {
+        self.leave();
+        if let Some(back) = self.back {
+            back.request_focus();
+        }
     }
 
     pub(crate) fn select(self, chosen: Chosen) {
@@ -218,7 +233,10 @@ pub(crate) fn typed_text(
     /// What is typed, for the keyboard of a phone.
     purpose: Option<ImePurpose>,
     #[prop(into)] draw: Option<VisualTransformation>,
-    /// Enter in one line, once kept: true where it was used, so nothing outside hears it.
+    /// Enter that keeps the value gives up the keyboard too, as in every value's field; one that is refused stays.
+    leaves: Option<bool>,
+    /// Enter in one line, once kept: true where it was used, so nothing outside hears it, and where the keyboard then goes
+    /// is its own to say.
     on_enter: Option<CallbackWith<(), bool>>,
     on_key: Option<CallbackWith<KeyEvent, bool>>,
     source: Option<State<InteractionState>>,
@@ -232,6 +250,7 @@ pub(crate) fn typed_text(
     let single_line = single_line.unwrap_or(true);
     let live = live.unwrap_or(false);
     let rests = rests.unwrap_or(false);
+    let leaves = leaves.unwrap_or(false);
     let draw = draw.unwrap_or_default();
     let draft = on_draft.unwrap_or_else(CallbackWith::default_value);
     let check = check.unwrap_or_else(CallbackWith::default_value);
@@ -299,6 +318,20 @@ pub(crate) fn typed_text(
         let letter = drawn.offset_for_position(at);
         around(parameters.find(&typing.text()), letter)
     };
+    // Enter: true where it was used, as it is by a value that is refused.
+    let entered = move || {
+        // With nothing to keep, Enter is the dialog's or the tool's.
+        let had = typing.typed();
+        if !typing.commit() {
+            return true;
+        }
+        let used = on_enter.is_some_and(|on_enter| on_enter.call(()));
+        // A live value is kept as it is typed, but stands in red while it is refused.
+        if leaves && !used && typing.focused() && typing.wrong().is_none() {
+            typing.give_back();
+        }
+        used || had
+    };
 
     let (keyed, pointed) = (parameters.clone(), parameters.clone());
     let mut typed = typed_in()
@@ -356,13 +389,7 @@ pub(crate) fn typed_text(
                     {
                         return false;
                     }
-                    // With nothing to keep, Enter is the dialog's or the tool's.
-                    let had = typing.typed();
-                    if typing.commit() {
-                        on_enter.is_some_and(|on_enter| on_enter.call(())) || had
-                    } else {
-                        true
-                    }
+                    entered()
                 }
                 Some(NamedKey::Escape) => {
                     if typing.typed() && single_line {
@@ -370,7 +397,7 @@ pub(crate) fn typed_text(
                     } else if let Some(on_escape) = on_escape {
                         return on_escape.call(());
                     } else {
-                        typing.leave();
+                        typing.give_back();
                     }
                     true
                 }
@@ -419,11 +446,7 @@ pub(crate) fn typed_text(
     // key itself for it, which is then no longer the dialog's.
     let done = (single_line && platform::types_on_screen()).then(|| {
         Callback::new(move || {
-            if typing.commit()
-                && let Some(on_enter) = on_enter
-            {
-                on_enter.call(());
-            }
+            entered();
         })
     });
     basic_text_field(

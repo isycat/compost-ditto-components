@@ -177,7 +177,8 @@ impl Limits {
 /// - `say` — writes the number, where a program has a way of its own, as with a language's decimal mark.
 /// - `typed` — what is put there to type over, where `say` says the number in words.
 /// - `types` — whether it can be typed in; else a press sets it where it lands.
-/// - `on_enter` — Enter, once what is typed is kept: true where it was used.
+/// - `on_enter` — Enter, once what is typed is kept: true where it was used, and then the field keeps the keyboard unless
+///   this gives it away.
 /// - `trail` — what stands at its end.
 #[compost]
 pub fn number_field(
@@ -302,6 +303,8 @@ pub(crate) fn number_box(
     gap: Option<Dp>,
     side: Option<Dp>,
     ground: Option<Color>,
+    /// Enter keeps the number and leaves; a refused one stays.
+    leaves: Option<bool>,
     on_enter: Option<CallbackWith<(), bool>>,
     on_escape: Option<Callback>,
     on_blank: Option<Callback>,
@@ -701,14 +704,8 @@ pub(crate) fn number_box(
                                 written: units || had_sum,
                             })
                             .chosen(Chosen::All)
-                            .on_enter(move || {
-                                // Kept already, a sum gives way to what it comes to.
-                                let had = had_sum && !typing.typed() && draft.get().is_none();
-                                if let Some(on_sum) = on_sum.filter(|_| had) {
-                                    on_sum.call(None);
-                                }
-                                on_enter.is_some_and(|on_enter| on_enter.call(())) || had
-                            })
+                            .leaves(leaves.unwrap_or(true))
+                            .on_enter_optional(on_enter)
                             .on_key(move |event: KeyEvent| {
                                 let by = if event.is_shift_pressed() {
                                     10.0

@@ -6,7 +6,8 @@ Every part is the same part `compose-lib-ditto` has for Compose: the same names,
 part misbehaves, the fault is most likely Compost's, and is mended there.
 
 This version follows compose-lib commit
-[`c86ca4a`](https://github.com/isycat/compose-lib/commit/c86ca4a). `DITTO_PICTURES=<directory> cargo test gallery`
+[`c86ca4a`](https://github.com/isycat/compose-lib/commit/c86ca4a), and `613a661` in what Enter does in a value's field and
+`32746d4` in the file picker's menu and mouse buttons. `DITTO_PICTURES=<directory> cargo test gallery`
 draws every part as compose-lib's `GalleryTest` does, to compare the two.
 
 ## Setup

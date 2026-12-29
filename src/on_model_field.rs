@@ -144,6 +144,7 @@ pub fn on_model_field(
         .word_optional(word)
         .error_optional(error)
         .ground(Ditto::colors().surface_lowest)
+        .leaves(false)
         .on_enter(move || {
             if let Some(on_apply) = on_apply {
                 on_apply.call();

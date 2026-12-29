@@ -15,11 +15,16 @@ use compost_components::{
         text::TextAlign,
     },
 };
-use compost_ui::{Constraint, FocusState, Task, modifier::FocusModifierExt as _, spawn_local};
+use compost_platform::clipboard;
+use compost_ui::{
+    Constraint, CursorEventContent, FocusState, PointerEventPass, PressKeyEventType, Task,
+    modifier::FocusModifierExt as _, spawn_local,
+};
 
 use crate::{
     ButtonKind, Disk, Dropped, DroppedFile, FileBrowser, FileEntry, FileKind, FileOrder, FilePlace,
-    NoticeAction, Pickable, Refusal, Shared, Suggestion, Tone, TreeItem, Usual, answer_row,
+    MenuEntry, MenuItem, NoticeAction, Pickable, Refusal, Shared, Suggestion, Tone, TreeItem,
+    Usual, answer_row, context_menu,
     dialog::list_dialog,
     drop_target,
     field::typed_search,
@@ -141,6 +146,7 @@ pub fn file_picker(
         .fill_max_width()
         .size_in(None, None, None, Some(Dp(640.0)))
         .fill_max_height()
+        .then(way_buttons(browser))
         .on_preview_key_event(move |event| {
             event.is_key_down() && places.with(|places| picking.keyed(event, places, on_cancel))
         });
@@ -195,6 +201,30 @@ pub fn file_picker(
         )
         .whole(true);
     });
+}
+
+/// The mouse's own back and forward buttons, anywhere over the dialog.
+fn way_buttons(browser: FileBrowser) -> Modifier {
+    Modifier::new().pointer_input(browser, move |mut scope| async move {
+        loop {
+            let mut event = scope.await_pointer_event(PointerEventPass::Initial).await;
+            if event.is_cancelled() {
+                return;
+            }
+            let pressed = |button| {
+                let mut changes = event.changes.iter();
+                changes.any(|change| change.content == CursorEventContent::Pressed(button))
+            };
+            if pressed(PressKeyEventType::Back) {
+                browser.back();
+            } else if pressed(PressKeyEventType::Forward) {
+                browser.forward();
+            } else {
+                continue;
+            }
+            event.consume();
+        }
+    })
 }
 
 /// The name, the kinds and what else is asked, under the rows.
@@ -456,6 +486,49 @@ impl Picking {
                 self.named(file.name);
             }
         });
+    }
+
+    /// What a right press on `row` offers, or beside the rows, where there is none.
+    fn offered(self, row: Option<usize>) -> Vec<MenuEntry> {
+        let (browser, words) = (self.browser, Ditto::words());
+        let mut offers = Vec::new();
+        let on = row.and_then(|row| Some((row, browser.shown().get(row).cloned()?)));
+        if let Some((row, entry)) = on {
+            // It speaks of what is chosen, so what it falls on is chosen first.
+            if !browser.now.with(|now| now.chosen.contains(&entry.path)) {
+                self.press(row, false, false);
+            }
+            if entry.directory || self.work == FileWork::Open {
+                let enters = move || self.enter(Some(row), false);
+                offers.push(MenuItem::new(words.open(), enters).keys("Enter").into());
+            }
+            if browser.within().is_none() {
+                let path = entry.path.clone();
+                let renames = move || self.renaming.set(Some(path.clone()));
+                offers.push(MenuItem::new(words.rename(), renames).keys("F2").into());
+            }
+            let copies = move || clipboard::set_text(&entry.path);
+            offers.push(MenuItem::new(words.copy_path(), copies).into());
+            offers.push(MenuEntry::Line);
+        }
+        let keys = |mac: &'static str, others: &'static str| if on_mac() { mac } else { others };
+        let hidden = browser.shows_hidden();
+        offers.extend([
+            MenuItem::new(words.new_directory(), move || self.make())
+                .keys(keys("⇧⌘N", "Ctrl+Shift+N"))
+                .enabled(browser.directory().is_some())
+                .into(),
+            MenuItem::new(words.show_hidden_files(), move || {
+                browser.show_hidden(!hidden);
+            })
+            .keys(keys("⇧⌘.", "Ctrl+H"))
+            .checked(hidden)
+            .into(),
+            MenuItem::new(words.read_again(), move || self.read_again())
+                .keys("F5")
+                .into(),
+        ]);
+        offers
     }
 
     fn make(self) {
@@ -1107,6 +1180,7 @@ fn rows_of(picking: Picking) {
     // Each directory begins at its top.
     let list = key(browser.directory(), remember_lazy_list_state);
     let source = remember(InteractionState::new);
+    let under = remember(|| None::<usize>);
     let cursor = browser.cursor();
     launch((cursor, rows.clone()), async move {
         if let Some(cursor) = cursor {
@@ -1126,45 +1200,63 @@ fn rows_of(picking: Picking) {
         })
         .modifier(Modifier::new().padding(edges));
         let rows = rows.clone();
-        boxed()
-            .modifier(
-                Modifier::new()
-                    .weight(1.0)
-                    .fill_max_width()
-                    .hoverable(source, true),
-            )
-            .children(move || {
-                let (listed, paths) = (rows.clone(), rows.clone());
-                let edges = Padding::new(Dp(8.0), Dp::ZERO, Dp(14.0), Dp::ZERO);
-                let stands = Modifier::new().fill_max_size().padding(edges);
-                let stands = picks_by_drag(
-                    middle_scroll(stands, list),
-                    list,
-                    |_: usize| true,
-                    move |adds: bool| picking.clear(adds),
-                    move |rows: Vec<usize>| picking.touched(&rows),
-                );
-                let count = rows.len();
-                lazy_column()
-                    .modifier(stands)
-                    .state(list)
-                    .scrollbar_behavior(ScrollBarBehavior::Hidden)
-                    .item_spacing(Dp(2.0))
-                    .items_with_key(
-                        count,
-                        move |at| paths[at].path.clone(),
-                        move |at| {
-                            file_row(picking, listed[at].clone(), at, at + 1 == count);
-                        },
+        let lies = move || {
+            let rows = rows.clone();
+            boxed()
+                .modifier(Modifier::new().fill_max_size().hoverable(source, true))
+                .children(move || {
+                    let (listed, paths) = (rows.clone(), rows.clone());
+                    let edges = Padding::new(Dp(8.0), Dp::ZERO, Dp(14.0), Dp::ZERO);
+                    let stands = Modifier::new().fill_max_size().padding(edges);
+                    let stands = picks_by_drag(
+                        middle_scroll(stands, list),
+                        list,
+                        |_: usize| true,
+                        move |adds: bool| picking.clear(adds),
+                        move |rows: Vec<usize>| picking.touched(&rows),
                     );
-                boxed()
-                    .modifier(Modifier::new().match_parent_size())
-                    .alignment(Alignment::TopEnd)
-                    .children(move || {
-                        scrollbar(list).pointed(source.with(InteractionState::is_hovered));
-                    });
-                state_of(browser, rows.is_empty());
-            });
+                    let count = rows.len();
+                    lazy_column()
+                        .modifier(stands)
+                        .state(list)
+                        .scrollbar_behavior(ScrollBarBehavior::Hidden)
+                        .item_spacing(Dp(2.0))
+                        .items_with_key(
+                            count,
+                            move |at| paths[at].path.clone(),
+                            move |at| {
+                                file_row(picking, listed[at].clone(), at, at + 1 == count);
+                            },
+                        );
+                    boxed()
+                        .modifier(Modifier::new().match_parent_size())
+                        .alignment(Alignment::TopEnd)
+                        .children(move || {
+                            scrollbar(list).pointed(source.with(InteractionState::is_hovered));
+                        });
+                    state_of(browser, rows.is_empty());
+                });
+        };
+        let pressed = Modifier::new().weight(1.0).fill_max_width().pointer_input(
+            list,
+            move |mut scope| async move {
+                // Which row a press falls on, before the menu asks.
+                loop {
+                    let event = scope.await_pointer_event(PointerEventPass::Initial).await;
+                    if event.is_cancelled() {
+                        return;
+                    }
+                    if let Some(at) = event.cursor_position.filter(|_| event.is_press()) {
+                        let seen = list.visible_items();
+                        let row = seen
+                            .iter()
+                            .find(|it| at.y >= it.offset && at.y < it.offset + it.size);
+                        under.set_if_changed(row.map(|it| it.index));
+                    }
+                }
+            },
+        );
+        context_menu(move || picking.offered(under.get()), lies).modifier(pressed);
     });
 }
 

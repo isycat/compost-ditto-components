@@ -94,7 +94,8 @@ impl From<&str> for Shared<String> {
 /// - `draw` — draws what is typed, as code in its colours.
 /// - `style` — where its text has a size or a face of its own.
 /// - `on_space` — hears a space typed, for a text that has none: the key is then its surroundings' to use.
-/// - `on_enter` — Enter, once what is typed is kept: true where it was used.
+/// - `on_enter` — Enter, once what is typed is kept: true where it was used, and then the field keeps the keyboard unless
+///   this gives it away.
 /// - `on_escape` — Escape with nothing typed, in place of leaving: false where it is still to be heard outside, as by a
 ///   dialog.
 /// - `lead` — what stands before its text.
@@ -197,6 +198,7 @@ pub fn field(
                     .secret(secret)
                     .source(source)
                     .on_key(move |event: KeyEvent| offered.keyed(&event))
+                    .leaves(true)
                     .on_enter_optional(on_enter)
                     .on_layout(move |now: TextFieldLayout| layout.set(Some(now)));
                 if cut {
