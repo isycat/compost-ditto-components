@@ -173,8 +173,41 @@ fn chosen_row_spans_all_three_columns_and_survives_sorting() {
 }
 
 #[test]
+fn home_end_and_arrows_start_on_the_expected_rows() {
+    for (key, name) in [
+        (NamedKey::Home, "old"),
+        (NamedKey::End, "a10.step"),
+        (NamedKey::ArrowDown, "old"),
+        (NamedKey::ArrowUp, "a10.step"),
+    ] {
+        let mut all = shown(FileWork::Open, "", step());
+        assert!(all.chosen().is_empty());
+        all.key(key);
+        assert_eq!(all.chosen(), [format!("/home/parts/{name}")], "{key:?}");
+    }
+}
+
+#[test]
+fn shift_home_and_end_extend_from_the_same_row() {
+    let mut all = shown(FileWork::Open, "", step().many(true));
+    all.key(NamedKey::Home);
+    all.key(NamedKey::ArrowDown);
+    assert_eq!(all.chosen(), ["/home/parts/a2.step"]);
+    all.held(SHIFT, |room| room.key(NamedKey::End));
+    let mut lower = all.chosen();
+    lower.sort();
+    assert_eq!(lower, ["/home/parts/a10.step", "/home/parts/a2.step"]);
+    all.held(SHIFT, |room| room.key(NamedKey::Home));
+    let mut upper = all.chosen();
+    upper.sort();
+    assert_eq!(upper, ["/home/parts/a2.step", "/home/parts/old"]);
+}
+
+#[test]
 fn disabled_files_stay_out_of_directory_search_and_keyboard_selection() {
     let mut all = shown(FileWork::Directory, "", FileChoice::new());
+    all.held(CTRL, |room| room.letter("h"));
+    assert!(all.chosen().is_empty());
     all.key(NamedKey::End);
     assert_eq!(all.chosen(), ["/home/parts/old"]);
     all.key(NamedKey::ArrowDown);

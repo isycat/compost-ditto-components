@@ -321,6 +321,13 @@ struct Set {
     words: Rc<dyn DittoWords>,
 }
 
+/// Home and End have a destination even before any row has been chosen.
+pub(crate) enum Step {
+    First,
+    Last,
+    By(isize),
+}
+
 /// Where a [`file_picker`](crate::file_picker()) is and what it has chosen: the directory open, none being the drives,
 /// what of it the search, the kind and the hidden files let through, and the way back and forward.
 #[derive(Clone, Copy, PartialEq)]
@@ -636,8 +643,7 @@ impl FileBrowser {
         });
     }
 
-    /// Goes `by` rows down, or up.
-    pub(crate) fn step(self, by: isize, runs: bool, directories_only: bool) {
+    pub(crate) fn step(self, step: Step, runs: bool, directories_only: bool) {
         let shown = self.shown();
         // All orders leave directories before files. Greyed files remain visible but unreachable.
         let rows = if directories_only {
@@ -648,10 +654,14 @@ impl FileBrowser {
         if rows == 0 {
             return;
         }
-        let to = match self.cursor() {
-            Some(at) => at.saturating_add_signed(by).min(rows - 1),
-            None if by > 0 => 0,
-            None => rows - 1,
+        let to = match step {
+            Step::First => 0,
+            Step::Last => rows - 1,
+            Step::By(by) => match self.cursor() {
+                Some(at) => at.saturating_add_signed(by).min(rows - 1),
+                None if by > 0 => 0,
+                None => rows - 1,
+            },
         };
         self.press(to, false, runs);
     }

@@ -28,7 +28,7 @@ use crate::{
     dialog::{keeps_keyboard, list_dialog},
     drop_target,
     field::typed_search,
-    file_browser::{compare_names, ends_with},
+    file_browser::{Step, compare_names, ends_with},
     frame::{Ring, field_frame},
     icon_button,
     inline_edit::{NameEnd, inline_editor},
@@ -675,12 +675,12 @@ impl Picking {
             _ if ctrl && is('a') && !typing && browser.many() && !directories_only => {
                 browser.choose_all()
             }
-            Some(NamedKey::ArrowDown) => browser.step(1, shift, directories_only),
-            Some(NamedKey::ArrowUp) => browser.step(-1, shift, directories_only),
-            Some(NamedKey::PageDown) => browser.step(PAGE, shift, directories_only),
-            Some(NamedKey::PageUp) => browser.step(-PAGE, shift, directories_only),
-            Some(NamedKey::Home) if !typing => browser.step(-isize::MAX, shift, directories_only),
-            Some(NamedKey::End) if !typing => browser.step(isize::MAX, shift, directories_only),
+            Some(NamedKey::ArrowDown) => browser.step(Step::By(1), shift, directories_only),
+            Some(NamedKey::ArrowUp) => browser.step(Step::By(-1), shift, directories_only),
+            Some(NamedKey::PageDown) => browser.step(Step::By(PAGE), shift, directories_only),
+            Some(NamedKey::PageUp) => browser.step(Step::By(-PAGE), shift, directories_only),
+            Some(NamedKey::Home) if !typing => browser.step(Step::First, shift, directories_only),
+            Some(NamedKey::End) if !typing => browser.step(Step::Last, shift, directories_only),
             Some(NamedKey::Backspace) if !typing && !ctrl => browser.up(),
             Some(NamedKey::Enter) => self.enter(browser.cursor()),
             _ if on == Part::Files => return self.typed(event),
