@@ -19,6 +19,7 @@ pub(crate) use compost_foundation::{
     modifier::{InteractionState, KeyEvent, ModifierExt as _, Padding, SemanticsArgs},
     shape_def::Shape,
 };
+pub(crate) use compost_ui::popup::menu_trigger;
 pub(crate) use compost_ui::winit::keyboard::NamedKey;
 pub(crate) use compost_ui::{
     Callback, CallbackWith, Color, Dp, FocusRequester, Modifier, PxSize, RenderSlot, State,

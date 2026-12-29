@@ -558,6 +558,7 @@ pub(crate) fn title_menu_button(
         icon_button(DittoIcons::MENU, Ditto::words().menu(), move || {
             turns.call(!open);
         })
+        .menu_open(open)
         .modifier(doors.clone())
         .size(size)
         .on(open);
@@ -655,6 +656,7 @@ fn history_steps(
         icon_button(DittoIcons::KEYBOARD_ARROW_DOWN, list.clone(), move || {
             open.set(!open.get());
         })
+        .menu_open(open.get())
         .modifier(match &tag {
             Some(tag) => Modifier::new().semantics(SemanticsArgs {
                 test_tag: Some(tag.clone()),

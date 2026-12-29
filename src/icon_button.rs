@@ -58,6 +58,7 @@ impl IconSize {
 /// - `on` — fills its box.
 /// - `enabled` — whether it can be pressed now.
 /// - `opens_menu` — gives it the small corner triangle.
+/// - `menu_open` — the current state of a menu opened by a click, independent of the icon's tint.
 /// - `tint` — a colour of its own.
 /// - `tip_side` — where the tooltip opens.
 /// - `bare` — it floats over a view, on no bar or panel: a soft dark shadow of its icon's own shape has it seen over any
@@ -73,6 +74,7 @@ pub fn icon_button(
     on: Option<bool>,
     enabled: Option<bool>,
     opens_menu: Option<bool>,
+    menu_open: Option<bool>,
     tint: Option<Color>,
     tip_side: Option<Side>,
     bare: Option<bool>,
@@ -90,6 +92,10 @@ pub fn icon_button(
             Color::TRANSPARENT
         };
         let look = Pressable::new(size.shape()).enabled(enabled).ground(ground);
+        let mut under = square(size);
+        if enabled && let Some(open) = menu_open {
+            under = menu_trigger(under, open);
+        }
         icon_button_face(
             Face {
                 symbol,
@@ -100,7 +106,7 @@ pub fn icon_button(
                 tint,
                 bare,
             },
-            pressable(square(size), look, on_click),
+            pressable(under, look, on_click),
         );
     })
     .modifier(modifier.unwrap_or_default())

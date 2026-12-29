@@ -284,7 +284,8 @@ pub fn reference_field(
                     let says = Ditto::words().show(&counts);
                     field_button(DittoIcons::KEYBOARD_ARROW_DOWN, says, move || {
                         listed.set(true);
-                    });
+                    })
+                    .modifier(menu_trigger(Modifier::new(), listed.get()));
                     if listed.get() {
                         things_popup(things.clone(), move || listed.set(false), on_remove)
                             .on_go_to_optional(on_go_to);

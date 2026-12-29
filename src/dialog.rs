@@ -4,8 +4,11 @@ use compost_foundation::pointer_gestures::{
     DragGestureConfig, TapHandlers, detect_double_tap_gestures, detect_drag_gestures,
 };
 use compost_ui::{
-    FocusProperties, FocusTraversalPolicy, Px, PxPosition, modifier::FocusModifierExt as _,
-    popup::popup_depth, provide_context,
+    FocusProperties, FocusState, FocusTraversalPolicy, Px, PxPosition,
+    focus::{is_window_focused, save_focus},
+    modifier::FocusModifierExt as _,
+    popup::popup_depth,
+    provide_context, with_frame_time,
 };
 
 use crate::{
@@ -495,7 +498,9 @@ fn dialog_shell(
                         FocusTraversalPolicy::linear()
                             .wrap(true)
                             .tab_navigation(true),
-                    )
+                    );
+                let grounded = keeps_keyboard(grounded, true, move || keys.request_focus());
+                let grounded = grounded
                     .focus_group(None)
                     .focus_requester(keys)
                     .focus_target();
@@ -543,6 +548,31 @@ fn dialog_shell(
                 });
             });
         });
+}
+
+/// Has `take` take the keyboard where nothing in this has it any longer, as once a button that had it is gone or turned
+/// off: no key would arrive at all. `itself` says whether it is enough that this has it and nothing in it. A menu opened
+/// from here may have it.
+pub(crate) fn keeps_keyboard(under: Modifier, itself: bool, take: impl Fn() + 'static) -> Modifier {
+    let now = remember(FocusState::default);
+    let gone = move || match now.get() {
+        FocusState::ActiveParent => false,
+        // Outside the window in use nothing has it, and it comes back with the window.
+        FocusState::Inactive => is_window_focused() && save_focus().is_none(),
+        _ => !itself,
+    };
+    launch(now.get(), async move {
+        if gone() {
+            // What comes next may take it by itself.
+            with_frame_time(|_| ()).await;
+            if gone() {
+                take();
+            }
+        }
+    });
+    under.on_focus_changed(move |state: FocusState| {
+        now.set_if_changed(state);
+    })
 }
 
 /// The line a dialog begins with, 56 high, or more under a long title.

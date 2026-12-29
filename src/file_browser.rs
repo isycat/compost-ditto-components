@@ -500,12 +500,15 @@ impl FileBrowser {
         });
     }
 
+    /// To the directory open before this one, with this one chosen where it is there.
     pub(crate) fn back(self) {
         if self.can_go_back() {
             self.now.with_mut(|now| {
-                now.after.push(now.directory.clone());
+                let left = now.directory.clone();
+                now.after.push(left.clone());
                 let to = now.before.pop().flatten();
                 now.show(to);
+                now.awaited = left;
             });
         }
     }
@@ -513,9 +516,11 @@ impl FileBrowser {
     pub(crate) fn forward(self) {
         if self.can_go_forward() {
             self.now.with_mut(|now| {
-                now.before.push(now.directory.clone());
+                let left = now.directory.clone();
+                now.before.push(left.clone());
                 let to = now.after.pop().flatten();
                 now.show(to);
+                now.awaited = left;
             });
         }
     }

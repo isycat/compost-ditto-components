@@ -156,9 +156,13 @@ pub fn jobs_sign(jobs: Vec<Job>, modifier: Option<Modifier>, on_dismiss_ended: O
             let (busy, failed, ended) = (busy.clone(), failed.clone(), ended.clone());
             row()
                 .modifier(
-                    pressable(Modifier::new().height(Dp(20.0)), look, move || {
-                        open.set(!open.get());
-                    })
+                    pressable(
+                        menu_trigger(Modifier::new().height(Dp(20.0)), open.get()),
+                        look,
+                        move || {
+                            open.set(!open.get());
+                        },
+                    )
                     .padding_symmetric(Dp(4.0), Dp::ZERO),
                 )
                 .item_spacing(Dp(6.0))

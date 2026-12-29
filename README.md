@@ -7,7 +7,7 @@ part misbehaves, the fault is most likely Compost's, and is mended there.
 
 This version follows compose-lib commit
 [`c86ca4a`](https://github.com/isycat/compose-lib/commit/c86ca4a), and later ones in four things: `613a661` in what
-Enter does in a value's field, `32746d4` in the file picker's menu and mouse buttons, `d44b457` and `3a7ec8e` in the
+Enter does in a value's field, `32746d4` and `8d6af42` in the file picker's menu, mouse buttons and keyboard, `d44b457` and `3a7ec8e` in the
 fill of a number's field and how it is dragged, and `1ad7f68` and `1fbe3c4` in the headings that fold. `DITTO_PICTURES=<directory> cargo test gallery`
 draws every part as compose-lib's `GalleryTest` does, to compare the two.
 

@@ -12,6 +12,56 @@ use crate::{
     suggestion_list,
 };
 
+#[test]
+fn an_open_menu_only_allows_switching_to_another_menu() {
+    let (heard, say) = notes();
+    let mut room = Room::of(move || {
+        let say = say.clone();
+        row().children(move || {
+            for name in ["First", "Second"] {
+                key(name, || {
+                    let open = remember(|| false);
+                    boxed().children(move || {
+                        crate::chip(name, true, move |_| open.set(!open.get()))
+                            .opens_menu(true)
+                            .menu_open(open.get());
+                        if open.get() {
+                            menu(
+                                move || open.set(false),
+                                move || {
+                                    vec![MenuEntry::from(MenuItem::new(
+                                        format!("{name} item"),
+                                        || {},
+                                    ))]
+                                },
+                            );
+                        }
+                    });
+                });
+            }
+            let say = say.clone();
+            crate::chip("Ordinary", false, move |_| say("clicked".to_owned()));
+        });
+    });
+    let [first, y] = room.middle("First");
+    let [second, _] = room.middle("Second");
+    let [ordinary, _] = room.middle("Ordinary");
+    room.click(first, y);
+    assert!(room.says("First item"));
+    room.click(second, y);
+    assert!(!room.says("First item"));
+    assert!(room.says("Second item"));
+    room.click(second, y);
+    assert!(!room.says("Second item"));
+    room.click(first, y);
+    assert!(room.says("First item"));
+    room.click(ordinary, y);
+    assert!(!room.says("First item"));
+    assert!(heard.borrow().is_empty());
+    room.click(ordinary, y);
+    assert_eq!(&*heard.borrow(), &["clicked"]);
+}
+
 /// What a list is shown with, changed from outside it.
 #[derive(Clone, Copy)]
 struct Shown {

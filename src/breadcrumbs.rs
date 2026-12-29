@@ -157,7 +157,9 @@ fn chevron(crumb: Option<Crumb>) {
     let mut under = Modifier::new().size(Dp(12.0), Dp(20.0));
     if lists.is_some() {
         let look = Pressable::new(rounded(Dp(4.0)));
-        under = pressable(under, look, move || open.set(!open.get()));
+        under = pressable(menu_trigger(under, open.get()), look, move || {
+            open.set(!open.get())
+        });
     }
     boxed()
         .modifier(under)
@@ -179,8 +181,10 @@ fn hidden_names(crumbs: Vec<Crumb>) {
     let look = Pressable::new(rounded(Dp(6.0)));
     boxed()
         .modifier(
-            pressable(Modifier::new(), look, move || open.set(!open.get()))
-                .padding_symmetric(Dp(4.0), Dp(2.0)),
+            pressable(menu_trigger(Modifier::new(), open.get()), look, move || {
+                open.set(!open.get())
+            })
+            .padding_symmetric(Dp(4.0), Dp(2.0)),
         )
         .children(move || {
             text("…")

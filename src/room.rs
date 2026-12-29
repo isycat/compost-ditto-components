@@ -49,9 +49,19 @@ impl Room {
     }
 
     pub(crate) fn sized(width: u32, height: u32, content: impl Fn() + 'static) -> Self {
+        // Clips are heeded once they are drawn, as in a window.
+        Self::on(UiTest::new().record_scene(), width, height, content)
+    }
+
+    /// [`Room::sized`] without clips, where what is out of sight is measured too.
+    pub(crate) fn unclipped(width: u32, height: u32, content: impl Fn() + 'static) -> Self {
+        Self::on(UiTest::new(), width, height, content)
+    }
+
+    fn on(ui: UiTest<'static>, width: u32, height: u32, content: impl Fn() + 'static) -> Self {
         let _ = CompostComponents;
         let content = std::rc::Rc::new(content);
-        let mut ui = UiTest::new()
+        let mut ui = ui
             .viewport(width, height)
             .scale_factor(1.0)
             .content(move || {

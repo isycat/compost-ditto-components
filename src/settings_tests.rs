@@ -59,7 +59,7 @@ fn pages_under_a_page_show_only_while_it_or_one_of_them_is_open() {
 
 #[test]
 fn the_middle_button_scrolls_the_list_of_pages_and_a_page() {
-    let mut room = Room::sized(1000, 700, || {
+    let mut room = Room::unclipped(1000, 700, || {
         let setting = |at: i32| {
             Setting::new(format!("Setting {at}"), move || {
                 switch(false, |_| {}, format!("Switch {at}"));
@@ -459,7 +459,7 @@ fn what_puts_a_page_back_stands_at_its_end() {
     for (wide, high) in [(1000, 32.0), (500, 48.0)] {
         let changed = Kept::new();
         let (keeps, (heard, says)) = (changed.clone(), notes());
-        let mut room = Room::sized(wide, 700, move || {
+        let mut room = Room::unclipped(wide, 700, move || {
             let (changed, says) = (keeps.here(true), says.clone());
             let fog = Setting::new("Fog", || stands("first", 3000.0));
             let grid = Setting::new("Grid", || stands("last", 32.0));

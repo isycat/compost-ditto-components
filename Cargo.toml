@@ -1,6 +1,6 @@
 [package]
 name = "compost-ditto-components"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 license = "AGPL-3.0-only"
 description = "The components of the ditto design standard, for the Compost UI framework."
@@ -15,7 +15,7 @@ exclude = ["/target"]
 samples = []
 
 [dependencies]
-compost-ui = "0.3.4"
+compost-ui = "0.3.6"
 compost-components = { package = "compost-ui-components", version = "0.3.3" }
 compost-foundation = { package = "compost-ui-foundation", version = "0.3.1" }
 compost-platform = { package = "compost-ui-platform", version = "0.3.1" }
@@ -24,7 +24,7 @@ compost-platform = { package = "compost-ui-platform", version = "0.3.1" }
 web-sys = { version = "0.3", features = ["File", "Navigator", "Window"] }
 
 [dev-dependencies]
-compost-ui = { version = "0.3.4", features = ["testing", "headless"] }
+compost-ui = { version = "0.3.6", features = ["testing", "headless"] }
 png = "0.18"
 
 [profile.dev]

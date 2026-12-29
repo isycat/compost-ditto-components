@@ -94,6 +94,7 @@ pub fn date_field(
                 icon_button(DittoIcons::CALENDAR_TODAY, opens.clone(), move || {
                     open.set(!open.get());
                 })
+                .menu_open(open.get())
                 .size(IconSize::Small)
                 .enabled(enabled);
             });
@@ -438,9 +439,13 @@ fn turner(
                 let look = Pressable::new(Shape::CAPSULE);
                 row()
                     .modifier(
-                        pressable(Modifier::new().height(Dp(32.0)), look, move || {
-                            open.set(true);
-                        })
+                        pressable(
+                            menu_trigger(Modifier::new().height(Dp(32.0)), open.get()),
+                            look,
+                            move || {
+                                open.set(true);
+                            },
+                        )
                         .padding(Padding::new(
                             Dp(8.0),
                             Dp::ZERO,

@@ -86,6 +86,7 @@ pub fn view_bar(groups: Vec<ViewBarGroup>, modifier: Option<Modifier>, end: Opti
                         open.set(!open.get());
                     })
                     .on(open.get())
+                    .menu_open(open.get())
                     .opens_menu(true);
                     if open.get() {
                         let groups = groups.clone();

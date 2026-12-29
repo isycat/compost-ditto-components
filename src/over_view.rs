@@ -442,6 +442,7 @@ pub fn view_eye(
             icon_button(DittoIcons::VISIBILITY, Ditto::words().view(), move || {
                 open.set(!open.get());
             })
+            .menu_open(open.get())
             .bare(true)
             .size(if small.unwrap_or(false) {
                 IconSize::Small

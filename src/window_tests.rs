@@ -751,9 +751,10 @@ fn a_person_arranges_the_tools_of_a_stock_by_dragging() {
         "a tool that was carried was not pressed"
     );
     room.click_on("One");
+    let three = room.middle("Three");
     room.click_on("More tools");
     assert!(room.says("Reset"));
-    let (four, three) = (room.bounds("Four"), room.middle("Three"));
+    let four = room.bounds("Four");
     let from = [four.x0 as f32 + 8.0, room.middle("Four")[1]];
     carried(&mut room, from, three, [three[0] - 6.0, three[1]]);
     room.wait(200);

@@ -534,6 +534,7 @@ fn more_tools(entries: Vec<MenuEntry>, side: Side) {
             open.set(!open.get());
         })
         .size(IconSize::Tool)
+        .menu_open(open.get())
         .opens_menu(true)
         .tip_side(side);
         if open.get() {
@@ -1052,6 +1053,7 @@ fn more_stock(
             open.set(!open.get());
         })
         .size(IconSize::Tool)
+        .menu_open(open.get())
         .on(open.get() || drops || stock.rest.iter().any(|tool| tool.on))
         .tip_side(side);
         let place = Beside::new(side, Along::Middle, Dp(10.0).into());

@@ -389,6 +389,11 @@ fn light_swatch(
             .enabled(enabled)
             .role(Role::ComboBox);
         let named = Modifier::new().semantics(SemanticsArgs::labelled(name.clone()));
+        let named = if enabled {
+            menu_trigger(named, open.get())
+        } else {
+            named
+        };
         swatch(Dp(16.0), pressable(named, look, move || open.set(true)))
             .color(colour.drawn(linear));
         if open.get() {

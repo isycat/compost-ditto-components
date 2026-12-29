@@ -40,7 +40,7 @@ fn menu_door(
     let open = remember(|| false);
     let turns = Callback::new(move || open.set(!open.get()));
     boxed()
-        .modifier(modifier.unwrap_or_default())
+        .modifier(menu_trigger(modifier.unwrap_or_default(), open.get()))
         .children(move || {
             tooltip(tip.clone(), move || button.call(turns));
             if open.get() {

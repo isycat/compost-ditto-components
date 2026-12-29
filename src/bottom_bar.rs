@@ -256,8 +256,10 @@ fn open_document(program: String, at_home: bool, modifier: Modifier, tabs: Optio
                     Color::TRANSPARENT
                 };
                 let look = Pressable::new(rounded(Dp(8.0))).ground(ground);
-                stands = pressable(stands, look, move || open.set(true))
-                    .semantics(SemanticsArgs::labelled(Ditto::words().open_documents()));
+                stands = pressable(menu_trigger(stands, open.get()), look, move || {
+                    open.set(true)
+                })
+                .semantics(SemanticsArgs::labelled(Ditto::words().open_documents()));
             }
             let lists = listed.is_some();
             let (words, front) = (words.clone(), front.clone());

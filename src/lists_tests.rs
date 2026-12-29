@@ -547,6 +547,8 @@ fn a_finger_reaches_what_a_mouse_does() {
     room.finger_up();
     assert!(room.says("Rename a"));
     assert_eq!(*heard.borrow(), ["a"], "only the row's own menu");
+    room.key(NamedKey::Escape);
+    assert!(!room.says("Rename a"));
     assert!(room.says("Hide Alpha") && !room.says("Hide Beta"));
 }
 

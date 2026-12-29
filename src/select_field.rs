@@ -509,6 +509,9 @@ pub(crate) fn pressed_field(
                 });
             if enabled {
                 heard = heard.hover_cursor_icon(CursorIcon::Pointer);
+                if on_press.is_none() {
+                    heard = menu_trigger(heard, open.get());
+                }
             }
             let heard = heard.clickable(ClickableArgs {
                 on_click: Callback::new(move || {

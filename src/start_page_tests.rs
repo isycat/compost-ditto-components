@@ -114,7 +114,7 @@ fn a_start_page_scrolls_to_its_form_as_that_comes() {
     for wide in [1000, 600] {
         let asks = Kept::new();
         let keeps = asks.clone();
-        let mut room = Room::sized(wide, 500, move || {
+        let mut room = Room::unclipped(wide, 500, move || {
             let asks = keeps.here(false);
             let recent =
                 |at| RecentDocument::new(format!("Project {at}"), format!("/work/{at}"), || {});

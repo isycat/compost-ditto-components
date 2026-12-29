@@ -42,12 +42,23 @@ fn shown_in(width: u32, work: FileWork, name: &'static str, choice: FileChoice) 
         "/home/parts/.git/",
         "/d/",
     ]));
+    shown_on(disk, "/home/parts", width, work, name, choice)
+}
+
+fn shown_on(
+    disk: Rc<MemoryDisk>,
+    start: &'static str,
+    width: u32,
+    work: FileWork,
+    name: &'static str,
+    choice: FileChoice,
+) -> Shown {
     let (heard, says) = notes();
     let kept = Rc::new(RefCell::new(None));
     let (keeps, looked) = (kept.clone(), disk.clone());
     let mut room = Room::sized(width, 640, move || {
         let disk: Rc<dyn Disk> = looked.clone();
-        let browser = FileBrowser::remember(disk.clone(), Some("/home/parts"), choice.clone());
+        let browser = FileBrowser::remember(disk.clone(), Some(start), choice.clone());
         *keeps.borrow_mut() = Some(browser);
         let (picks, cancels) = (says.clone(), says.clone());
         file_picker(
@@ -84,6 +95,14 @@ impl Shown {
     fn typed(&mut self, words: &str) {
         self.room.typed(words);
         self.room.ui.frames(2);
+    }
+
+    /// Types on the files, which gives the search the keyboard and the letters.
+    fn searched(&mut self, words: &str) {
+        let (first, rest) = words.split_at(1);
+        self.room.letter(first);
+        self.room.ui.frames(4);
+        self.typed(rest);
     }
 
     /// Writes over all that stands in the field with the keys.
@@ -160,7 +179,7 @@ fn disabled_files_stay_out_of_directory_search_and_keyboard_selection() {
     assert_eq!(all.chosen(), ["/home/parts/old"]);
     all.key(NamedKey::ArrowDown);
     assert_eq!(all.chosen(), ["/home/parts/old"]);
-    all.typed("a2");
+    all.searched("a2");
     assert_eq!(all.names(), ["a2.step"]);
     assert!(all.chosen().is_empty());
     all.key(NamedKey::ArrowDown);
@@ -170,7 +189,7 @@ fn disabled_files_stay_out_of_directory_search_and_keyboard_selection() {
 #[test]
 fn letters_narrow_the_rows_and_enter_takes_the_first() {
     let mut all = shown(FileWork::Open, "", step());
-    all.typed("a1");
+    all.searched("a1");
     all.key(NamedKey::Enter);
     assert_eq!(all.heard(), ["/home/parts/a10.step"]);
 }
@@ -303,10 +322,12 @@ fn a_directory_is_made_and_named() {
 #[test]
 fn escape_empties_the_search_and_then_cancels() {
     let mut all = shown(FileWork::Open, "", step());
-    all.typed("a");
+    all.searched("a");
     assert_eq!(all.browser.query(), "a");
     all.key(NamedKey::Escape);
     assert_eq!(all.browser.query(), "");
+    // From the search to the files, and from there out.
+    all.key(NamedKey::Escape);
     assert!(all.heard().is_empty());
     all.key(NamedKey::Escape);
     assert_eq!(all.heard(), ["cancelled"]);
@@ -396,7 +417,7 @@ fn a_place_is_reached_by_keys() {
 #[test]
 fn escape_and_opening_a_directory_empty_the_search_with_its_field() {
     let mut shown = shown(FileWork::Open, "", step());
-    shown.typed("a1");
+    shown.searched("a1");
     shown.key(NamedKey::Escape);
     assert_eq!(shown.room.typed_in().as_deref(), Some(""));
     assert_eq!(shown.names().len(), 3);
@@ -404,8 +425,9 @@ fn escape_and_opening_a_directory_empty_the_search_with_its_field() {
     shown.typed("old");
     shown.key(NamedKey::Enter);
     assert_eq!(shown.here(), "/home/parts/old");
-    assert_eq!(shown.room.typed_in().as_deref(), Some(""));
     assert_eq!(shown.browser.query(), "");
+    shown.room.click_field("Search this directory");
+    assert_eq!(shown.room.typed_in().as_deref(), Some(""));
 }
 
 #[test]
@@ -467,8 +489,8 @@ fn a_document_is_saved_as_one_file_or_as_a_projects_directory() {
     assert!(shown.says(".step"));
     shown.room.click_on("One file (.step)");
     shown.room.ui.frames(4);
-    // The field is called so, and nothing in its list is.
-    assert_eq!(shown.room.all("All files").len(), 1);
+    // The field is behind the popup. Its list must not offer All files.
+    assert!(!shown.room.says("All files"));
     shown.room.click_on("Project directory (for git)");
     shown.room.ui.frames(4);
     assert!(!shown.says(".step"));
@@ -493,6 +515,11 @@ fn presses_in_the_rows_work_after_the_directory_changed() {
             let (x, y) = (row.x0 as f32 + 4.0, f64::midpoint(row.y0, row.y1) as f32);
             all.room.click_with(button, x, y);
             all.room.ui.frames(4);
+            if button == PressKeyEventType::Right {
+                assert!(all.says("Copy path"));
+                all.key(NamedKey::Escape);
+                assert!(!all.says("Copy path"));
+            }
         };
         let [x, y] = all.room.middle("old");
         all.room.double_click(x, y);
@@ -549,7 +576,7 @@ fn a_right_press_on_a_directory_opens_it() {
     let [x, y] = all.room.middle("old");
     all.room.click_with(PressKeyEventType::Right, x, y);
     all.room.ui.frames(4);
-    assert_eq!(all.room.all("Open").len(), 2, "the row's and the dialog's");
+    assert_eq!(all.room.all("Open").len(), 1, "only the menu row");
     all.room.key(NamedKey::ArrowDown);
     all.key(NamedKey::Enter);
     assert_eq!(all.here(), "/home/parts/old");
@@ -564,4 +591,271 @@ fn a_right_press_beside_the_files_offers_what_the_directory_can() {
     assert!(!all.says("Copy path") && all.chosen().is_empty());
     all.click_on("Show hidden files");
     assert!(all.names().contains(&".git".to_owned()));
+}
+
+/// In each kind of picker, as none may lose its keys.
+fn in_each(choice: &FileChoice, test: impl Fn(&mut Shown)) {
+    for work in [FileWork::Open, FileWork::Save, FileWork::Directory] {
+        test(&mut shown(work, "new", choice.clone()));
+    }
+}
+
+#[test]
+fn the_keys_work_after_back_and_forward() {
+    in_each(&step(), |all| {
+        all.browser.go(Some("/home/parts/old"));
+        all.room.ui.frames(4);
+        all.click_on("Back");
+        assert_eq!(all.here(), "/home/parts");
+        // The one left is chosen, so Enter goes in again.
+        assert_eq!(all.chosen(), ["/home/parts/old"]);
+        all.key(NamedKey::Enter);
+        assert_eq!(all.here(), "/home/parts/old");
+        all.held(ALT, |room| room.key(NamedKey::ArrowLeft));
+        assert_eq!(all.here(), "/home/parts");
+        all.held(ALT, |room| room.key(NamedKey::ArrowRight));
+        assert_eq!(all.here(), "/home/parts/old");
+        all.click_on("Back");
+        all.click_on("Forward");
+        all.held(ALT, |room| room.key(NamedKey::ArrowLeft));
+        assert_eq!(all.here(), "/home/parts");
+        all.click_on("Forward");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home/parts");
+        all.held(CTRL, |room| room.letter("l"));
+        all.key(NamedKey::F6);
+        all.click_on("Back");
+        all.key(NamedKey::Escape);
+        assert_eq!(all.heard(), ["cancelled"]);
+    });
+}
+
+#[test]
+fn the_keys_work_after_up() {
+    in_each(&step(), |all| {
+        all.browser.go(Some("/home/parts/old"));
+        all.room.ui.frames(4);
+        all.click_on("Up a directory");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+        assert_eq!(all.chosen(), ["/home/parts"]);
+        all.key(NamedKey::ArrowDown);
+        all.key(NamedKey::Enter);
+        assert_eq!(all.here(), "/home/parts");
+    });
+}
+
+#[test]
+fn the_keys_work_after_a_place_and_a_step_of_the_path() {
+    in_each(&step(), |all| {
+        all.click_on("home");
+        assert_eq!(all.here(), "/home");
+        all.key(NamedKey::ArrowDown);
+        all.key(NamedKey::Enter);
+        assert_eq!(all.here(), "/home/parts");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+        all.held(SHIFT, |room| room.key(NamedKey::F6));
+        all.key(NamedKey::ArrowDown);
+        all.click_on("Home");
+        all.key(NamedKey::ArrowDown);
+        all.key(NamedKey::Enter);
+        assert_eq!(all.here(), "/home/parts");
+    });
+}
+
+#[test]
+fn the_keys_work_after_a_columns_name_is_pressed() {
+    let mut all = shown(FileWork::Open, "", step());
+    all.click_on("Name");
+    all.click_on("a2.step");
+    all.key(NamedKey::Enter);
+    assert_eq!(all.heard(), ["/home/parts/a2.step"]);
+    in_each(&step(), |all| {
+        all.click_on("Modified");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+    });
+}
+
+#[test]
+fn the_keys_work_after_the_other_buttons_and_the_type() {
+    in_each(&step(), |all| {
+        all.click_on("Show hidden files");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+        all.click_on("Read the directory again");
+        all.held(ALT, |room| room.key(NamedKey::ArrowLeft));
+        assert_eq!(all.here(), "/home/parts");
+        all.click_on("STEP files (*.step, *.stp)");
+        // The field itself is called that too.
+        let choice = all.room.all("All files").pop();
+        let at = choice.and_then(|choice| choice.bounds()).expect("a choice");
+        (all.room).click(at.x0 as f32 + 4.0, f64::midpoint(at.y0, at.y1) as f32);
+        all.room.ui.frames(4);
+        assert_eq!(all.browser.kind(), None);
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+    });
+}
+
+#[test]
+fn the_keys_work_after_the_side_tree_is_pressed() {
+    in_each(&step().within("/home"), |all| {
+        all.browser.go(Some("/home/parts/old"));
+        all.room.ui.frames(6);
+        all.click_on("parts");
+        assert_eq!(all.here(), "/home/parts");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+    });
+}
+
+#[test]
+fn a_directory_pressed_while_saving_is_opened_by_enter() {
+    let asks = "a2.step is already there. Replace it?";
+    let mut all = shown(FileWork::Save, "new", step());
+    all.click_on("old");
+    all.key(NamedKey::Enter);
+    assert!(all.heard().is_empty());
+    assert_eq!(all.here(), "/home/parts/old");
+    all.key(NamedKey::Backspace);
+    assert_eq!(all.here(), "/home/parts");
+    all.click_on("a2.step");
+    all.key(NamedKey::Enter);
+    assert!(all.says(asks));
+    all.key(NamedKey::Escape);
+    assert!(all.heard().is_empty() && !all.says(asks));
+    // In the name the ways still go, and Backspace is the text's.
+    all.held(ALT, |room| room.key(NamedKey::ArrowUp));
+    assert_eq!(all.here(), "/home");
+    all.key(NamedKey::Backspace);
+    assert_eq!(all.here(), "/home");
+}
+
+#[test]
+fn the_ground_beside_the_rows_gives_them_the_keyboard() {
+    let mut all = shown(FileWork::Save, "new", step());
+    let [x, y] = all.room.middle("a10.step");
+    all.room.click(x, y + 120.0);
+    all.room.ui.frames(4);
+    all.key(NamedKey::Backspace);
+    assert_eq!(all.here(), "/home");
+}
+
+#[test]
+fn a_button_reached_by_tab_leaves_the_rows_the_keyboard_once_it_is_off() {
+    in_each(&step(), |all| {
+        all.browser.go(Some("/home/parts/old"));
+        all.room.ui.frames(4);
+        all.held(CTRL, |room| room.letter("l"));
+        all.held(SHIFT, |room| {
+            room.key(NamedKey::Tab);
+            room.key(NamedKey::Tab);
+        });
+        all.key(NamedKey::Enter);
+        assert_eq!(all.here(), "/home/parts");
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+    });
+}
+
+#[test]
+fn the_keys_outlive_a_name_whose_row_is_gone() {
+    let mut all = shown(FileWork::Open, "", step());
+    all.browser.go(Some("/home/parts/old"));
+    all.room.ui.frames(4);
+    all.key(NamedKey::ArrowDown);
+    all.key(NamedKey::F2);
+    let [x, y] = all.room.middle("Files");
+    all.room.click_with(PressKeyEventType::Back, x, y);
+    all.room.ui.frames(4);
+    assert_eq!(all.here(), "/home/parts");
+    all.key(NamedKey::Backspace);
+    assert_eq!(all.here(), "/home");
+}
+
+#[test]
+fn escape_goes_one_step_back_at_each_press() {
+    in_each(&step(), |all| {
+        // An open menu, with the files' keyboard under it. It hides the rest from a screen reader.
+        assert!(all.says("Name"));
+        all.click_on("STEP files (*.step, *.stp)");
+        assert!(all.says("All files") && !all.says("Name"));
+        all.key(NamedKey::Escape);
+        assert!(all.says("Name"));
+        assert!(all.heard().is_empty());
+        all.room.click_field("Search this directory");
+        all.typed("a");
+        all.key(NamedKey::Escape);
+        assert_eq!(all.browser.query(), "");
+        all.key(NamedKey::Escape);
+        assert!(all.heard().is_empty());
+        // The files have it: Backspace goes up.
+        all.key(NamedKey::Backspace);
+        assert_eq!(all.here(), "/home");
+        all.held(CTRL, |room| room.letter("l"));
+        all.written_over("/nowhere");
+        all.key(NamedKey::Escape);
+        assert!(all.heard().is_empty() && all.browser.problem().is_none());
+        all.held(ALT, |room| room.key(NamedKey::ArrowLeft));
+        assert_eq!(all.here(), "/home/parts");
+        all.key(NamedKey::Escape);
+        assert_eq!(all.heard(), ["cancelled"]);
+    });
+}
+
+#[test]
+fn escape_on_the_files_leaves_the_search_alone() {
+    in_each(&step(), |all| {
+        all.room.click_field("Search this directory");
+        all.typed("ol");
+        all.click_on("old");
+        all.key(NamedKey::Escape);
+        assert_eq!(all.browser.query(), "ol");
+        assert_eq!(all.heard(), ["cancelled"]);
+    });
+}
+
+#[test]
+fn letters_on_the_files_go_to_the_search() {
+    let mut all = shown(FileWork::Open, "", step());
+    all.searched("a1");
+    assert_eq!(all.browser.query(), "a1");
+    assert_eq!(all.names(), ["a10.step"]);
+    all.key(NamedKey::ArrowDown);
+    all.click_on("a10.step");
+    all.searched("0");
+    assert_eq!(all.browser.query(), "a10");
+    all.key(NamedKey::Enter);
+    assert_eq!(all.heard(), ["/home/parts/a10.step"]);
+}
+
+#[test]
+fn a_dialog_keeps_its_keys_as_the_button_that_had_them_is_turned_off() {
+    let (heard, says) = notes();
+    let mut room = Room::sized(1000, 640, move || {
+        let (on, says) = (remember(|| true), says.clone());
+        crate::dialog("Ask", "Do it", || {}, move || says("closed".into())).content(move || {
+            crate::button("Once", move || on.set(false)).enabled(on.get());
+        });
+    });
+    room.click_on("Once");
+    room.ui.frames(4);
+    room.key(NamedKey::Escape);
+    assert_eq!(*heard.borrow(), ["closed"]);
+}
+
+/// The start of a long path is scrolled away under the buttons beside it.
+#[test]
+fn a_long_ways_hidden_start_leaves_back_its_presses() {
+    let deep = "/home/a-directory-of-a-long-name/another-directory-of-a-long-name/one-more-directory-of-a-long-name/docs";
+    let disk = Rc::new(MemoryDisk::new(&[&format!("{deep}/in/")]));
+    let mut all = shown_on(disk, deep, 1000, FileWork::Open, "", step());
+    let [x, y] = all.room.middle("in");
+    all.room.double_click(x, y);
+    all.room.ui.frames(4);
+    assert_eq!(all.here(), format!("{deep}/in"));
+    all.click_on("Back");
+    assert_eq!(all.here(), deep);
 }

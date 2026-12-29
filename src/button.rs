@@ -510,7 +510,14 @@ pub fn split_button(
                 let words = words.clone();
                 boxed()
                     .modifier(pressable(
-                        Modifier::new().size(Dp(48.0), height),
+                        {
+                            let arrow = Modifier::new().size(Dp(48.0), height);
+                            if enabled {
+                                menu_trigger(arrow, opened)
+                            } else {
+                                arrow
+                            }
+                        },
                         Pressable::new(corners([far, outer, outer, far]))
                             .enabled(enabled)
                             .source(more)

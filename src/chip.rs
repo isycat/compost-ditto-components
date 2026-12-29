@@ -19,6 +19,7 @@ pub(crate) const CHIP: Shape = rounded(Dp(8.0));
 /// - `icon` — a picture before its name.
 /// - `dot` — a colour of its own.
 /// - `opens_menu` — gives it an arrow instead of a leading check.
+/// - `menu_open` — whether the menu is showing, independent of the selected filters.
 /// - `count` — a neutral count after the name, before the arrow.
 /// - `enabled` — whether it can be pressed now.
 /// - `on_remove` — gives it a cross at its end, which does this.
@@ -35,6 +36,7 @@ pub fn chip(
     icon: Option<Symbol>,
     dot: Option<Color>,
     opens_menu: Option<bool>,
+    menu_open: Option<bool>,
     count: Option<usize>,
     enabled: Option<bool>,
     on_remove: Option<Callback>,
@@ -49,8 +51,14 @@ pub fn chip(
     } else {
         Color::TRANSPARENT
     };
+    let mut under = modifier.unwrap_or_default().height(look.height);
+    if enabled.unwrap_or(true)
+        && let Some(open) = menu_open
+    {
+        under = menu_trigger(under, open);
+    }
     let pressed = switchable(
-        modifier.unwrap_or_default().height(look.height),
+        under,
         Pressable::new(look.shape)
             .role(Role::CheckBox)
             .enabled(enabled.unwrap_or(true))

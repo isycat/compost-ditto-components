@@ -64,7 +64,7 @@ pub(crate) fn layer<P: PopupPositionPolicy + Clone + PartialEq + 'static>(
         .or(on_key)
         .filter(|_| focusable);
     let shown = popup(place)
-        .isolate_keyboard_input(focusable)
+        .menu(focusable)
         .preserve_focus_on_pointer_press(!focusable);
     let shown = match on_close {
         Some(on_close) => shown.on_dismiss_request(move || on_close.call()),

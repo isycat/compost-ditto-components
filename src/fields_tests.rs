@@ -642,7 +642,7 @@ fn a_long_list_of_choices_draws_only_what_is_in_view() {
     room.ui.frames(3);
     let count = drawn.borrow().len();
     assert!(count < 60, "{count} rows drawn");
-    assert_eq!(room.all("Font 1500").len(), 2, "the field's and the list's");
+    assert_eq!(room.all("Font 1500").len(), 1, "only the open list");
     for _ in 0..20 {
         room.key(NamedKey::ArrowDown);
     }
@@ -746,10 +746,11 @@ fn a_colours_picker_in_a_dialog_opens_beside_its_field() {
         };
         panel("Material", within).modifier(place(100.0));
     });
+    let anchor = room.bounds("Its colour");
     room.click_on("Its colour");
     room.wait(100);
     let field = room.bounds("Strength and light");
-    assert_eq!(field.x1, room.bounds("Its colour").x0 - 10.0 - 12.0);
+    assert_eq!(field.x1, anchor.x0 - 10.0 - 12.0);
 }
 
 #[test]
@@ -797,7 +798,8 @@ fn a_colour_above_white_is_its_code_and_its_strength() {
         });
     });
     assert!(room.says("#FF0000"));
-    room.click_on("Glow");
+    let [x, y] = room.middle("Glow");
+    room.click(x, y);
     room.ui.frames(3);
     let typed = |room: &mut Room, words: &str, into: &str| {
         room.click_field(into);
@@ -815,7 +817,7 @@ fn a_colour_above_white_is_its_code_and_its_strength() {
         light(0.0, 0.0, 2.5)
     );
     assert!(set.get().is_empty());
-    room.click_on("Glow");
+    room.click(x, y);
     assert_eq!(set.get(), [light(0.0, 0.0, 2.5)]);
     assert!(room.says("#0000FF ×2.5"));
 }

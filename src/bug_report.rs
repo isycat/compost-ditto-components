@@ -462,7 +462,11 @@ fn another_emoji(feedback: Feedback, own: String) {
             let look = Pressable::new(rounded(Dp(8.0)));
             let stands = Modifier::new().size(Dp(44.0), Dp(32.0));
             row()
-                .modifier(pressable(stands, look, move || open.set(true)))
+                .modifier(pressable(
+                    menu_trigger(stands, open.get()),
+                    look,
+                    move || open.set(true),
+                ))
                 .main_axis_alignment(MainAxisAlignment::Center)
                 .item_spacing(Dp(2.0))
                 .cross_axis_alignment(CrossAxisAlignment::Center)

@@ -131,6 +131,9 @@ fn said(fact: Fact) {
         };
         let mut stands = Modifier::new().height(Dp(height));
         if presses {
+            if fact.on_click.is_none() {
+                stands = menu_trigger(stands, open.get());
+            }
             let on_click = fact.on_click.clone();
             let look = Pressable::new(rounded(Dp(4.0)));
             stands = pressable(stands, look, move || match &on_click {
