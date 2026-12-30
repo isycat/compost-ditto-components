@@ -232,6 +232,40 @@ pub(super) fn samples() -> Vec<Sample> {
                 });
             });
         }),
+        Sample::new("KeysWhole", 190, || {
+            rows(|| {
+                let tip = |words: &str, keys| tooltip_body(words.to_owned(), keys);
+                tip("Reload all pictures from their files (Ctrl+R)", Vec::new());
+                tip("Play the environment  (Space)", Vec::new());
+                tip("Push tracks aside", words(&["Ctrl+Shift+P"]));
+                tip("Mirror horizontal (U)", Vec::new());
+            })
+            .gap(8.0);
+        })
+        .width(420),
+        Sample::new("MenuKeys", 300, || {
+            let item = |words: &str, keys: &str| MenuItem::new(words, nothing).keys(keys);
+            menu_body(
+                vec![
+                    item("Finish this track", "F").icon(DittoIcons::EDIT).into(),
+                    item("Width", "")
+                        .icon(DittoIcons::TUNE)
+                        .submenu(Vec::new)
+                        .into(),
+                    MenuEntry::Line,
+                    item("Push tracks aside", "P")
+                        .icon(DittoIcons::TUNE)
+                        .checked(true)
+                        .into(),
+                    MenuEntry::Line,
+                    item("Bus", "Shift+W").icon(DittoIcons::EDIT).into(),
+                    item("Save all", "Ctrl+K Ctrl+S").into(),
+                    item("Bitter", "18 styles").into(),
+                ],
+                nothing,
+            );
+        })
+        .width(280),
         Sample::new("MenuChecked", 250, || {
             let item = |words: &str| MenuItem::new(words, nothing);
             menu_body(

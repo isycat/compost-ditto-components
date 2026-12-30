@@ -2,7 +2,7 @@
 
 use compost_components::canvas::{CanvasPath, DrawScope};
 
-use crate::{Side, kit::*, tooltip};
+use crate::{Side, keycap::keys_at_end, kit::*, tooltip};
 
 /// The sizes an icon button comes in, by where it stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -85,7 +85,12 @@ pub fn icon_button(
     let opens_menu = opens_menu.unwrap_or(false);
     let bare = bare.unwrap_or(false);
     let face = name.clone();
-    tooltip(name, move || {
+    let (words, own) = keys_at_end(&name);
+    let mut keys = keys.unwrap_or_default();
+    if keys.is_empty() {
+        keys.extend(own.map(str::to_owned));
+    }
+    tooltip(words, move || {
         let ground = if on {
             Ditto::colors().primary_container
         } else {
@@ -110,7 +115,7 @@ pub fn icon_button(
         );
     })
     .modifier(modifier.unwrap_or_default())
-    .keys(keys.unwrap_or_default())
+    .keys(keys)
     .side(tip_side.unwrap_or_default());
 }
 

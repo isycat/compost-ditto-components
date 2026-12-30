@@ -33,6 +33,7 @@ use crate::{
     bottom_bar::unsaved_dot,
     carry::TOUCH_SLOP,
     count_badge, floating_content, icon_button,
+    keycap::{are_keys, caps_of, key_sequence, keys_written},
     kit::*,
     layers::layer,
     middle_scroll,
@@ -184,7 +185,7 @@ pub struct MenuItem {
     pub count: Option<usize>,
     /// Its picture.
     pub icon: Option<Symbol>,
-    /// Its shortcut, written at the right as the program binds it.
+    /// Its shortcut, drawn as keys at the right, as the program binds it; other words there stay plain text.
     pub keys: String,
     /// Whether it is what is chosen, or on: its row is filled, with a check at the end, before its keys.
     pub checked: bool,
@@ -1489,6 +1490,18 @@ pub(crate) fn widest_of(entries: &[MenuEntry]) -> Dp {
         let across = measurer.measure_style(words, style).metrics().size[0];
         Dp::from_pixels_f32(across as f32).0 + beside
     };
+    let keys = |words: &str| {
+        let steps = caps_of(words);
+        if !are_keys(&steps) {
+            return wide(words, types.small, 24.0);
+        }
+        // As the keycaps and their sequence draw them.
+        let across = |step: &Vec<String>| {
+            let caps = step.iter().map(|key| wide(key, types.key, 10.0).max(20.0));
+            caps.sum::<f64>() + 3.0 * (step.len() - 1) as f64
+        };
+        steps.iter().map(across).sum::<f64>() + 8.0 * (steps.len() - 1) as f64 + 24.0
+    };
     let letters = |item: &&MenuItem| {
         let each = [&item.words, &item.detail, &item.keys];
         Reverse(
@@ -1519,7 +1532,7 @@ pub(crate) fn widest_of(entries: &[MenuEntry]) -> Dp {
                 + count
                 + wide(&item.detail, types.small, DETAIL.0)
                 + f64::from(after) * picture
-                + wide(&item.keys, types.small, 24.0)
+                + keys(&item.keys)
                 + if item.submenu.is_some() { 30.0 } else { 0.0 }
         })
         .reduce(f64::max);
@@ -1753,15 +1766,21 @@ fn menu_row_face(
                 spacer().modifier(Modifier::new().width(Ditto::sizes().small_icon));
             }
             if !item.keys.is_empty() {
-                text(item.keys.clone())
-                    .modifier(Modifier::new().padding(Padding::new(
-                        Dp(12.0),
-                        Dp::ZERO,
-                        Dp::ZERO,
-                        Dp::ZERO,
-                    )))
-                    .style(Ditto::types().small)
-                    .color(quiet);
+                let before = Padding::new(Dp(12.0), Dp::ZERO, Dp::ZERO, Dp::ZERO);
+                let steps = caps_of(&item.keys);
+                if are_keys(&steps) {
+                    let says = SemanticsArgs::labelled(keys_written(&item.keys));
+                    key_sequence(steps).modifier(
+                        Modifier::new()
+                            .padding(before)
+                            .clear_and_set_semantics(says),
+                    );
+                } else {
+                    text(item.keys.clone())
+                        .modifier(Modifier::new().padding(before))
+                        .style(Ditto::types().small)
+                        .color(quiet);
+                }
             }
             if item.submenu.is_some() {
                 icon(DittoIcons::ARROW_RIGHT).size(Dp(18.0)).tint(ink);

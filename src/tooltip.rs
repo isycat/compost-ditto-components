@@ -7,13 +7,15 @@ use compost_ui::{
 };
 
 use crate::{
-    Along, DittoMotion, Side, floating_content, keycaps, kit::*, layers::layer, place::Beside,
+    Along, DittoMotion, Side, floating_content, keycap::keys_at_end, keycaps, kit::*,
+    layers::layer, place::Beside,
 };
 
 /// # tooltip
 ///
 /// Names its content while the pointer rests on it or the keys are on it, in at most six words. No words show none. Any
 /// press or key hides it, and the pointer never lands on it. A long value that a control cuts short breaks into lines.
+/// Keys written in the words after it, “Reload (Ctrl+R)”, are drawn as keys too.
 ///
 /// ## Parameters
 ///
@@ -117,6 +119,10 @@ const WIDEST: Dp = Dp(480.0);
 /// What a [`tooltip`] draws.
 #[compost]
 pub(crate) fn tooltip_body(words: String, keys: Vec<String>) {
+    let (words, keys) = match keys_at_end(&words) {
+        (named, Some(own)) if keys.is_empty() => (named.to_owned(), vec![own.to_owned()]),
+        _ => (words, keys),
+    };
     row()
         .modifier(
             Modifier::new()
@@ -129,7 +135,12 @@ pub(crate) fn tooltip_body(words: String, keys: Vec<String>) {
             let (words, keys) = (words.clone(), keys.clone());
             floating_content(move || {
                 text(words.clone())
-                    .modifier(Modifier::new().size_in(None, Some(WIDEST), None, None))
+                    .modifier(Modifier::new().weight_with_fill(1.0, false).size_in(
+                        None,
+                        Some(WIDEST),
+                        None,
+                        None,
+                    ))
                     .style(Ditto::types().small)
                     .lines(usize::MAX);
                 if !keys.is_empty() {
